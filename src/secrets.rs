@@ -308,7 +308,7 @@ pub fn set(space: &str, name: &str, value: &[u8], o: &Options, by: &str) -> Resu
     let hosts: Vec<String> = if o.hosts.is_empty() {
         s.hosts()
             .into_iter()
-            .filter(|h| linux(*h))
+            .filter(|h| linux(h))
             .map(String::from)
             .collect()
     } else {
