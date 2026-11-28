@@ -30,6 +30,7 @@ mod remote;
 mod render;
 mod runner;
 mod seal;
+mod secrets;
 mod space_cmd;
 mod state;
 mod sys;
@@ -316,6 +317,10 @@ enum Cmd {
     /// SSH certificates: what machines trust, the recovery key, a new CA.
     #[command(subcommand)]
     Ca(CaCmd),
+    /// Secrets a space's programs use (API keys, passwords), put on its
+    /// machines as files; never shown again, never in a chat.
+    #[command(subcommand)]
+    Secret(SecretCmd),
     /// Show or change the settings the web UI can change too.
     #[command(subcommand)]
     Config(ConfigCmd),
@@ -348,6 +353,42 @@ enum Cmd {
     WebServe,
     #[command(name = "_totp", hide = true)]
     Totp { secret: String },
+}
+
+fn secret_ls(space: Option<&str>) -> anyhow::Result<()> {
+    sys::require_root()?;
+    let (_, state) = ctx::read_only()?;
+    if let Some(s) = space {
+        state.space(s)?;
+    }
+    let list = secrets::list(&state, space, state::now());
+    if list.is_empty() {
+        println!("no secrets yet: thorn secret set SPACE NAME");
+    }
+    for v in list {
+        println!(
+            "{} {}  {}  on {}  set {}{}{}{}",
+            v.space,
+            v.meta.name,
+            v.path,
+            v.meta.hosts.join(", "),
+            humantime::format_rfc3339_seconds(
+                std::time::UNIX_EPOCH + std::time::Duration::from_secs(v.meta.set_at)
+            ),
+            if v.waiting.is_empty() {
+                String::new()
+            } else {
+                format!("  (not yet on {})", v.waiting.join(", "))
+            },
+            if v.due { "  (time to replace it)" } else { "" },
+            v.meta
+                .leaked
+                .as_ref()
+                .map(|l| format!("  SEEN in {}: replace it", l.place))
+                .unwrap_or_default()
+        );
+    }
+    Ok(())
 }
 
 fn ca_status() -> anyhow::Result<()> {
@@ -493,6 +534,36 @@ struct CodexWith {
     /// The reasoning effort, from here on in this chat.
     #[arg(long)]
     effort: Option<String>,
+}
+
+#[derive(Subcommand)]
+enum SecretCmd {
+    /// A space's secrets, or every space's: where they are, when set, and
+    /// whether one was seen in a chat.
+    Ls { space: Option<String> },
+    /// Set a secret (new, or a new value): the value is read from standard
+    /// input (or asked for, hidden, on a terminal).
+    Set {
+        space: String,
+        name: String,
+        /// A machine to put it on (repeat; default: all the space's set-up
+        /// Linux machines).
+        #[arg(long = "host")]
+        hosts: Vec<String>,
+        /// A systemd unit to restart when it changes.
+        #[arg(long, default_value = "")]
+        restart: String,
+        /// Where to make a new one (shown when it must be replaced).
+        #[arg(long, default_value = "")]
+        url: String,
+        #[arg(long, default_value = "")]
+        note: String,
+        /// Remind to replace it after this many days.
+        #[arg(long, default_value_t = 0)]
+        remind_days: u32,
+    },
+    /// Remove a secret, here and from its machines.
+    Rm { space: String, name: String },
 }
 
 #[derive(Subcommand)]
@@ -921,6 +992,58 @@ fn run(cli: Cli) -> Result<()> {
             Ok(())
         }
         Cmd::Update { check } => config_cmd::update(check),
+        Cmd::Secret(c) => match c {
+            SecretCmd::Ls { space } => secret_ls(space.as_deref()),
+            SecretCmd::Set {
+                space,
+                name,
+                hosts,
+                restart,
+                url,
+                note,
+                remind_days,
+            } => {
+                use std::io::{IsTerminal, Read};
+                let value = if std::io::stdin().is_terminal() {
+                    seal::read_password(&format!("value of {name} (not shown): "))?
+                } else {
+                    let mut v = String::new();
+                    std::io::stdin().read_to_string(&mut v)?;
+                    v
+                };
+                let o = secrets::Options {
+                    hosts,
+                    restart,
+                    url,
+                    note,
+                    remind_days,
+                };
+                let by = format!(
+                    "hub:{}",
+                    std::env::var("SUDO_USER").unwrap_or_else(|_| "root".into())
+                );
+                for l in secrets::set(
+                    &space,
+                    &name,
+                    value.trim_end_matches(['\r', '\n']).as_bytes(),
+                    &o,
+                    &by,
+                )? {
+                    println!("{l}");
+                }
+                Ok(())
+            }
+            SecretCmd::Rm { space, name } => {
+                let by = format!(
+                    "hub:{}",
+                    std::env::var("SUDO_USER").unwrap_or_else(|_| "root".into())
+                );
+                for l in secrets::remove(&space, &name, &by)? {
+                    println!("{l}");
+                }
+                Ok(())
+            }
+        },
         Cmd::Ca(c) => match c {
             CaCmd::Status => ca_status(),
             CaCmd::Recovery { replace } => {
@@ -1210,6 +1333,10 @@ mod tests {
             ("activity", &["log"]),
             ("login_api_key", &["login"]),
             ("ca_show", &["ca", "status"]),
+            ("secret_list", &["secret", "ls"]),
+            ("secret_all", &["secret", "ls"]),
+            ("secret_set", &["secret", "set"]),
+            ("secret_rm", &["secret", "rm"]),
             ("ca_recovery", &["ca", "recovery"]),
             ("host_drop_key", &["host", "drop-key"]),
             ("codex_show", &["codex", "status"]),

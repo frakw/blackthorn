@@ -337,6 +337,12 @@ pub fn overview(with_version: bool) -> Result<Overview> {
                         crate::state::Pending::Trust => {
                             "send the certificate authorities to trust".to_string()
                         }
+                        crate::state::Pending::Secret { name, .. } => {
+                            format!("put the secret {name} of {space}")
+                        }
+                        crate::state::Pending::SecretRm { name, .. } => {
+                            format!("remove the secret {name} of {space}")
+                        }
                     }
                 })
                 .collect(),
@@ -1080,6 +1086,8 @@ pub fn space_rm(name: &str, purge: bool, purge_data: bool) -> Result<Option<Path
     if hosts.is_empty() {
         let _ = keys::remove_space(&s.key, None);
     }
+    // Its secrets' values; the machines lose theirs with its logins.
+    crate::secrets::forget(&s.key);
 
     let home = paths::space_home(&s.key);
     sys::delete_user(&paths::unix_user(&s.key))?;

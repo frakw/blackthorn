@@ -656,6 +656,7 @@ rm -f "/etc/sudoers.d/bt-$k-root" "/etc/sudoers.d/bt-$k-ro"
 if sd systemctl; then
   systemctl stop "blackthorn-unroot-$k.timer" "blackthorn-unroot-$k.service" 2>/dev/null || true
 fi
+rm -rf "{secrets}/$k"
 for u in "bt-$k" "bt-$k-ro"; do
   rm -f "{keys}/$u" "{principals}/$u"
   id "$u" >/dev/null 2>&1 || continue
@@ -684,6 +685,7 @@ echo "bt: done"
         purge = if purge { 1 } else { 0 },
         keys = paths::REMOTE_KEYS_DIR,
         principals = crate::ca::REMOTE_PRINCIPALS,
+        secrets = crate::secrets::REMOTE_DIR,
     ))
 }
 
@@ -1206,6 +1208,27 @@ pub fn do_pending(name: &str) -> Result<Vec<String>> {
             Pending::Revoke { key } => revoke_script(key)?,
             Pending::Remove { key, srv, purge } => remove_script(key, srv.as_deref(), *purge)?,
             Pending::Trust => crate::ca::trust_script(&crate::ca::trusted()?)?,
+            Pending::Secret { .. } | Pending::SecretRm { .. } => {
+                let job = crate::secrets::pending_script(&state, name, &p)?;
+                let version = match job {
+                    Some((script, version)) => {
+                        run(name, &h, &script)?;
+                        version
+                    }
+                    None => 0,
+                };
+                let mut ctx = Ctx::open()?;
+                if let Some(x) = ctx.state.hosts.get_mut(name) {
+                    x.pending.retain(|q| *q != p);
+                }
+                crate::secrets::delivered(&mut ctx.state, name, &p, version);
+                ctx.commit()?;
+                done.push(match &p {
+                    Pending::Secret { name: n, .. } => format!("secret {n} put there"),
+                    _ => "secret removed".to_string(),
+                });
+                continue;
+            }
         };
         run(name, &h, &script)?;
         let mut ctx = Ctx::open()?;
@@ -1226,7 +1249,9 @@ pub fn do_pending(name: &str) -> Result<Vec<String>> {
             Pending::Revoke { key } => format!("root taken back from space {key}"),
             Pending::Remove { key, .. } => format!("logins of space {key} removed"),
             Pending::Trust => "certificate authorities sent".to_string(),
-            Pending::Accounts { .. } => unreachable!(),
+            Pending::Accounts { .. } | Pending::Secret { .. } | Pending::SecretRm { .. } => {
+                unreachable!()
+            }
         });
     }
     Ok(done)

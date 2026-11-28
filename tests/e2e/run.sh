@@ -704,6 +704,36 @@ thorn log t1-ro | grep -q "df -h" && ok "and what it held stays in the log" || f
 hub test -s /var/lib/blackthorn/reach.json && ok "the tick checks the machines" || fail "no reach.json"
 web_get /spaces | grep -q 'class="link ok"' && ok "a space card shows it reaches its machine" || fail "link icon: $(hub cat /var/lib/blackthorn/reach.json)"
 
+say "secrets"
+sv=re_test_SECRET_value_12345
+out=$(printf '%s\n' "$sv" | thorni secret set t1-ro resend --url https://resend.com/api-keys --note "sending only" --remind-days 90 2>&1)
+echo "$out" | grep -q "^t1: done" && ok "thorn secret set puts it on t1" || fail "secret set: $out"
+f="/etc/blackthorn/secrets/$kr/resend"
+[ "$(docker exec "$P-t1" stat -c '%U:%G %a' "$f" 2>&1)" = "root:bt-$kr 640" ] && ok "as root's file, read by the space's logins alone" || fail "secret file: $(docker exec "$P-t1" stat -c '%U:%G %a' "$f" 2>&1)"
+[ "$(docker exec "$P-t1" cat "$f")" = "$sv" ] && ok "with the value" || fail "secret value on t1"
+[ "$(hub runuser -u "bt-$kr" -- ssh -o ControlMaster=no -o ControlPath=none t1 cat "$f" 2>/dev/null)" = "$sv" ] && ok "the space's own login reads it" || fail "space reads secret: $(hub runuser -u "bt-$kr" -- ssh -o ControlMaster=no -o ControlPath=none t1 cat "$f" 2>&1)"
+docker exec "$P-t1" runuser -u "bt-$kd" -- cat "$f" >/dev/null 2>&1 && fail "another space's login read it" || ok "another space's login does not"
+hub grep -rqF "$sv" /var/lib/blackthorn /etc/blackthorn && fail "the value is on the hub in the clear" || ok "the hub keeps it sealed"
+hub grep -q "/etc/blackthorn/secrets/$kr/resend" "/var/lib/blackthorn/spaces/$kr/t1-ro/CLAUDE.md" && ok "the space's instructions say where it is" || fail "CLAUDE.md secret"
+hub grep -qF "$sv" "/var/lib/blackthorn/spaces/$kr/t1-ro/CLAUDE.md" && fail "the instructions hold the value" || ok "but not what it is"
+thorn secret ls t1-ro | grep -q "t1-ro resend" && ok "thorn secret ls" || fail "secret ls: $(thorn secret ls t1-ro)"
+web_get /space/t1-ro | grep -q 'id="secrets"' && ok "the space page lists its secrets" || fail "secrets card"
+web_get /settings | grep -q "resend" && ok "and Settings lists every secret" || fail "all secrets card"
+printf '%s\n' "${sv}2" | thorni secret set t1-ro resend >/dev/null 2>&1
+[ "$(docker exec "$P-t1" cat "$f")" = "${sv}2" ] && ok "setting it again replaces it" || fail "secret replaced"
+hubi runuser -u "bt-$kr" -- sh -c "cat >> '$d/$cid.jsonl'" <<JSONL
+{"type":"assistant","timestamp":"2026-11-20T08:01:05.120Z","message":{"content":[{"type":"tool_use","id":"x2","name":"Bash","input":{"command":"ssh t1 'echo ${sv}2'"}}]}}
+JSONL
+thorn _tick >/dev/null 2>&1
+thorn secret ls t1-ro | grep -q "SEEN in chat" && ok "a secret printed in a chat is noticed" || fail "leak: $(thorn secret ls t1-ro)"
+page=$(web_get /space/t1-ro)
+echo "$page" | grep -qF "${sv}2" && fail "the web page shows the value" || ok "and masked on the web"
+echo "$page" | grep -q "\[secret: resend\]" && ok "as [secret: resend]" || fail "mask: $(echo "$page" | grep -o 'echo.\{0,60\}' | head -3)"
+echo "$page" | grep -q "seen in a chat" && ok "the space page says to replace it" || fail "leak badge"
+thorn log t1-ro | grep -q "the secret resend appeared" && ok "the space's log says so" || fail "leak log"
+thorn secret rm t1-ro resend | grep -q "^t1: done" && ok "thorn secret rm" || fail "secret rm"
+docker exec "$P-t1" test -e "$f" && fail "the secret stayed on t1" || ok "and it is gone from t1"
+
 say "a new chat with a name"
 thorn chat new t2-claude --name "disk check" >/dev/null
 sleep 3

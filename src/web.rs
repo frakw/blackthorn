@@ -1433,6 +1433,7 @@ fn space_page(c: &Ctx, name: &str, flash: &Flash) -> Reply {
         }
     ));
     b.push_str(&machines_card(c, s, &o, can_manage));
+    b.push_str(&secrets_card(c, s, can_manage));
     if !can_manage {
         return Reply::Html(200, page(c, &s.name, &b, flash));
     }
@@ -2278,6 +2279,126 @@ fn chat_post(c: &Ctx, name: &str, id: &str, action: &str, form: &HashMap<String,
     }
 }
 
+/// A space's secrets: names, where they are, set or replace one (never
+/// shown again), remove one.
+fn secrets_card(c: &Ctx, s: &SpaceView, can_manage: bool) -> String {
+    let list = get::<Vec<crate::secrets::View>>(
+        c,
+        Op::SecretList {
+            name: s.name.clone(),
+        },
+    )
+    .unwrap_or_default();
+    if list.is_empty() && !can_manage {
+        return String::new();
+    }
+    let n = url_encode(&s.name);
+    let rows: String = list
+        .iter()
+        .map(|v| {
+            let mut badges = String::new();
+            if let Some(l) = &v.meta.leaked {
+                badges.push_str(&format!(
+                    " <span class=\"badge bad\" title=\"{}\">seen in a chat: replace it</span>",
+                    esc(&format!("{} ({})", l.place, when_utc(l.at)))
+                ));
+            }
+            if v.due {
+                badges.push_str(" <span class=\"badge warn\">time to replace it</span>");
+            }
+            if !v.waiting.is_empty() {
+                badges.push_str(&format!(
+                    " <span class=\"badge\">not yet on {}</span>",
+                    esc(&v.waiting.join(", "))
+                ));
+            }
+            let url = if v.meta.url.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    " · <a href=\"{}\" rel=\"noreferrer noopener\" target=\"_blank\">make a new one</a>",
+                    esc(&v.meta.url)
+                )
+            };
+            let rm = if can_manage {
+                format!(
+                    "<details class=\"pop\"><summary class=\"btn\">Remove</summary><div class=\"pop-body\">\
+                     <form method=\"post\" action=\"/space/{n}/secret-rm\" class=\"stack\">{}\
+                     <input type=\"hidden\" name=\"secret\" value=\"{}\"><h2>Remove {}</h2>\
+                     <p>From the hub and from {}.</p>{}<div class=\"buttons\"><button class=\"danger\">Remove</button></div>\
+                     </form></div></details>",
+                    csrf(c),
+                    esc(&v.meta.name),
+                    esc(&v.meta.name),
+                    esc(&v.meta.hosts.join(", ")),
+                    code_field()
+                )
+            } else {
+                String::new()
+            };
+            format!(
+                "<li class=\"chat\"><div class=\"chat-main\"><span class=\"chat-title\"><code>{}</code>{badges}</span>\
+                 <span class=\"item-meta\">{} on {} · version {}, set {}{url}{}</span></div>\
+                 <div class=\"chat-actions\">{rm}</div></li>",
+                esc(&v.meta.name),
+                esc(&v.path),
+                esc(&v.meta.hosts.join(", ")),
+                v.meta.version,
+                when_utc(v.meta.set_at),
+                if v.meta.note.is_empty() {
+                    String::new()
+                } else {
+                    format!(" · {}", esc(&v.meta.note))
+                },
+            )
+        })
+        .collect();
+    let rows = if rows.is_empty() {
+        "<p>No secrets yet.</p>".to_string()
+    } else {
+        format!("<ul class=\"chats\">{rows}</ul>")
+    };
+    let form = if can_manage {
+        let hosts: String = s
+            .machines
+            .iter()
+            .map(|m| {
+                format!(
+                    "<label class=\"check\"><input type=\"checkbox\" name=\"host-{0}\" value=\"1\" checked> {0}</label>",
+                    esc(&m.host)
+                )
+            })
+            .collect();
+        format!(
+            "<details class=\"card add\"><summary>+ Set a secret</summary>\
+             <form method=\"post\" action=\"/space/{n}/secret-set\" class=\"stack\" autocomplete=\"off\">{}\
+             <p class=\"hint\">A new name adds one; an existing name replaces its value. The value is not shown again, \
+             on any page.</p>\
+             <div class=\"fields\"><label>Name <input name=\"secret\" required pattern=\"[a-z0-9][a-z0-9_\\-]{{0,39}}\" \
+             placeholder=\"resend\"></label>\
+             <label>Restart when it changes <input name=\"restart\" placeholder=\"shop.service (optional)\"></label></div>\
+             <label>Value <textarea name=\"value\" rows=\"2\" required spellcheck=\"false\" class=\"secret-value\"></textarea></label>\
+             <div>Machines {hosts}</div>\
+             <div class=\"fields\"><label>Where to make a new one <input name=\"url\" type=\"url\" placeholder=\"https://… (optional)\"></label>\
+             <label>Remind to replace it after (days) <input name=\"remind\" type=\"number\" min=\"0\" max=\"3650\" value=\"90\"></label></div>\
+             <label>Note <input name=\"note\" maxlength=\"500\" placeholder=\"what it may do, e.g. sending only, for shop.example.com\"></label>\
+             {}<div><button class=\"primary\">Set</button></div></form></details>",
+            csrf(c),
+            code_field()
+        )
+    } else {
+        String::new()
+    };
+    format!(
+        "<section class=\"card\" id=\"secrets\"><h2>Secrets</h2><p class=\"hint\">Keys and passwords this space's programs \
+         use. Each goes to its machines as a file only this space's logins read (<code>{}/&lt;space&gt;/&lt;name&gt;</code>); \
+         the space's instructions name it and say how to use it, never its value. If a value shows up in a chat, it is \
+         masked here, marked, and you are notified: replace it. Give each the least it needs (a sending-only key, one \
+         domain).</p>{rows}{form}</section>",
+        crate::secrets::REMOTE_DIR
+    )
+}
+
 /// The space's machines: how it logs in to each, root there, changing
 /// either, taking a machine from it; and (hub admins) adding one.
 fn machines_card(c: &Ctx, s: &SpaceView, o: &Overview, can_manage: bool) -> String {
@@ -2576,6 +2697,42 @@ fn space_post(c: &Ctx, name: &str, action: &str, form: &HashMap<String, String>)
         back(&here, r.map(|v| v.join("; ")))
     };
     match action {
+        "secret-set" => back(
+            &format!("{here}#secrets"),
+            get::<Vec<String>>(
+                c,
+                Op::SecretSet {
+                    name: name.into(),
+                    secret: f(form, "secret").trim().into(),
+                    value: f(form, "value").into(),
+                    options: crate::secrets::Options {
+                        hosts: form
+                            .iter()
+                            .filter(|(k, v)| k.starts_with("host-") && v.as_str() == "1")
+                            .map(|(k, _)| k["host-".len()..].to_string())
+                            .collect(),
+                        restart: f(form, "restart").trim().into(),
+                        url: f(form, "url").trim().into(),
+                        note: f(form, "note").trim().into(),
+                        remind_days: f(form, "remind").trim().parse().unwrap_or(0),
+                    },
+                    code: f(form, "code").into(),
+                },
+            )
+            .map(|r| format!("secret {} set: {}", f(form, "secret").trim(), r.join("; "))),
+        ),
+        "secret-rm" => back(
+            &format!("{here}#secrets"),
+            get::<Vec<String>>(
+                c,
+                Op::SecretRm {
+                    name: name.into(),
+                    secret: f(form, "secret").into(),
+                    code: f(form, "code").into(),
+                },
+            )
+            .map(|r| format!("secret {} removed: {}", f(form, "secret"), r.join("; "))),
+        ),
         "codex-new" => codex_new(c, name, form),
         "codex-unlock" => unlock(c, form, &here),
         "start" => control(Action::Start),
@@ -3614,8 +3771,9 @@ fn settings_page(c: &Ctx, flash: &Flash) -> Reply {
     let ts = get::<ops::TailscaleView>(c, Op::TailscaleShow).unwrap_or_default();
     let codex = get::<ops::CodexView>(c, Op::CodexShow).unwrap_or_default();
     let ca = ca_card(c);
+    let secrets = all_secrets_card(c);
     let b = format!(
-        "<h1>Settings</h1>{}{}{}{}{ca}<section class=\"card\"><h2>Network and access</h2><p class=\"hint\">Saved to \
+        "<h1>Settings</h1>{}{}{}{}{ca}{secrets}<section class=\"card\"><h2>Network and access</h2><p class=\"hint\">Saved to \
          <code>/etc/blackthorn/config.toml</code> and applied at once.{you} A change that would shut you out is \
          refused.</p>{peers_note}<form method=\"post\" action=\"/settings\" class=\"stack settings\">{}{fields}{}\
          <div><button class=\"primary\">Save</button></div></form></section>\
@@ -3647,6 +3805,53 @@ fn settings_page(c: &Ctx, flash: &Flash) -> Reply {
         ""
     };
     Reply::Html(200, page_with(c, "Settings", &b, flash, head))
+}
+
+/// Every secret on the hub: what to replace, and where, after a break-in.
+fn all_secrets_card(c: &Ctx) -> String {
+    let list = get::<Vec<crate::secrets::View>>(c, Op::SecretAll).unwrap_or_default();
+    let rows: String = list
+        .iter()
+        .map(|v| {
+            format!(
+                "<tr><td><a href=\"/space/{}#secrets\">{}</a></td><td><code>{}</code>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
+                url_encode(&v.space),
+                esc(&v.space),
+                esc(&v.meta.name),
+                if v.meta.leaked.is_some() {
+                    " <span class=\"badge bad\">seen in a chat</span>"
+                } else if v.due {
+                    " <span class=\"badge warn\">due</span>"
+                } else {
+                    ""
+                },
+                esc(&v.meta.hosts.join(", ")),
+                when_utc(v.meta.set_at),
+                if v.meta.url.is_empty() {
+                    "-".to_string()
+                } else {
+                    format!(
+                        "<a href=\"{0}\" rel=\"noreferrer noopener\" target=\"_blank\">{0}</a>",
+                        esc(&v.meta.url)
+                    )
+                }
+            )
+        })
+        .collect();
+    let body = if rows.is_empty() {
+        "<p>No secrets yet. Set them on a space's page.</p>".to_string()
+    } else {
+        format!(
+            "<div class=\"table-wrap\"><table><thead><tr><th>Space</th><th>Secret</th><th>Machines</th><th>Set</th>\
+             <th>Make a new one</th></tr></thead><tbody>{rows}</tbody></table></div>"
+        )
+    };
+    format!(
+        "<section class=\"card\" id=\"secrets\"><h2>Secrets</h2><p class=\"hint\">Every secret the hub keeps, sealed \
+         with its key in <code>{}</code> (root's). If the hub was broken into, replace each of them, starting with \
+         those that can do the most.</p>{body}</section>",
+        crate::secrets::MASTER
+    )
 }
 
 /// SSH certificates: the hub CA, the recovery key, the machines.

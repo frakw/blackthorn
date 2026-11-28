@@ -243,6 +243,52 @@ pub fn instructions(space_name: &str, state: &State, now: u64) -> String {
              log.\n",
         );
     }
+    if !space.secrets.is_empty() {
+        out.push_str(
+            "\n## Secrets\n\nThe administrator keeps these secrets for this space's programs and \
+             puts each on its machines as a file that only this space's logins read. You know \
+             their names and places, never their values, and that is on purpose: **never print, \
+             `cat`, echo, log or copy a secret's value**, and never put one in a command line, a \
+             file you write, an environment file or a message. Point programs at the file instead. \
+             Anything you print reaches your provider; blackthorn watches for that, and a secret \
+             seen there has to be replaced.\n\n",
+        );
+        for m in &space.secrets {
+            let _ = writeln!(
+                out,
+                "- `{}` on {}: `{}`{}{}",
+                m.name,
+                m.hosts
+                    .iter()
+                    .map(|h| format!("`{h}`"))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                crate::secrets::remote_path(&space.key, &m.name),
+                if m.restart.is_empty() {
+                    String::new()
+                } else {
+                    format!(" (restarts `{}` when it changes)", m.restart)
+                },
+                if m.note.is_empty() {
+                    String::new()
+                } else {
+                    format!(". {}", m.note)
+                }
+            );
+        }
+        out.push_str(
+            "\nHow programs use one, without its value passing through you:\n\n\
+             - A program that reads a file: give it the path (many take `*_FILE` settings).\n\
+             - Docker Compose: `secrets: { name: { file: <path> } }` and the service lists it; \
+             it is then `/run/secrets/name` in the container.\n\
+             - systemd: `LoadCredential=name:<path>`; the program reads \
+             `$CREDENTIALS_DIRECTORY/name`.\n\
+             - A program that takes only environment variables: start it through a small script \
+             that reads the file into the variable as it starts (`export KEY=\"$(cat <path>)\"; \
+             exec program`), without writing the value anywhere else.\n\n\
+             If a secret is missing or wrong, say so: only the administrator sets them.\n",
+        );
+    }
     for m in &space.machines {
         if state.hosts.get(&m.host).is_some_and(|h| h.blocked(now)) {
             let _ = writeln!(

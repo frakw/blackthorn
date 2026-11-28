@@ -5,7 +5,7 @@ coding agents live. They keep running there, you reach them from your phone
 or laptop, and each one can work on exactly one of your machines, over SSH,
 one way only.
 
-Status: **early (v0.18)**. It works and is tested end to end, but expect
+Status: **early (v0.19)**. It works and is tested end to end, but expect
 changes. Read [THREAT_MODEL.md](THREAT_MODEL.md) before trusting it with
 anything important.
 
@@ -514,6 +514,42 @@ sudo thorn ca recovery --replace                   # the old recovery key has be
 The old hub CA stops working on every machine reached; `thorn ca push
 --recovery-key FILE` reaches the rest later. `thorn ca status` shows the
 CAs, the machines that trust them and the latest certificates.
+
+### Secrets
+
+The keys and passwords a space's programs need (an email service's API
+key, a database password) should never pass through a chat: whatever an
+agent prints reaches its provider. Give them to blackthorn instead, on
+the space's page (**Secrets**) or with
+
+```sh
+sudo thorn secret set shop resend --url https://resend.com/api-keys --note "sending only, shop.example.com"
+# the value is asked for, hidden (or read from standard input)
+```
+
+- The hub keeps the value sealed (ChaCha20-Poly1305, under a key of its
+  own in `/etc/blackthorn/secrets.key`, root's) and never shows it again:
+  a secret can be replaced or removed, not read back.
+- On each of the space's machines it is
+  `/etc/blackthorn/secrets/<space id>/<name>`, root's, readable only by
+  that space's own logins. A unit given with `--restart` is restarted when
+  it changes.
+- The space's instructions name each secret, where it is, and how
+  programs take it without the value passing through the agent (a
+  `*_FILE` setting, Docker Compose `secrets:`, systemd `LoadCredential=`,
+  or a start script that reads it into a variable).
+- Every minute, what the chats wrote and ran is searched for the values
+  (the latest, and the one before for a day). A secret seen there is
+  masked on the web as `[secret: name]`, marked on its space's page,
+  written to the space's log, and notified: replace it.
+- Each secret can carry the address to make a new one and a reminder to
+  replace it after some days. Settings lists every secret on the hub: the
+  list to go through if the hub was broken into.
+
+A space that runs a program can make it print the secret, and a space
+with root on a machine reads everything there, so give each secret the
+least it needs (a sending-only key, one domain) and keep it easy to
+replace.
 
 ### macOS and Windows machines
 

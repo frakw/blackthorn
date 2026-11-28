@@ -90,10 +90,13 @@ fn copy_all(state: &State) -> Result<()> {
         .and_then(|t| toml::from_str(&t).ok())
         .unwrap_or_default();
     let mut live = BTreeMap::new();
-    for s in state
+    // Secrets are looked for in what the chats wrote.
+    let scanner = crate::secrets::Scanner::load(state, now());
+    let mut leaks = Vec::new();
+    for (space_name, s) in state
         .spaces
-        .values()
-        .filter(|s| s.agent == CLAUDE || s.agent == CODEX)
+        .iter()
+        .filter(|(_, s)| s.agent == CLAUDE || s.agent == CODEX)
     {
         let codex = s.agent == CODEX;
         let files = if codex {
@@ -124,6 +127,12 @@ fn copy_all(state: &State) -> Result<()> {
                     } else {
                         commands(&text, &chat)
                     });
+                    if !scanner.is_empty() {
+                        let found = scanner.find(&text);
+                        if !found.is_empty() {
+                            leaks.push((found, space_name.clone(), chat.clone()));
+                        }
+                    }
                     live.insert(key, to);
                 }
                 Err(_) => {
@@ -137,7 +146,11 @@ fn copy_all(state: &State) -> Result<()> {
     }
     // Forget transcripts that are gone.
     seen.offsets = live;
-    crate::sys::write_file(seen_path, &toml::to_string(&seen)?, 0o600, None)
+    crate::sys::write_file(seen_path, &toml::to_string(&seen)?, 0o600, None)?;
+    for (found, space, chat) in leaks {
+        crate::secrets::seen(&found, &space, &chat);
+    }
+    Ok(())
 }
 
 /// The complete lines after `from`, the offset after them, and whether the

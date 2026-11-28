@@ -181,6 +181,10 @@ pub enum Pending {
     /// Send the certificate authorities to trust (one was added or
     /// replaced).
     Trust,
+    /// Put a space's secret there (its latest version).
+    Secret { key: String, name: String },
+    /// Remove a space's secret from there.
+    SecretRm { key: String, name: String },
 }
 
 impl Pending {
@@ -189,7 +193,9 @@ impl Pending {
         match self {
             Pending::Accounts { key, .. }
             | Pending::Revoke { key }
-            | Pending::Remove { key, .. } => key,
+            | Pending::Remove { key, .. }
+            | Pending::Secret { key, .. }
+            | Pending::SecretRm { key, .. } => key,
             Pending::Trust => "",
         }
     }
@@ -412,6 +418,59 @@ pub struct Space {
     /// Other accounts it is shared with, and how far.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub shares: BTreeMap<String, Level>,
+    /// The secrets its programs use (their values are sealed apart; see
+    /// secrets.rs).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub secrets: Vec<SecretMeta>,
+}
+
+/// A secret of a space's: everything but its value.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct SecretMeta {
+    pub name: String,
+    /// The machines it is put on.
+    #[serde(default)]
+    pub hosts: Vec<String>,
+    /// A systemd unit to restart when it changes (the machine's, or the
+    /// space's user's).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub restart: String,
+    /// Where to make a new one (the service's key page).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub url: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub note: String,
+    /// Remind to replace it after this many days (0: never).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub remind_days: u32,
+    pub version: u32,
+    /// When this version was set.
+    pub set_at: u64,
+    /// The version each machine has.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub delivered: BTreeMap<String, u32>,
+    /// The value before is still looked for (and kept) until then.
+    #[serde(default, skip_serializing_if = "is_zero64")]
+    pub previous_until: u64,
+    /// Where it was last seen in the open, and when.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub leaked: Option<Leak>,
+    /// When a reminder to replace it was sent.
+    #[serde(default, skip_serializing_if = "is_zero64")]
+    pub reminded: u64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Leak {
+    pub at: u64,
+    /// "chat 0199a2c4 of space shop", say.
+    pub place: String,
+}
+
+fn is_zero64(n: &u64) -> bool {
+    *n == 0
 }
 
 /// A machine a space works on.
@@ -490,6 +549,7 @@ impl Space {
             title: None,
             owner: None,
             shares: BTreeMap::new(),
+            secrets: Vec::new(),
         }
     }
 

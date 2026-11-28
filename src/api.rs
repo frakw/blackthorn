@@ -242,6 +242,26 @@ pub enum Op {
         name: String,
         key: String,
     },
+    /// A space's secrets (never their values).
+    SecretList {
+        name: String,
+    },
+    /// Every space's secrets: the list to go through after a break-in.
+    SecretAll,
+    /// Sets a space's secret (new, or a new value).
+    SecretSet {
+        name: String,
+        secret: String,
+        value: String,
+        #[serde(default)]
+        options: crate::secrets::Options,
+        code: String,
+    },
+    SecretRm {
+        name: String,
+        secret: String,
+        code: String,
+    },
     /// SSH certificates: the CAs, the machines trusting them, the latest.
     CaShow,
     /// Makes the recovery key (again, with `replace`): its private half,
@@ -497,6 +517,8 @@ impl Op {
                 | Op::UpdateCheck { .. }
                 | Op::CodexShow
                 | Op::CaShow
+                | Op::SecretList { .. }
+                | Op::SecretAll
                 | Op::Account
                 | Op::NotifyShow
                 | Op::PasskeyLogin { .. }
@@ -532,6 +554,8 @@ impl Op {
             | Op::CodexInstall { code }
             | Op::CaRecovery { code, .. }
             | Op::HostDropKey { code, .. }
+            | Op::SecretSet { code, .. }
+            | Op::SecretRm { code, .. }
             | Op::AccountPassword { code, .. }
             | Op::AccountTotpBegin { code }
             | Op::SpaceRename { code, .. }
@@ -936,7 +960,23 @@ fn dispatch(req: Request, server: &Mutex<Server>) -> Out {
             return (Err(e), Some(user));
         }
     }
-    let r = run_op(req, server, &user, admin, now);
+    // What chats said and ran, shown on the web: with any secret's value
+    // masked.
+    let shows_chats = matches!(
+        req.op,
+        Op::ChatFeed { .. }
+            | Op::CodexFeed { .. }
+            | Op::SpaceScreen { .. }
+            | Op::Activity { .. }
+            | Op::ChatList { .. }
+            | Op::CodexChats { .. }
+    );
+    let mut r = run_op(req, server, &user, admin, now);
+    if shows_chats {
+        if let Ok(v) = r.as_mut() {
+            crate::secrets::mask_reply(v);
+        }
+    }
     (r, Some(user))
 }
 
@@ -1006,7 +1046,10 @@ fn need(op: &Op) -> Need {
         | Op::CodexInstall { .. }
         | Op::CaShow
         | Op::CaRecovery { .. }
-        | Op::HostDropKey { .. } => Need::Admin,
+        | Op::HostDropKey { .. }
+        | Op::SecretAll => Need::Admin,
+        Op::SecretList { name } => one(name, View),
+        Op::SecretSet { name, .. } | Op::SecretRm { name, .. } => one(name, Manage),
         Op::ChatFeed { name, .. }
         | Op::ChatCommands { name }
         | Op::SpaceScreen { name }
@@ -1724,6 +1767,29 @@ fn run_op(
         Op::LoginApiKey { name, key } => json(ops::login_api_key(&name, &key)?),
         Op::CodexShow => json(ops::codex_view()?),
         Op::CaShow => json(crate::ca::status()?),
+        Op::SecretList { name } => {
+            let (_, st) = ctx::read_only()?;
+            st.space(&name)?;
+            json(crate::secrets::list(&st, Some(&name), now))
+        }
+        Op::SecretAll => {
+            let (_, st) = ctx::read_only()?;
+            json(crate::secrets::list(&st, None, now))
+        }
+        Op::SecretSet {
+            name,
+            secret,
+            value,
+            options,
+            ..
+        } => json(crate::secrets::set(
+            &name,
+            secret.trim(),
+            value.trim_end_matches(['\r', '\n']).as_bytes(),
+            &options,
+            user,
+        )?),
+        Op::SecretRm { name, secret, .. } => json(crate::secrets::remove(&name, &secret, user)?),
         Op::CaRecovery { replace, .. } => json(crate::ca::make_recovery(replace)?),
         Op::HostDropKey { name, .. } => json(crate::ca::drop_key(&name)?),
         Op::CodexInstall { .. } => json(ops::codex_install()?),
@@ -2267,6 +2333,20 @@ pub fn all_op_names() -> Vec<String> {
         },
         Op::CodexShow,
         Op::CodexInstall { code: s() },
+        Op::SecretList { name: s() },
+        Op::SecretAll,
+        Op::SecretSet {
+            name: s(),
+            secret: s(),
+            value: s(),
+            options: Default::default(),
+            code: s(),
+        },
+        Op::SecretRm {
+            name: s(),
+            secret: s(),
+            code: s(),
+        },
         Op::CaShow,
         Op::CaRecovery {
             replace: false,
@@ -2390,6 +2470,10 @@ pub fn all_op_names() -> Vec<String> {
             | Op::CaShow
             | Op::CaRecovery { .. }
             | Op::HostDropKey { .. }
+            | Op::SecretList { .. }
+            | Op::SecretAll
+            | Op::SecretSet { .. }
+            | Op::SecretRm { .. }
             | Op::CodexChats { .. }
             | Op::CodexFeed { .. }
             | Op::CodexNew { .. }
