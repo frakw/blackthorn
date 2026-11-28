@@ -623,7 +623,8 @@ if hub runuser -u "bt-$kr" -- ssh t1 'touch /root/x' 2>/dev/null; then fail "the
 say "certificates: the recovery key, a new hub CA, certificates only"
 hub sh -c "/usr/local/bin/thorn ca recovery | sed -n '/BEGIN OPENSSH PRIVATE KEY/,/END OPENSSH PRIVATE KEY/p' > /tmp/rk"
 hub grep -q "BEGIN OPENSSH PRIVATE KEY" /tmp/rk && ok "thorn ca recovery prints the recovery key" || fail "recovery key: $(hub cat /tmp/rk)"
-part=$(hub sed -n 2p /tmp/rk)
+# Line 2 starts every unencrypted ed25519 key alike; line 4 is its own.
+part=$(hub sed -n 4p /tmp/rk)
 [ -z "$(hub grep -rlF "$part" /etc/blackthorn /var/lib/blackthorn 2>/dev/null)" ] && ok "and does not keep it" || fail "the recovery key is kept on the hub"
 thorn ca recovery 2>&1 | grep -q -- "--replace" && ok "a second one needs --replace" || fail "recovery twice"
 thorn _tick >/dev/null 2>&1
