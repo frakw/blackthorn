@@ -308,7 +308,7 @@ pub fn set(space: &str, name: &str, value: &[u8], o: &Options, by: &str) -> Resu
     let hosts: Vec<String> = if o.hosts.is_empty() {
         s.hosts()
             .into_iter()
-            .filter(|h| linux(h))
+            .filter(|h| linux(*h))
             .map(String::from)
             .collect()
     } else {
@@ -316,7 +316,7 @@ pub fn set(space: &str, name: &str, value: &[u8], o: &Options, by: &str) -> Resu
             if !s.on(h) {
                 bail!("{space} does not work on {h}");
             }
-            if !linux(h) {
+            if !linux(h.as_str()) {
                 bail!("secrets go to set-up Linux machines; {h} is not one (thorn host setup {h})");
             }
         }
@@ -491,7 +491,6 @@ pub fn forget(key: &str) {
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct View {
     pub space: String,
-    #[serde(flatten)]
     pub meta: SecretMeta,
     pub path: String,
     /// Time to replace it (its reminder is due).
