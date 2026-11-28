@@ -954,6 +954,9 @@ mod tests {
             logins: vec![],
             pending: vec![],
             problem: None,
+            ca: false,
+            ca_problem: None,
+            key_dropped: false,
         };
         let machine = |n: &str, h: &str| MachineView {
             host: h.into(),

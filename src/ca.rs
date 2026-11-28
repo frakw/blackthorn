@@ -596,6 +596,9 @@ pub fn push_trust(name: &str, ca: Option<&Path>) -> Result<()> {
     Ok(())
 }
 
+/// The machines reached, and those not (with why).
+pub type Pushed = (Vec<String>, Vec<(String, String)>);
+
 /// A copy of a private key file only root reads (ssh-keygen refuses one
 /// others may read). Removed by the caller.
 fn private_copy(from: &Path) -> Result<PathBuf> {
@@ -614,7 +617,7 @@ fn private_copy(from: &Path) -> Result<PathBuf> {
 /// `recovery`, the recovery key's file, when the old hub CA must not be
 /// used: after a break-in). The old hub CA is gone afterwards. Returns
 /// the machines reached and those not (with why).
-pub fn rotate(recovery: Option<&Path>) -> Result<(Vec<String>, Vec<(String, String)>)> {
+pub fn rotate(recovery: Option<&Path>) -> Result<Pushed> {
     sys::require_root()?;
     ensure_hub_ca()?;
     let given = recovery.map(private_copy).transpose()?;
@@ -651,7 +654,7 @@ pub fn rotate(recovery: Option<&Path>) -> Result<(Vec<String>, Vec<(String, Stri
 
 /// Sends every machine that trusts the CA the CAs to trust, with a
 /// certificate from `signer` (a private key file).
-pub fn push(recovery: &Path) -> Result<(Vec<String>, Vec<(String, String)>)> {
+pub fn push(recovery: &Path) -> Result<Pushed> {
     sys::require_root()?;
     let given = private_copy(recovery)?;
     let r = push_all(&given);
@@ -659,7 +662,7 @@ pub fn push(recovery: &Path) -> Result<(Vec<String>, Vec<(String, String)>)> {
     r
 }
 
-fn push_all(signer: &Path) -> Result<(Vec<String>, Vec<(String, String)>)> {
+fn push_all(signer: &Path) -> Result<Pushed> {
     let (_, state) = crate::ctx::read_only()?;
     let mut ok = Vec::new();
     let mut failed = Vec::new();
