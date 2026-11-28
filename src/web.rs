@@ -1724,35 +1724,12 @@ fn chat_items_html(items: &[crate::chat::Item]) -> String {
     for it in items {
         match it.kind.as_str() {
             "user" => out.push_str(&format!(
-                "<div class=\"msg user\">{}{}{}</div>",
+                "<div class=\"msg user\">{}<div class=\"bubble\">{}</div></div>",
                 it.by
                     .as_ref()
                     .map(|b| format!("<span class=\"by\">{}</span>", esc(b)))
                     .unwrap_or_default(),
-                if it.text.is_empty() {
-                    String::new()
-                } else {
-                    format!("<div class=\"bubble\">{}</div>", esc(&it.text))
-                },
-                if it.files.is_empty() {
-                    String::new()
-                } else {
-                    format!(
-                        "<div class=\"sent-files\">{}</div>",
-                        it.files
-                            .iter()
-                            .map(|f| format!(
-                                "<span class=\"sent-file\">{}{}</span>",
-                                if crate::codex::is_picture(f) || f == "picture" {
-                                    "🖼 "
-                                } else {
-                                    "📎 "
-                                },
-                                esc(f)
-                            ))
-                            .collect::<String>()
-                    )
-                }
+                esc(&it.text)
             )),
             "assistant" => out.push_str(&format!(
                 "<div class=\"msg assistant\">{}</div>",
@@ -4543,12 +4520,35 @@ fn codex_items_html(items: &[crate::codex::Item]) -> String {
         let id = esc(&it.id);
         match it.kind.as_str() {
             "user" => out.push_str(&format!(
-                "<div class=\"msg user\">{}<div class=\"bubble\">{}</div></div>",
+                "<div class=\"msg user\">{}{}{}</div>",
                 it.by
                     .as_ref()
                     .map(|b| format!("<span class=\"by\">{}</span>", esc(b)))
                     .unwrap_or_default(),
-                esc(&it.text)
+                if it.text.is_empty() {
+                    String::new()
+                } else {
+                    format!("<div class=\"bubble\">{}</div>", esc(&it.text))
+                },
+                if it.files.is_empty() {
+                    String::new()
+                } else {
+                    format!(
+                        "<div class=\"sent-files\">{}</div>",
+                        it.files
+                            .iter()
+                            .map(|f| format!(
+                                "<span class=\"sent-file\">{}{}</span>",
+                                if crate::codex::is_picture(f) || f == "picture" {
+                                    "🖼 "
+                                } else {
+                                    "📎 "
+                                },
+                                esc(f)
+                            ))
+                            .collect::<String>()
+                    )
+                }
             )),
             "agent" => out.push_str(&format!(
                 "<div class=\"msg assistant\">{}</div>",
