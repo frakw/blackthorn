@@ -1390,7 +1390,10 @@ since = 1
         st.save(&path).unwrap();
         let saved = std::fs::read_to_string(&path).unwrap();
         assert!(!saved.contains("bridges"), "bridges are gone");
-        assert!(!saved.contains("\nagent = "), "the old agent field is gone");
+        assert!(
+            saved.contains("[[spaces.fig-claude.agents]]"),
+            "the agent is in a table of its own: {saved}"
+        );
         assert_eq!(State::load(&path).unwrap(), st);
     }
 
