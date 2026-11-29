@@ -185,6 +185,7 @@ details.pop .pop-body h2 { margin: 0; font-size: 17px; }
 .badge.local { border-color: color-mix(in srgb, var(--berry) 50%, var(--line)); color: var(--berry); }
 .page-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .page-head h1 { margin-bottom: 4px; }
+.page-head .buttons { align-items: center; }
 details.more { border-top: 1px dashed var(--line); padding-top: 8px; }
 details.more summary { cursor: pointer; color: var(--dim); font-size: 14px; }
 details.more > .stack { margin-top: 10px; }
