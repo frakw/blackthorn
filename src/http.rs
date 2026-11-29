@@ -209,12 +209,7 @@ pub fn read_request<R: Read>(r: BufReader<R>, remote: IpAddr) -> Result<Request>
         Some((_, v)) => v.parse().context("bad content-length")?,
         None => 0,
     };
-    let max = if target
-        .split('?')
-        .next()
-        .unwrap_or("")
-        .ends_with("/chat-upload")
-    {
+    let max = if is_upload(target.split('?').next().unwrap_or("")) {
         MAX_UPLOAD_BODY
     } else {
         MAX_BODY
@@ -232,6 +227,12 @@ pub fn read_request<R: Read>(r: BufReader<R>, remote: IpAddr) -> Result<Request>
         remote,
         secure: false,
     })
+}
+
+/// Where files for a chat are sent: a Claude chat's `/chat-upload`, a
+/// Codex chat's `/space/N/codex/ID/upload`.
+fn is_upload(path: &str) -> bool {
+    path.ends_with("/chat-upload") || (path.contains("/codex/") && path.ends_with("/upload"))
 }
 
 fn reason(status: u16) -> &'static str {
@@ -289,6 +290,10 @@ mod tests {
         assert!(parse("GET /\r\n\r\n").is_err());
         assert!(parse("POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n").is_err());
         assert!(parse("POST / HTTP/1.1\r\nContent-Length: 99999999\r\n\r\n").is_err());
+        assert!(is_upload("/space/a/chat/x/chat-upload"));
+        assert!(is_upload("/space/a/codex/x/upload"));
+        assert!(!is_upload("/space/a/codex/x/send"));
+        assert!(!is_upload("/upload"));
         assert!(parse("POST / HTTP/1.1\r\nContent-Length: 10\r\n\r\nshort").is_err());
         let huge = format!("GET / HTTP/1.1\r\nX: {}\r\n\r\n", "a".repeat(MAX_HEAD));
         assert!(parse(&huge).is_err());

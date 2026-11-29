@@ -148,7 +148,7 @@ pub fn scan(addr: IpAddr, port: u16) -> Result<Vec<String>> {
     let out = Command::new("ssh-keyscan")
         .args([
             "-T",
-            "5",
+            "10",
             "-p",
             &port.to_string(),
             "-t",
@@ -160,9 +160,20 @@ pub fn scan(addr: IpAddr, port: u16) -> Result<Vec<String>> {
         .context("running ssh-keyscan")?;
     let keys = parse_keyscan(&String::from_utf8_lossy(&out.stdout));
     if keys.is_empty() {
+        let why = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        let said = String::from_utf8_lossy(&out.stdout);
         bail!(
             "could not read the SSH host keys of {addr} port {port}: {}",
-            String::from_utf8_lossy(&out.stderr).trim()
+            if !why.is_empty() {
+                why
+            } else if said.lines().any(|l| l.starts_with('#')) {
+                "its SSH server answered but offered no ed25519, ecdsa or rsa key".into()
+            } else {
+                "no answer within 10 seconds. Check from the hub that the port is \
+                 open to it (nc -vz ADDRESS PORT): the machine's firewall, or \
+                 tailnet access rules, may let other devices in but not the hub"
+                    .into()
+            }
         );
     }
     Ok(keys)

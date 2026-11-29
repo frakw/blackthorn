@@ -55,9 +55,13 @@ pub fn run(key: &str) -> Result<()> {
         };
         // Codex runs behind the hub's bridge, which starts it.
         let (prog, args) = if launch.kind == LaunchKind::Codex {
+            // Once thorn is updated, this one's file is gone ("… (deleted)"):
+            // the bridge starts from the new one.
             let me = std::env::current_exe()
                 .map(|p| p.display().to_string())
-                .unwrap_or_else(|_| "/usr/local/bin/thorn".into());
+                .ok()
+                .filter(|p| !p.ends_with(" (deleted)") && std::path::Path::new(p).exists())
+                .unwrap_or_else(|| "/usr/local/bin/thorn".into());
             (me, vec!["_codex".to_string(), key.to_string()])
         } else {
             (launch.bin.clone(), args)

@@ -817,6 +817,12 @@ r=$(web_json "/space/t1-codex/codex/$cid2/upload" --data-urlencode "filename=dot
 up=$(echo "$r" | grep -o '"data":"[^"]*"' | cut -d'"' -f4)
 case "$up" in .uploads/*-dot.png) ok "a picture is saved in the space";; *) fail "codex upload: $r";; esac
 hub test -f "/var/lib/blackthorn/spaces/$kc/t1-codex/$up" && [ "$(hub stat -c %U "/var/lib/blackthorn/spaces/$kc/t1-codex/$up")" = "$(hub stat -c %U "/var/lib/blackthorn/spaces/$kc/t1-codex")" ] && ok "as the space's user, in its folder" || fail "codex upload owner"
+# A bigger file than an ordinary form may carry (64 KB).
+admin sh -c 'head -c 300000 /dev/urandom | base64 -w0 > /tmp/big.b64'
+r=$(web_json "/space/t1-codex/codex/$cid2/upload" --data-urlencode "filename=big.bin" --data-urlencode "data@/tmp/big.b64")
+big=$(echo "$r" | grep -o '"data":"[^"]*"' | cut -d'"' -f4)
+[ -n "$big" ] && [ "$(hub stat -c %s "/var/lib/blackthorn/spaces/$kc/t1-codex/$big")" = 300000 ] && ok "a 300 KB file is saved whole" || fail "codex big upload: $r"
+r=$(thorn _tick 2>&1); echo "$r" | grep -q "codex: restarted" && fail "a current bridge is restarted: $r" || ok "a bridge on this thorn is left running"
 r=$(web_json "/space/t1-codex/codex/$cid2/send" --data-urlencode "text=look at this" --data-urlencode "files=$up" --data-urlencode "model=gpt-fake-mini" --data-urlencode "effort=low")
 echo "$r" | grep -q '"ok":"sent"' && ok "a message goes with the picture and another model" || fail "codex send with: $r"
 for _ in $(seq 10); do hub grep -q "turn/start model=gpt-fake-mini effort=low" "/var/lib/blackthorn/spaces/$kc/fake-codex.args" && break; sleep 1; done

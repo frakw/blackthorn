@@ -598,6 +598,7 @@ fn handle(b: &Bridge, req: &Value) -> Result<Value> {
         "list" => Ok(serde_json::to_value(list(b)?)?),
         "feed" => Ok(serde_json::to_value(feed(b, req)?)?),
         "models" => Ok(serde_json::to_value(models(b)?)?),
+        "version" => Ok(json!({"version": env!("CARGO_PKG_VERSION")})),
         "new" => {
             let with = with_of(req);
             let input = text_input(b, req, &with)?;

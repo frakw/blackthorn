@@ -535,6 +535,41 @@ pub fn call(key: &str, req: Value, wait: Duration) -> Result<Value> {
     Ok(v["ok"].clone())
 }
 
+/// After an update a space's bridge still runs the thorn it started
+/// with, which may not know what the hub now asks of it (choosing the
+/// model, files): restart it, once none of its chats is working or
+/// waiting on an answer. Every minute, from the tick.
+pub fn tick(state: &crate::state::State) {
+    let ours = env!("CARGO_PKG_VERSION");
+    for (name, s) in &state.spaces {
+        if s.agent != crate::config::CODEX {
+            continue;
+        }
+        let old = match call(&s.key, json!({"op": "version"}), Duration::from_secs(5)) {
+            Ok(v) => v["version"].as_str() != Some(ours),
+            // Bridges from before v0.20 do not know the question.
+            Err(e) => e.to_string().starts_with("unknown request"),
+        };
+        if !old {
+            continue;
+        }
+        let busy = match call(&s.key, json!({"op": "list"}), QUICK) {
+            Ok(v) => serde_json::from_value::<Vec<Chat>>(v).map_or(true, |l| {
+                l.iter()
+                    .any(|c| matches!(c.state.as_str(), "working" | "waiting"))
+            }),
+            Err(_) => true,
+        };
+        if busy {
+            continue;
+        }
+        match sys::systemctl(&["try-restart", &paths::space_unit(&s.key)]) {
+            Ok(()) => println!("codex: restarted space {name} on thorn {ours}"),
+            Err(e) => eprintln!("codex: restarting space {name}: {e:#}"),
+        }
+    }
+}
+
 /// The space, which must run Codex.
 fn space(name: &str) -> Result<crate::state::Space> {
     sys::require_root()?;

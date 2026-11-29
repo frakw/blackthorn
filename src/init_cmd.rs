@@ -474,6 +474,7 @@ pub fn tick() -> Result<()> {
     let (cfg, state) = crate::ctx::read_only()?;
     crate::ca::tick(&cfg, &state, now());
     crate::secrets::tick();
+    crate::codex::tick(&state);
     crate::tls::tick(&cfg);
     crate::activity::tick(&state);
     crate::reach::tick(&state);
