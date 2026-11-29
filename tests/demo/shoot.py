@@ -110,6 +110,7 @@ def webkit(p):
         ("unlock", lambda: unlock(page, chat)),
         # The header (Log out), a space's chats (Continue, Stop, Delete).
         ("space", lambda: shot(page, "/space/web-claude", "webkit-space", full=True, before=measure)),
+        ("chats", lambda: shot(page, "/chats", "webkit-chats", full=True)),
         ("continue", lambda: shot(page, "/space/web-claude", "webkit-space-running", full=True, before=go_on)),
         # A chat's model menu, on a long chat and on a short one (where it
         # must open downward).
