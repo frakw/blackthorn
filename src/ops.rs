@@ -1387,8 +1387,9 @@ pub fn space_rename(old: &str, new: &str, rc_name: Option<String>) -> Result<boo
             sys::systemctl(&["stop", unit])?;
         }
         move_workdir(r, &s.rc_name)?;
+        let dir = s.rc_name.clone();
         if let Some(r) = s.run_mut(CLAUDE) {
-            r.dir = s.rc_name.clone();
+            r.dir = dir;
         }
     }
     ctx.state.spaces.remove(old);

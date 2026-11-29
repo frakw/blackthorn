@@ -54,7 +54,7 @@ they are enforced by the kernel or by what the space has, not by the model.
 
 | Control | Mechanism |
 |---|---|
-| Spaces are separated | Each space is its own Unix user with its own home (mode 0700). |
+| Spaces are separated | Each agent of each space is its own Unix user with its own home (mode 0700), units and ssh-agent. Two agents of one space (Claude and Codex, say) cannot read each other's sign-in, chats or agent: a model from one company never sees the other company's token. On the machines they share the space's logins, so what one may do there, the other may too. |
 | A space reaches only its machines | nftables rules match the space's uid and allow only the IP and SSH port of each of its machines while not blocked, plus DNS and HTTPS. Everything else is rejected. Only hub admins add a machine to a space. |
 | Blocks and taking a machine away are immediate | There is no "established connections are allowed" rule for spaces, so packets on open connections are rejected too. Keys are removed from agents at the same time. Timed blocks end within a minute of their time. |
 | Each machine gets only the login it was given | A space's user key is per machine, and its agent holds one only while the space may log in there as a user or root; on a machine where it is read-only it holds only its read-only key, which logs in as nothing more. |
@@ -95,7 +95,10 @@ Know these before you rely on it.
    avoid it. Codex spaces are the same with your ChatGPT account, or with
    the API key they were given (`~/.codex/auth.json`, readable by the
    space): give each its own key with only the permissions it needs, so it
-   can be revoked alone.
+   can be revoked alone. Two agents of one space are kept apart on the hub,
+   but on the machines they are one login: the machines' logs, and root on
+   approval, show the space, not which of its agents ran a command (the
+   hub's activity log, read from each agent's transcripts, does name it).
 
 2. **A space's machines are one trust zone.** Injected text from any of a
    space's machines can drive what it does on the others, as far as its

@@ -18,8 +18,9 @@ anything important.
 2. **Many machines from one place.** Sign in to Claude on the hub only. The
    machines it works on need an SSH server and one line in
    `authorized_keys`. Linux, macOS and Windows.
-3. **One-way isolation, simple permissions.** A space is *one agent + the
-   machines you give it*. It can reach those machines and nothing else; the
+3. **One-way isolation, simple permissions.** A space is *the machines you
+   give it, and the agents that work on them* (Claude, Codex, or both, each
+   a user of its own on the hub). It can reach those machines and nothing else; the
    machines cannot reach the hub at all. Cut a machine off from everything
    with one **block**. All of it is enforced by the kernel, not by asking
    the model. On the machines themselves, each space has **logins of its
@@ -44,13 +45,13 @@ anything important.
  │ thorn (root): state, keys, firewall, systemd units                │
  │ web UI: unprivileged process ── root API on a Unix socket         │
  │                                                                   │
- │ space "fig-claude"  = Unix user bt-1a2b3c4d                       │
- │   tmux ─ claude remote-control      ssh-agent: fig's key          │
- │                                     nftables: may reach fig:22    │
- │ space "ops"         = Unix user bt-5e6f7a8b                       │
- │   tmux ─ codex (chats on the web)   ssh-agent: fig's read-only    │
- │                                       key, nas's user key         │
- │                                     nftables: fig:22, nas:22      │
+ │ space "fig-claude"                                                │
+ │   claude = Unix user bt-1a2b3c4d    ssh-agent: fig's key          │
+ │   tmux ─ claude remote-control      nftables: may reach fig:22    │
+ │ space "ops"                                                       │
+ │   claude = Unix user bt-5e6f7a8b    ssh-agent: fig's read-only    │
+ │   codex  = Unix user bt-9c0d1e2f      key, nas's user key (each)  │
+ │   tmux ─ codex (chats on the web)   nftables: fig:22, nas:22      │
  └───────────────┬───────────────────────────────────────────────────┘
                  │ outbound SSH only
         ┌────────┴─────────┐
@@ -59,10 +60,11 @@ anything important.
        (machines cannot connect to the hub: the hub's firewall drops them)
 ```
 
-Each space is:
+Each agent of a space is:
 
-- **its own Unix user** (`bt-<key>`), so spaces cannot read each other's
-  files, credentials or agents;
+- **its own Unix user** (`bt-<key>`), so spaces, and the agents of one
+  space, cannot read each other's files, sign-ins, chats or ssh-agents
+  (Codex never sees Claude's token, nor Claude OpenAI's);
 - **a systemd unit** (`blackthorn-space@<key>`) running a tmux server whose
   only pane runs the agent, sandboxed with `ProtectSystem=strict`,
   `ProtectHome`, `NoNewPrivileges` and friends;
@@ -288,19 +290,20 @@ restores the old settings at any time.
 |---|---|
 | `thorn init [--claude-from PATH] [--no-web]` | Set up the hub (the installer runs it), or update Claude Code |
 | `thorn status [--json]` | The map: machines, the spaces on them, hub health |
-| `thorn ls` | Spaces: machines, agent, logins, state, what they can reach |
-| `thorn new HOST [--agent A] [--name N] [--access user\|read-only] [--root 8h\|forever\|no] [--single] [--local] [--arg A]...` | Create a space on a machine |
-| `thorn login SPACE [--api-key]` | Sign a Claude or Codex space in, then start it (Codex: a device code, or an API key on standard input) |
+| `thorn ls` | Spaces: machines, agents, logins, state, what they can reach |
+| `thorn new HOST [--agent A[,B]] [--name N] [--access user\|read-only] [--root 8h\|forever\|no] [--single] [--local] [--arg A]...` | Create a space on a machine, with one agent or several (`--agent claude,codex`) |
+| `thorn agent ls SPACE` / `agent add SPACE AGENT` / `agent rm SPACE AGENT [--purge]` | A space's agents: list, add one, take one away (its sign-in and chats are archived unless `--purge`) |
+| `thorn login SPACE [--agent A] [--api-key]` | Sign a space's Claude or Codex in, then start it (Codex: a device code, or an API key on standard input) |
 | `thorn codex status` / `install` | OpenAI's Codex on the hub: its version; install or update it |
 | `thorn codex chats\|show\|new\|send\|stop\|answer\|rename\|archive\|models SPACE ...` | A Codex space's chats: list, read, start, write (with `--file`, `--model`, `--effort`), stop, answer what Codex asks; the models it offers |
-| `thorn start\|stop\|restart SPACE... \| --all` | Control spaces |
+| `thorn start\|stop\|restart SPACE... \| --all [--agent A]` | Control spaces (each of their agents, or one) |
 | `thorn connect SPACE HOST [--access read-only\|user]` / `thorn disconnect SPACE HOST` | Let a space work on one more machine (read-only by default); take one from it |
 | `thorn access SPACE user\|read-only [--host H]` | A space's usual login on one of its machines; applies at once |
 | `thorn root SPACE [--host H] [--take] [--for 8h \| --forever \| --ask \| --off]` | Give a space root on one of its machines for a time (at most 72h), until taken back, or on approval; take it back. One space at a time per machine (`--take` takes it over) |
 | `thorn approvals [--all]` / `thorn approve ID` / `thorn deny ID [--reason R]` | Root commands spaces with root on approval asked for |
 | `thorn log SPACE [-n 50]` | The commands a space ran (recorded by root) |
-| `thorn attach SPACE` | Open the space's terminal |
-| `thorn screen SPACE` / `thorn send SPACE TEXT` | Read or type into the terminal without attaching |
+| `thorn attach SPACE [--agent A]` | Open the terminal of a space's agent |
+| `thorn screen SPACE [--agent A]` / `thorn send SPACE [--agent A] TEXT` | Read or type into the terminal without attaching |
 | `thorn rename OLD NEW [--rc-name N]` | Rename; same chats |
 | `thorn share SPACE ACCOUNT view\|use\|manage\|none` / `thorn owner SPACE ACCOUNT` | Share a space; give it away |
 | `thorn chat ls SPACE` / `chat new SPACE [--name N]` / `chat send SPACE ID TEXT` / `chat stop SPACE ID` / `chat rm SPACE ID` | A space's Claude chats |
@@ -349,7 +352,13 @@ sudo thorn login fig-codex              # a page and a code to enter there
 echo "$OPENAI_API_KEY" | sudo thorn login fig-codex --api-key   # or a key
 ```
 
-A Codex space reads its instructions from `AGENTS.md`, runs Codex without
+One space can run both: `sudo thorn new fig --agent claude,codex`, or
+`sudo thorn agent add fig-claude codex` later (sign it in with
+`sudo thorn login fig-claude --agent codex`). Each agent runs as a user of
+its own on the hub, so neither reads the other's sign-in or chats; on the
+machines both log in as the space, with the same logins, root and secrets.
+
+Codex reads its instructions from `AGENTS.md`, runs Codex without
 Codex's own sandbox (the space already is one: its own user, firewall and
 logins) and with Codex asking before commands it is unsure of. Its chats
 are on its page in the web UI: start as many as you like, each a
