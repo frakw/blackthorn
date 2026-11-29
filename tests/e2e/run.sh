@@ -861,15 +861,15 @@ thorn rm t1-cx2 --purge >/dev/null
 
 say "spaces of several agents"
 # The key of a space's agent: its [[spaces.NAME.agents]] table with agent = AGENT.
-run_key() { hub awk -v n="[[spaces.$1.agents]]" -v a="$2" '
-  /^\[/ { if (f && g == a) { print k; exit } f = ($0 == n); k = ""; g = ""; next }
-  f && /^agent / { gsub(/"/, "", $3); g = $3 }
-  f && /^key / { gsub(/"/, "", $3); k = $3 }
-  END { if (f && g == a) print k }' /var/lib/blackthorn/state.toml; }
+run_key() { hub python3 -c 'import sys, tomllib
+s = tomllib.load(open("/var/lib/blackthorn/state.toml", "rb"))["spaces"].get(sys.argv[1], {})
+print(next((a["key"] for a in s.get("agents", []) if a["agent"] == sys.argv[2]), ""))' "$1" "$2"; }
+space_toml() { hub python3 -c 'import sys, tomllib
+print(tomllib.load(open("/var/lib/blackthorn/state.toml", "rb"))["spaces"].get(sys.argv[1]))' "$1"; }
 out=$(thorn new t1 --agent claude,codex --name t1-both --root no 2>&1)
 echo "$out" | grep -q "created space t1-both: claude and codex" && ok "thorn new makes a space of two agents" || fail "two agents: $out"
 kb=$(key_of t1-both) kbc=$(run_key t1-both claude) kbx=$(run_key t1-both codex)
-[ -n "$kbc" ] && [ -n "$kbx" ] && [ "$kbc" != "$kbx" ] && [ "$kbc" = "$kb" ] && ok "each agent has a key of its own (the first, the space's)" || fail "agent keys: $kb $kbc $kbx"
+[ -n "$kbc" ] && [ -n "$kbx" ] && [ "$kbc" != "$kbx" ] && [ "$kbc" = "$kb" ] && ok "each agent has a key of its own (the first, the space's)" || fail "agent keys: $kb $kbc $kbx: $(space_toml t1-both)"
 hub id "bt-$kbc" >/dev/null && hub id "bt-$kbx" >/dev/null && ok "and a Unix user of its own" || fail "agent users"
 hub runuser -u "bt-$kbx" -- ls "/var/lib/blackthorn/spaces/$kbc" >/dev/null 2>&1 && fail "Codex reads Claude's home" || ok "Codex cannot read Claude's home"
 hub runuser -u "bt-$kbc" -- ls "/var/lib/blackthorn/spaces/$kbx" >/dev/null 2>&1 && fail "Claude reads Codex's home" || ok "nor Claude Codex's"
