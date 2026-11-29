@@ -90,14 +90,16 @@ with sync_playwright() as p:
     page = phone.new_page()
     shot(page, f"/space/nas-claude/chat/{nas_chat}", "phone-approve", settle=2500)
     shot(page, "/spaces", "phone-spaces")
-    state = desk.storage_state()
     browser.close()
 
     if os.environ.get("SHOTS_WEBKIT") == "1":
         wk = p.webkit.launch()
+        # Signed in afresh: WebKit may not take Chromium's cookies as they are.
         ctx = wk.new_context(viewport={"width": 1280, "height": 800},
-                             device_scale_factor=2, color_scheme="light", storage_state=state)
+                             device_scale_factor=2, color_scheme="light")
         page = ctx.new_page()
+        sign_in(page)
+        unlock(page, f"/space/web-claude/chat/{web_chat}")
         # The header (Log out), a space's chats (Continue, Stop, Delete).
         shot(page, "/space/web-claude", "webkit-space", full=True)
         # A chat's model menu, on a long chat and on a short one (where it
@@ -105,11 +107,15 @@ with sync_playwright() as p:
         chat = f"/space/web-claude/chat/{web_chat}"
 
         def model_menu(pg):
-            pg.locator("#model-btn").click()
+            btn = pg.locator("#model-btn")
+            if btn.count() == 0 or not btn.is_visible():
+                print("no model button on", pg.url)
+                return
+            btn.click()
 
         def short_then_menu(pg):
             pg.evaluate("document.getElementById('chat-log').innerHTML = ''")
-            pg.locator("#model-btn").click()
+            model_menu(pg)
 
         shot(page, chat, "webkit-chat-menu", before=model_menu)
         shot(page, chat, "webkit-chat-short-menu", before=short_then_menu)
