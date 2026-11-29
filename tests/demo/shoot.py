@@ -85,11 +85,32 @@ def webkit(p):
         pg.evaluate("document.getElementById('chat-log').innerHTML = ''")
         model_menu(pg)
 
+    def go_on(pg):
+        # Continue the chat, so it runs and its page has the composer.
+        pg.on("dialog", lambda d: d.accept())
+        form = pg.locator(f'form[action$="/chat-open"]:has(input[value="{web_chat}"])')
+        if form.count() == 0:
+            form = pg.locator('form[action$="/chat-open"]')
+        form.first.locator("button").click()
+        pg.wait_for_load_state("networkidle")
+        pg.wait_for_timeout(4000)
+
+    def measure(pg):
+        # Where the header's items sit, to tell why one sits lower.
+        got = pg.evaluate("""() => Array.from(document.querySelectorAll('.me > *, .me button'))
+            .map(e => { const r = e.getBoundingClientRect(), c = getComputedStyle(e);
+              return `${e.tagName}.${e.className}:${(e.textContent||'').trim().slice(0,8)} y=${r.y.toFixed(1)} h=${r.height.toFixed(1)}`
+                + ` disp=${c.display} m=${c.marginTop}/${c.marginBottom} p=${c.paddingTop}/${c.paddingBottom}`
+                + ` lh=${c.lineHeight} fs=${c.fontSize} va=${c.verticalAlign} as=${c.alignSelf}`; })
+            .join(' | ')""")
+        print(f"::warning::webkit header: {got}")
+
     steps = [
         ("sign in", lambda: sign_in(page)),
         ("unlock", lambda: unlock(page, chat)),
         # The header (Log out), a space's chats (Continue, Stop, Delete).
-        ("space", lambda: shot(page, "/space/web-claude", "webkit-space", full=True)),
+        ("space", lambda: shot(page, "/space/web-claude", "webkit-space", full=True, before=measure)),
+        ("continue", lambda: shot(page, "/space/web-claude", "webkit-space-running", full=True, before=go_on)),
         # A chat's model menu, on a long chat and on a short one (where it
         # must open downward).
         ("menu", lambda: shot(page, chat, "webkit-chat-menu", before=model_menu)),
