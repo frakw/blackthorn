@@ -66,6 +66,11 @@ pub fn window(offsets: impl IntoIterator<Item = i64>) -> (u64, u64) {
     let mut early = 0i64;
     let mut late = 0i64;
     for o in offsets {
+        // A clock off by seconds needs nothing: certificates start five
+        // minutes back, and are renewed with minutes left.
+        if o.abs() <= WARN {
+            continue;
+        }
         let o = o.clamp(-MAX_FIX, MAX_FIX);
         early = early.max(-o);
         late = late.max(o);
@@ -235,7 +240,8 @@ mod tests {
     fn windows_reach_as_far_as_the_offsets() {
         assert_eq!(window([]), (0, 0));
         assert_eq!(window([900]), (0, 900));
-        assert_eq!(window([-120, 30]), (120, 30));
+        assert_eq!(window([-120, 90]), (120, 90));
+        assert_eq!(window([1, -2, 60]), (0, 0), "seconds off need nothing");
         assert_eq!(window([10_000, -10_000]), (3600, 3600));
     }
 
