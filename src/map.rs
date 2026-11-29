@@ -221,17 +221,42 @@ fn provider(agent: &str) -> Option<Provider> {
     }
 }
 
-/// A space's ports. In: Remote Control (from the app, above) on top, then
-/// blackthorn (from the hub, to the left). Out: the API (above) on top,
-/// then SSH to its machine.
-fn space_ports(s: &SpaceView) -> (Vec<&'static str>, Vec<&'static str>) {
-    match provider(&s.agent) {
-        Some(p) if p.app.is_some() && s.remote_control => {
-            (vec!["Remote Control", "blackthorn"], vec!["API", "ssh"])
+/// The clouds a space's agents talk to, each once, in its agents' order.
+fn providers_of(s: &SpaceView) -> Vec<Provider> {
+    let mut v: Vec<Provider> = Vec::new();
+    for a in &s.agents {
+        if let Some(p) = provider(&a.agent) {
+            if !v.iter().any(|q| q.id == p.id) {
+                v.push(p);
+            }
         }
-        Some(_) => (vec!["blackthorn"], vec!["API", "ssh"]),
-        None => (vec!["blackthorn"], vec!["ssh"]),
     }
+    v
+}
+
+/// The port a space calls a company's API through: "API" when it uses
+/// one, else the API's name.
+fn api_port(s: &SpaceView, p: &Provider) -> &'static str {
+    if providers_of(s).len() > 1 {
+        p.api
+    } else {
+        "API"
+    }
+}
+
+/// A space's ports. In: Remote Control (from the app, above) on top, then
+/// blackthorn (from the hub, to the left). Out: the APIs (above) on top,
+/// then SSH to its machines.
+fn space_ports(s: &SpaceView) -> (Vec<&'static str>, Vec<&'static str>) {
+    let ps = providers_of(s);
+    let ins = if s.remote_control && ps.iter().any(|p| p.app.is_some()) {
+        vec!["Remote Control", "blackthorn"]
+    } else {
+        vec!["blackthorn"]
+    };
+    let mut outs: Vec<&'static str> = ps.iter().map(|p| api_port(s, p)).collect();
+    outs.push("ssh");
+    (ins, outs)
 }
 
 /// Where a machine is drawn: on the tailnet, on the LAN, or elsewhere.
@@ -294,7 +319,7 @@ pub fn svg(o: &Overview) -> String {
     let mut y_cloud = TOP + FRAME_TITLE;
     let mut providers: Vec<Provider> = Vec::new();
     for s in &o.spaces {
-        if let Some(p) = provider(&s.agent) {
+        for p in providers_of(s) {
             if !providers.iter().any(|q| q.id == p.id) {
                 providers.push(p);
             }
@@ -306,11 +331,19 @@ pub fn svg(o: &Overview) -> String {
         let spaces: Vec<&SpaceView> = o
             .spaces
             .iter()
-            .filter(|s| provider(&s.agent).is_some_and(|q| q.id == p.id))
+            .filter(|s| providers_of(s).iter().any(|q| q.id == p.id))
             .collect();
         let mut members = Vec::new();
         let mut bottom = y_cloud;
-        let remote = spaces.iter().filter(|s| s.remote_control).count();
+        let remote = spaces
+            .iter()
+            .filter(|s| {
+                s.remote_control
+                    && s.agents.iter().any(|a| {
+                        provider(&a.agent).is_some_and(|q| q.id == p.id && q.app.is_some())
+                    })
+            })
+            .count();
         if let (Some(app), true) = (p.app, remote > 0) {
             let id = format!("app:{}", p.id);
             let n = Node {
@@ -339,8 +372,10 @@ pub fn svg(o: &Overview) -> String {
         let mut used: Vec<(String, Vec<&str>)> = Vec::new();
         for s in &spaces {
             let m = s
-                .model
-                .clone()
+                .agents
+                .iter()
+                .filter(|a| provider(&a.agent).is_some_and(|q| q.id == p.id))
+                .find_map(|a| a.model.clone())
                 .unwrap_or_else(|| "model not known yet".into());
             match used.iter_mut().find(|(n, _)| *n == m) {
                 Some((_, v)) => v.push(&s.name),
@@ -507,21 +542,30 @@ pub fn svg(o: &Overview) -> String {
             .collect();
         let first = sy;
         for s in &spaces {
-            let detail = match (s.chats_24h, s.memory_mb) {
+            let chats = s.agent(crate::config::CLAUDE).and_then(|a| a.chats_24h);
+            let detail = match (chats, s.memory_mb) {
                 (Some(n), Some(m)) => format!("{n} chat(s) today · {m} MB"),
                 (Some(n), None) => format!("{n} chat(s) today"),
                 (None, Some(m)) => format!("{m} MB"),
                 (None, None) => String::new(),
             };
-            let p = provider(&s.agent);
-            let reach = match &p {
-                Some(p) if p.app.is_some() && s.remote_control => "Remote Control",
-                Some(p) if p.app.is_some() => "local only (no Remote Control)",
-                _ => "terminal only",
+            let ps = providers_of(s);
+            let app = ps.iter().any(|p| p.app.is_some());
+            let reach = if app && s.remote_control {
+                "Remote Control"
+            } else if app {
+                "local only (no Remote Control)"
+            } else if ps.is_empty() {
+                "terminal only"
+            } else {
+                "chats on the hub"
             };
             let (ins, outs) = space_ports(s);
             let id = format!("space:{}", s.name);
-            let mut rows = vec![(Tone::Dim, format!("{} · {}", s.agent, s.state))];
+            let mut rows = vec![(
+                Tone::Dim,
+                clip(&format!("{} · {}", s.agents_text(), s.state), 34),
+            )];
             let several = s.machines.len() > 1;
             for m in &s.machines {
                 let login = if m.login.is_empty() {
@@ -549,7 +593,7 @@ pub fn svg(o: &Overview) -> String {
                 rows.push((tone, clip(&text, 34)));
             }
             rows.push((Tone::Dim, detail));
-            if let Some(m) = &s.model {
+            if let Some(m) = s.agents.iter().find_map(|a| a.model.as_ref()) {
                 rows.push((Tone::Dim, clip(&format!("model: {m}"), 34)));
             }
             rows.push((Tone::Dim, reach.into()));
@@ -568,8 +612,8 @@ pub fn svg(o: &Overview) -> String {
             };
             sy += n.h() + GAP_Y;
             wires.push(wire("hub", 0, &id, n.port_in("blackthorn"), "wire"));
-            if let Some(p) = &p {
-                if s.remote_control {
+            for p in &ps {
+                if s.remote_control && p.app.is_some() {
                     if let Some((_, app)) = app_of.iter().find(|(q, _)| *q == p.id) {
                         wires.push(wire(app, 0, &id, n.port_in("Remote Control"), "wire"));
                     }
@@ -578,7 +622,7 @@ pub fn svg(o: &Overview) -> String {
                     // Uses the API: dotted, no arrow.
                     wires.push(Wire {
                         arrow: false,
-                        ..wire(&id, n.port_out("API"), api, 0, "wire uses")
+                        ..wire(&id, n.port_out(api_port(s, p)), api, 0, "wire uses")
                     });
                 }
             }
@@ -988,16 +1032,21 @@ mod tests {
         let space = |n: &str, h: &str, st: &str| SpaceView {
             name: n.into(),
             machines: vec![machine(n, h)],
-            agent: "claude".into(),
+            agents: vec![crate::ops::AgentView {
+                agent: "claude".into(),
+                state: st.into(),
+                memory_mb: Some(300),
+                chats_24h: Some(2),
+                model: (n == "fig-claude").then(|| "Opus 5.5".to_string()),
+                dir: n.into(),
+                unattended: false,
+            }],
             mode: Mode::Server,
             remote_control: n != "fig-aider",
             rc_name: n.into(),
-            dir: n.into(),
             state: st.into(),
             memory_mb: Some(300),
-            chats_24h: Some(2),
             reachable: vec![],
-            model: (n == "fig-claude").then(|| "Opus 5.5".to_string()),
             unattended: false,
             owner: None,
             shares: Vec::new(),
@@ -1155,7 +1204,7 @@ mod tests {
         let mut o = overview();
         o.hub.net = NetView::default();
         for s in o.spaces.iter_mut() {
-            s.agent = "aider".into();
+            s.agents[0].agent = "aider".into();
         }
         let s = svg(&o);
         assert!(!s.contains("kind-cloud"));

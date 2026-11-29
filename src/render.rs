@@ -3,7 +3,7 @@
 
 use crate::config::{Config, CLAUDE};
 use crate::paths;
-use crate::state::{Login, Mode, Space, State};
+use crate::state::{Login, Mode, Run, Space, State};
 use serde::{Deserialize, Serialize};
 use std::fmt::Write as _;
 
@@ -341,8 +341,9 @@ pub enum LaunchKind {
     Codex,
 }
 
-pub fn launch(name: &str, space: &Space, cfg: &Config) -> Launch {
-    let (kind, bin, mut args) = if space.agent == CLAUDE {
+/// The launch file of one of a space's agents.
+pub fn launch(name: &str, space: &Space, run: &Run, cfg: &Config) -> Launch {
+    let (kind, bin, mut args) = if run.agent == CLAUDE {
         let kind = match space.mode {
             Mode::Server => LaunchKind::ClaudeServer,
             Mode::Single => LaunchKind::ClaudeSingle,
@@ -352,14 +353,14 @@ pub fn launch(name: &str, space: &Space, cfg: &Config) -> Launch {
             cfg.claude_bin.display().to_string(),
             cfg.claude_args.clone(),
         )
-    } else if space.agent == crate::config::CODEX {
+    } else if run.agent == crate::config::CODEX {
         (
             LaunchKind::Codex,
             cfg.codex_bin.display().to_string(),
             Vec::new(),
         )
     } else {
-        match cfg.agents.get(&space.agent) {
+        match cfg.agents.get(&run.agent) {
             Some(a) => (
                 LaunchKind::Command,
                 a.bin.display().to_string(),
@@ -370,7 +371,7 @@ pub fn launch(name: &str, space: &Space, cfg: &Config) -> Launch {
             None => (LaunchKind::Command, "/bin/false".into(), Vec::new()),
         }
     };
-    args.extend(space.args.iter().cloned());
+    args.extend(run.args.iter().cloned());
     Launch {
         name: name.to_string(),
         kind,
@@ -380,7 +381,7 @@ pub fn launch(name: &str, space: &Space, cfg: &Config) -> Launch {
         conversation: space.conversation.clone(),
         capacity: cfg.capacity,
         args,
-        workdir: space.workdir().display().to_string(),
+        workdir: run.workdir().display().to_string(),
         title: space.title.clone().unwrap_or_default(),
     }
 }
@@ -510,7 +511,7 @@ mod tests {
         ] {
             let mut s = Space::new(&format!("k-{h}"), "claude", n, 0);
             s.conversation = "c0ffee00-0000-4000-8000-000000000000".into();
-            s.args = vec!["--permission-mode".into(), "acceptEdits".into()];
+            s.agents[0].args = vec!["--permission-mode".into(), "acceptEdits".into()];
             s.machines.push(Machine {
                 host: h.into(),
                 access: Access::User,
@@ -580,23 +581,27 @@ mod tests {
             ..Default::default()
         };
         let s = &st.spaces["fig-claude"];
-        let l = launch("fig-claude", s, &cfg);
+        let r = &s.agents[0];
+        let l = launch("fig-claude", s, r, &cfg);
         assert_eq!(l.kind, LaunchKind::ClaudeServer);
         assert_eq!(
             l.args,
             vec!["--verbose", "--permission-mode", "acceptEdits"]
         );
+        assert_eq!(l.workdir, "/var/lib/blackthorn/spaces/k-fig/fig-claude");
         let text = toml::to_string(&l).unwrap();
         assert_eq!(toml::from_str::<Launch>(&text).unwrap(), l);
 
         let mut single = s.clone();
         single.mode = Mode::Single;
-        assert_eq!(launch("x", &single, &cfg).kind, LaunchKind::ClaudeSingle);
+        assert_eq!(launch("x", &single, r, &cfg).kind, LaunchKind::ClaudeSingle);
 
-        let mut aider = s.clone();
-        aider.agent = "aider".into();
-        aider.args.clear();
-        assert_eq!(launch("x", &aider, &cfg).bin, "/bin/false", "unknown agent");
+        let aider = Run::new("aider", "k2", "fig-claude");
+        assert_eq!(
+            launch("x", s, &aider, &cfg).bin,
+            "/bin/false",
+            "unknown agent"
+        );
         cfg.agents.insert(
             "aider".into(),
             crate::config::Agent {
@@ -605,18 +610,18 @@ mod tests {
                 instructions: "AGENTS.md".into(),
             },
         );
-        let l = launch("x", &aider, &cfg);
+        let l = launch("x", s, &aider, &cfg);
         assert_eq!(l.kind, LaunchKind::Command);
         assert_eq!(l.bin, "/usr/local/bin/aider");
         assert_eq!(l.args, vec!["--no-auto-commits"]);
+        assert_eq!(l.workdir, "/var/lib/blackthorn/spaces/k2/fig-claude");
 
-        let mut codex = s.clone();
-        codex.agent = crate::config::CODEX.into();
+        let mut codex = Run::new(crate::config::CODEX, "k3", "fig-claude");
         codex.args = vec!["-m".into(), "gpt-6.1".into()];
-        let l = launch("x", &codex, &cfg);
+        let l = launch("x", s, &codex, &cfg);
         assert_eq!(l.kind, LaunchKind::Codex);
         assert_eq!(l.bin, crate::config::CODEX_BIN);
-        // The bridge sets the sandbox and approvals; the model is the space's.
+        // The bridge sets the sandbox and approvals; the model is the agent's.
         assert_eq!(l.args, vec!["-m", "gpt-6.1"]);
     }
 

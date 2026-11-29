@@ -411,7 +411,19 @@ fn route(
         ("POST", ["spaces"]) => {
             let space = NewSpace {
                 host: f(form, "host").into(),
-                agent: opt(form, "agent"),
+                // Ticked agents (agent-claude=on), in the form's order; a
+                // single <select name=agent> works too.
+                agents: {
+                    let o = get::<Overview>(&c, Op::Overview)
+                        .map(|o| o.agents)
+                        .unwrap_or_default();
+                    let mut v: Vec<String> = o
+                        .into_iter()
+                        .filter(|a| f(form, &format!("agent-{a}")) == "on")
+                        .collect();
+                    v.extend(opt(form, "agent"));
+                    v
+                },
                 name: opt(form, "name"),
                 single: f(form, "single") == "on",
                 local: f(form, "local") == "on",
@@ -447,7 +459,13 @@ fn route(
         }
         ("GET", ["space", _]) => space_page(&c, &name, &flash),
         ("GET", ["space", _, "screen"]) => {
-            match get::<String>(&c, Op::SpaceScreen { name: name.clone() }) {
+            match get::<String>(
+                &c,
+                Op::SpaceScreen {
+                    name: name.clone(),
+                    agent: query.get("agent").cloned(),
+                },
+            ) {
                 Ok(s) => Reply::Text(s),
                 Err(e) => Reply::Text(format!("({e})")),
             }
@@ -1075,13 +1093,33 @@ fn map_page(c: &Ctx, flash: &Flash) -> Reply {
 }
 
 fn reach_badge(s: &SpaceView) -> &'static str {
-    if s.agent != crate::config::CLAUDE {
-        "<span class=\"badge\">terminal</span>"
-    } else if s.remote_control {
-        "<span class=\"badge\">Remote Control</span>"
+    if s.has(crate::config::CLAUDE) {
+        if s.remote_control {
+            "<span class=\"badge\">Remote Control</span>"
+        } else {
+            "<span class=\"badge local\">local only</span>"
+        }
+    } else if s.has(crate::config::CODEX) {
+        "<span class=\"badge\">chats on the hub</span>"
     } else {
-        "<span class=\"badge local\">local only</span>"
+        "<span class=\"badge\">terminal</span>"
     }
+}
+
+/// "claude · codex", with how each stands where it is not running.
+fn agents_meta(s: &SpaceView) -> String {
+    s.agents
+        .iter()
+        .map(|a| {
+            let label = esc(&crate::space_cmd::agent_label(&a.agent, s.mode));
+            if a.state == "running" || s.agents.len() == 1 {
+                label
+            } else {
+                format!("{label} ({})", esc(&a.state))
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" · ")
 }
 
 fn space_controls(c: &Ctx, s: &SpaceView) -> String {
@@ -1209,8 +1247,9 @@ fn machines_line(s: &SpaceView) -> String {
 
 fn space_card(c: &Ctx, s: &SpaceView) -> String {
     let chats = s
-        .chats_24h
-        .map(|n| format!(" · {n} chat(s) today"))
+        .agent(crate::config::CLAUDE)
+        .and_then(|a| a.chats_24h)
+        .map(|n| format!(" · {n} Claude chat(s) today"))
         .unwrap_or_default();
     format!(
         "<article class=\"item\"><div class=\"item-head\"><span class=\"dot {}\"></span>\
@@ -1222,9 +1261,78 @@ fn space_card(c: &Ctx, s: &SpaceView) -> String {
         esc(&s.name),
         reach_badge(s),
         machines_line(s),
-        esc(&crate::space_cmd::agent_label(&s.agent, s.mode)),
+        agents_meta(s),
         esc(&s.state),
         space_controls(c, s)
+    )
+}
+
+/// A space's agents: how each stands, start or stop each, take one
+/// away, add another.
+fn agents_card(c: &Ctx, s: &SpaceView, available: &[String]) -> String {
+    let n = url_encode(&s.name);
+    let several = s.agents.len() > 1;
+    let rows: String = s
+        .agents
+        .iter()
+        .map(|a| {
+            let hidden = format!("<input type=\"hidden\" name=\"agent\" value=\"{}\">", esc(&a.agent));
+            let control = match a.state.as_str() {
+                "needs login" => format!("<a class=\"btn\" href=\"/space/{n}#login\">Sign in</a>"),
+                "running" => format!(
+                    "{}{}",
+                    button(c, &format!("/space/{n}/restart"), "Restart", "", &hidden),
+                    button(c, &format!("/space/{n}/stop"), "Stop", "", &hidden)
+                ),
+                _ => button(c, &format!("/space/{n}/start"), "Start", "primary", &hidden),
+            };
+            let remove = if several {
+                pop_dialog(
+                    c,
+                    &format!("/space/{n}/agent-rm"),
+                    "Remove",
+                    "danger",
+                    &format!("Remove {} from {}", a.agent, s.name),
+                    &format!(
+                        "{hidden}<p>{} stops and its user here goes. Its sign-in and chats are archived on \
+                         the hub unless you delete them.</p><label class=\"check\"><input type=\"checkbox\" \
+                         name=\"purge\"> Also delete its files</label>{}",
+                        esc(&a.agent),
+                        code_field()
+                    ),
+                    "Remove",
+                )
+            } else {
+                String::new()
+            };
+            format!(
+                "<li><span class=\"dot {}\"></span><b>{}</b> <span class=\"hint\">{}{}</span>\
+                 <div class=\"buttons\">{control}{remove}</div></li>",
+                map::state_class(&a.state),
+                esc(&crate::space_cmd::agent_label(&a.agent, s.mode)),
+                esc(&a.state),
+                a.memory_mb.map(|m| format!(" · {m} MB")).unwrap_or_default(),
+            )
+        })
+        .collect();
+    let more: Vec<&String> = available.iter().filter(|a| !s.has(a)).collect();
+    let add = if more.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "<form method=\"post\" action=\"/space/{n}/agent-add\" class=\"stack\">{}\
+             <div class=\"fields\"><label>Add <select name=\"add\">{}</select></label>{}</div>\
+             <p class=\"hint\">It runs as a user of its own here (it cannot read the others' sign-in or chats), \
+             and may do on the space's machines what the space may.</p><div><button>Add agent</button></div></form>",
+            csrf(c),
+            more.iter()
+                .map(|a| format!("<option>{}</option>", esc(a)))
+                .collect::<String>(),
+            code_field()
+        )
+    };
+    format!(
+        "<section class=\"card\" id=\"agents\"><h2>Agents</h2><ul class=\"agents\">{rows}</ul>{add}</section>"
     )
 }
 
@@ -1234,8 +1342,9 @@ fn spaces_page(c: &Ctx, flash: &Flash) -> Reply {
         Err(r) => return r,
     };
     let mut b = String::from(
-        "<h1>Spaces</h1><p class=\"hint\">A space is one AI agent working on one or more machines: its own user, \
-         keys, firewall rules and chats. Add machines to a space on its page.</p>",
+        "<h1>Spaces</h1><p class=\"hint\">A space is what AI agents may do on one or more machines: its logins \
+         there, keys, firewall rules and secrets. Its agents (Claude, Codex) each run as a user of their own here, \
+         with chats of their own. Add machines and agents to a space on its page.</p>",
     );
     if !c.admin {
         b.push_str("<p class=\"hint\">These are the spaces you own or that are shared with you. A hub admin makes new ones.</p>");
@@ -1250,12 +1359,20 @@ fn spaces_page(c: &Ctx, flash: &Flash) -> Reply {
         let agents: String = o
             .agents
             .iter()
-            .map(|a| format!("<option>{}</option>", esc(a)))
+            .map(|a| {
+                format!(
+                    "<label class=\"check\"><input type=\"checkbox\" name=\"agent-{0}\"{1}> {0}</label>",
+                    esc(a),
+                    if a == crate::config::CLAUDE { " checked" } else { "" }
+                )
+            })
             .collect();
         b.push_str(&format!(
             "<details class=\"card add\"{}><summary>+ New space</summary><form method=\"post\" action=\"/spaces\" class=\"stack\">{}\
              <div class=\"fields\"><label>Machine <select name=\"host\">{hosts}</select></label>\
-             <label>Agent <select name=\"agent\">{agents}</select></label>\
+             <fieldset class=\"agent-pick\"><legend>Agents</legend>{agents}\
+             <p class=\"hint\">Each runs as a user of its own on this hub (none reads another's sign-in or chats) \
+             and works on the machines as the space does. More can be added later.</p></fieldset>\
              </div><fieldset class=\"login-pick\"><legend>Login on the machine</legend>\
              <label class=\"check\"><input type=\"radio\" name=\"login\" value=\"root\" checked> <b>root</b>: can change \
              anything there</label><div class=\"fields sub\">{root}<label>Then <select name=\"then\">\
@@ -1270,7 +1387,7 @@ fn spaces_page(c: &Ctx, flash: &Flash) -> Reply {
              <label>Name <input name=\"name\" placeholder=\"machine-agent\"></label>\
              <label>Claude: Remote Control name, as the Claude app lists it <input name=\"rc_name\" \
              placeholder=\"machine-space\" pattern=\"[A-Za-z0-9_\\-][A-Za-z0-9_.\\-]*\" maxlength=\"64\"></label>\
-             <label>Extra arguments for the agent <input name=\"args\" placeholder=\"--permission-mode acceptEdits\"></label>\
+             <label>Extra arguments for the agent (one agent only) <input name=\"args\" placeholder=\"--permission-mode acceptEdits\"></label>\
              <label class=\"check\"><input type=\"checkbox\" name=\"single\"> Claude: one conversation, also typed into on the terminal</label>\
              <label class=\"check\"><input type=\"checkbox\" name=\"local\"> Claude: no Remote Control (only from this hub)</label>\
              </div></details><div><button class=\"primary\">Create space</button></div></form></details>",
@@ -1314,7 +1431,9 @@ fn space_page(c: &Ctx, name: &str, flash: &Flash) -> Reply {
         return Reply::Html(404, page(c, name, "<h1>No such space</h1>", flash));
     };
     let n = url_encode(&s.name);
-    let claude = s.agent == crate::config::CLAUDE;
+    let claude = s.has(crate::config::CLAUDE);
+    let codex = s.has(crate::config::CODEX);
+    let several = s.agents.len() > 1;
     use crate::state::Level;
     let lvl = s.level.unwrap_or(Level::Owner);
     let (can_use, can_manage) = (lvl >= Level::Use, lvl >= Level::Manage);
@@ -1330,7 +1449,7 @@ fn space_page(c: &Ctx, name: &str, flash: &Flash) -> Reply {
             String::new()
         },
         machines_line(s),
-        esc(&crate::space_cmd::agent_label(&s.agent, s.mode)),
+        agents_meta(s),
         esc(&s.state),
         s.memory_mb.map(|m| format!(" · {m} MB")).unwrap_or_default(),
         reach_badge(s),
@@ -1363,75 +1482,112 @@ fn space_page(c: &Ctx, name: &str, flash: &Flash) -> Reply {
         ));
     }
 
-    if s.state == "needs login" && can_manage && s.agent == crate::config::CODEX {
-        b.push_str(&format!(
-            "<section class=\"card attention\" id=\"login\"><h2>Sign in to Codex</h2><p>Each space signs in once, \
-             either way.</p><h3>With a ChatGPT account</h3><p class=\"hint\">Start, open the page on any device and \
-             enter the code shown here. Device code sign-in must be allowed for your account or workspace (ChatGPT \
-             settings, Security).</p>{}<h3>With an OpenAI API key</h3><p class=\"hint\">Billed to the key's \
-             organization. Give the space a key of its own, with only the permissions Codex needs, so it can be \
-             revoked alone.</p><form method=\"post\" action=\"/space/{n}/login-key\" class=\"stack\">{}\
-             <label>API key <input name=\"key\" type=\"password\" required autocomplete=\"off\" spellcheck=\"false\"></label>\
-             <div><button>Sign in with the key</button></div></form></section>",
-            button(c, &format!("/space/{n}/login"), "Start sign-in", "primary", ""),
-            csrf(c)
-        ));
-    } else if s.state == "needs login" && can_manage {
-        b.push_str(&format!(
-            "<section class=\"card attention\" id=\"login\"><h2>Sign in to Claude</h2><p>Each space signs in once. \
-             Start, open the link on any device, then paste the code it shows.</p>{}</section>",
-            button(c, &format!("/space/{n}/login"), "Start sign-in", "primary", "")
-        ));
+    // Each agent that needs signing in (in a space of several, the forms
+    // say which).
+    for a in s
+        .agents
+        .iter()
+        .filter(|a| a.state == "needs login" && can_manage)
+    {
+        let hidden = if several {
+            format!(
+                "<input type=\"hidden\" name=\"agent\" value=\"{}\">",
+                esc(&a.agent)
+            )
+        } else {
+            String::new()
+        };
+        if a.agent == crate::config::CODEX {
+            b.push_str(&format!(
+                "<section class=\"card attention\" id=\"login\"><h2>Sign in to Codex</h2><p>Codex signs in once, \
+                 either way.</p><h3>With a ChatGPT account</h3><p class=\"hint\">Start, open the page on any device and \
+                 enter the code shown here. Device code sign-in must be allowed for your account or workspace (ChatGPT \
+                 settings, Security).</p>{}<h3>With an OpenAI API key</h3><p class=\"hint\">Billed to the key's \
+                 organization. Give the space a key of its own, with only the permissions Codex needs, so it can be \
+                 revoked alone.</p><form method=\"post\" action=\"/space/{n}/login-key\" class=\"stack\">{}\
+                 <label>API key <input name=\"key\" type=\"password\" required autocomplete=\"off\" spellcheck=\"false\"></label>\
+                 <div><button>Sign in with the key</button></div></form></section>",
+                button(c, &format!("/space/{n}/login"), "Start sign-in", "primary", &hidden),
+                csrf(c)
+            ));
+        } else if a.agent == crate::config::CLAUDE {
+            b.push_str(&format!(
+                "<section class=\"card attention\" id=\"login\"><h2>Sign in to Claude</h2><p>Claude signs in once. \
+                 Start, open the link on any device, then paste the code it shows.</p>{}</section>",
+                button(c, &format!("/space/{n}/login"), "Start sign-in", "primary", &hidden)
+            ));
+        }
     }
 
     if claude {
         b.push_str(&chats_card(c, s));
-    } else if s.agent == crate::config::CODEX {
+    }
+    if codex {
         b.push_str(&codex_chats_card(c, s));
     }
-    if claude || s.agent == crate::config::CODEX {
+    if claude || codex {
         b.push_str(&activity_card(c, s));
     }
 
-    // Terminal.
-    let keys: String = SPECIAL_KEYS
-        .iter()
-        .map(|k| {
+    // Terminals: each agent's.
+    for a in &s.agents {
+        let q = if several {
+            format!("?agent={}", url_encode(&a.agent))
+        } else {
+            String::new()
+        };
+        let hidden = if several {
             format!(
-                "<form method=\"post\" action=\"/space/{n}/send\" class=\"inline send\">{}<input type=\"hidden\" name=\"key\" value=\"{k}\"><button>{k}</button></form>",
-                csrf(c)
-            )
-        })
-        .collect();
-    let codex = s.agent == crate::config::CODEX;
-    let where_chats = if codex {
-        "Codex runs here behind the hub's bridge, which logs what happens; talk to it in the chats above."
-            .to_string()
-    } else if !claude {
-        "The agent runs here.".to_string()
-    } else if s.remote_control {
-        format!(
-            "Chats themselves are in the Claude app or claude.ai/code under <b>{}</b>.",
-            esc(&s.rc_name)
-        )
-    } else {
-        "Remote Control is off: this is the only way in, besides <code>sudo thorn attach</code> on the hub.".to_string()
-    };
-    b.push_str(&format!(
-        "<section class=\"card\"><h2>Terminal</h2><p class=\"hint\">What the space's terminal shows, refreshed every \
-         few seconds. {where_chats}</p>\
-         <pre class=\"screen\" id=\"screen\" data-src=\"/space/{n}/screen\">…</pre>{}</section>",
-        if can_use && !codex {
-            format!(
-                "<form method=\"post\" action=\"/space/{n}/send\" class=\"send typing\">{}<input name=\"text\" \
-                 placeholder=\"type a line, Enter sends it\" autocomplete=\"off\"><button>Send</button></form>\
-                 <div class=\"buttons keys\">{keys}</div>",
-                csrf(c)
+                "<input type=\"hidden\" name=\"agent\" value=\"{}\">",
+                esc(&a.agent)
             )
         } else {
             String::new()
-        }
-    ));
+        };
+        let is_codex = a.agent == crate::config::CODEX;
+        let keys: String = SPECIAL_KEYS
+            .iter()
+            .map(|k| {
+                format!(
+                    "<form method=\"post\" action=\"/space/{n}/send\" class=\"inline send\">{}{hidden}<input type=\"hidden\" name=\"key\" value=\"{k}\"><button>{k}</button></form>",
+                    csrf(c)
+                )
+            })
+            .collect();
+        let where_chats = if is_codex {
+            "Codex runs here behind the hub's bridge, which logs what happens; talk to it in the chats above."
+                .to_string()
+        } else if a.agent != crate::config::CLAUDE {
+            "The agent runs here.".to_string()
+        } else if s.remote_control {
+            format!(
+                "Chats themselves are in the Claude app or claude.ai/code under <b>{}</b>.",
+                esc(&s.rc_name)
+            )
+        } else {
+            "Remote Control is off: this is the only way in, besides <code>sudo thorn attach</code> on the hub.".to_string()
+        };
+        let title = if several {
+            format!("Terminal: {}", esc(&a.agent))
+        } else {
+            "Terminal".to_string()
+        };
+        b.push_str(&format!(
+            "<section class=\"card\"><h2>{title}</h2><p class=\"hint\">What its terminal shows, refreshed every \
+             few seconds. {where_chats}</p>\
+             <pre class=\"screen\" data-src=\"/space/{n}/screen{q}\">…</pre>{}</section>",
+            if can_use && !is_codex {
+                format!(
+                    "<form method=\"post\" action=\"/space/{n}/send\" class=\"send typing\">{}{hidden}<input name=\"text\" \
+                     placeholder=\"type a line, Enter sends it\" autocomplete=\"off\"><button>Send</button></form>\
+                     <div class=\"buttons keys\">{keys}</div>",
+                    csrf(c)
+                )
+            } else {
+                String::new()
+            }
+        ));
+    }
     b.push_str(&machines_card(c, s, &o, can_manage));
     b.push_str(&secrets_card(c, s, can_manage));
     if !can_manage {
@@ -1462,19 +1618,23 @@ fn space_page(c: &Ctx, name: &str, flash: &Flash) -> Reply {
                 "primary",
             )
         };
-        let shown = if s.dir == s.rc_name {
+        let dir = s
+            .agent(crate::config::CLAUDE)
+            .map(|a| a.dir.clone())
+            .unwrap_or_default();
+        let shown = if dir == s.rc_name {
             format!(
                 "The Claude app lists it as <b>{}</b>, an environment named after its folder; \
                  each chat in it shows under the chat's own name. A new name makes a new \
                  environment: the old one stays in the app's list, offline, until Anthropic \
                  clears it (Claude Code has no way to remove it).",
-                esc(&s.dir)
+                esc(&dir)
             )
         } else {
             format!(
                 "The Claude app lists it as <b>{}</b> (its folder's name, from before v0.6). \
                  Give it a Remote Control name to change that.",
-                esc(&s.dir)
+                esc(&dir)
             )
         };
         b.push_str(&format!(
@@ -1486,6 +1646,7 @@ fn space_page(c: &Ctx, name: &str, flash: &Flash) -> Reply {
             rename_dialog(c, &format!("/space/{n}/rc-name"), "in the Claude app", "rc_name", &s.rc_name, "", "")
         ));
     }
+    b.push_str(&agents_card(c, s, &o.agents));
     b.push_str(&sharing_card(c, s, lvl));
     b.push_str(&format!(
         "<section class=\"card danger\"><h2>Delete</h2><p>Stops the space and removes its user. Its files and \
@@ -1701,9 +1862,10 @@ fn chats_card(c: &Ctx, s: &SpaceView) -> String {
     )
     };
     format!(
-        "<section class=\"card\" id=\"chats\"><div class=\"page-head\"><h2>Chats</h2>{new_chat}</div>\
+        "<section class=\"card\" id=\"chats\"><div class=\"page-head\"><h2>{}</h2>{new_chat}</div>\
          <p class=\"hint\">{how} Newest first, under Claude's name for each (rename one by typing \
          <code>/rename NAME</code> in it). Deleting removes the hub's copy; the Claude app may still list it.</p>{}</section>",
+        if s.agents.len() > 1 { "Claude chats" } else { "Chats" },
         if rows.is_empty() {
             "<p>No chats yet.</p>".to_string()
         } else {
@@ -2663,12 +2825,25 @@ fn duration_select(options: &[&str], default: &str, forever: bool) -> String {
 
 fn space_post(c: &Ctx, name: &str, action: &str, form: &HashMap<String, String>) -> Reply {
     let here = format!("/space/{}", url_encode(name));
+    // Which of its agents, where it matters (None: each, or its first).
+    let agent = opt(form, "agent");
+    // Kept through the sign-in pages.
+    let agent_field = agent
+        .as_deref()
+        .map(|a| {
+            format!(
+                "<input type=\"hidden\" name=\"agent\" value=\"{}\">",
+                esc(a)
+            )
+        })
+        .unwrap_or_default();
     let control = |a: Action| {
         let r = get::<Vec<String>>(
             c,
             Op::SpaceControl {
                 action: a,
                 names: vec![name.to_string()],
+                agent: agent.clone(),
             },
         );
         back(&here, r.map(|v| v.join("; ")))
@@ -2722,6 +2897,7 @@ fn space_post(c: &Ctx, name: &str, action: &str, form: &HashMap<String, String>)
                 c,
                 Op::SpaceSend {
                     name: name.into(),
+                    agent: agent.clone(),
                     enter: text.is_some(),
                     text,
                     key,
@@ -2729,7 +2905,13 @@ fn space_post(c: &Ctx, name: &str, action: &str, form: &HashMap<String, String>)
             );
             back(&here, r.map(|_| "sent".into()))
         }
-        "login" => match get::<ops::LoginStarted>(c, Op::LoginStart { name: name.into() }) {
+        "login" => match get::<ops::LoginStarted>(
+            c,
+            Op::LoginStart {
+                name: name.into(),
+                agent: agent.clone(),
+            },
+        ) {
             Ok(ops::LoginStarted {
                 url,
                 code: Some(code),
@@ -2742,7 +2924,7 @@ fn space_post(c: &Ctx, name: &str, action: &str, form: &HashMap<String, String>)
                         "<section class=\"card narrow\"><h1>Sign in {}</h1><ol class=\"steps\">\
                          <li><a class=\"btn primary\" href=\"{}\" target=\"_blank\" rel=\"noopener noreferrer\">Open the sign-in page</a></li>\
                          <li>Sign in, then enter this code there: <code class=\"big-code\">{}</code></li>\
-                         <li><form method=\"post\" action=\"/space/{}/login-finish\" class=\"stack\">{}\
+                         <li><form method=\"post\" action=\"/space/{}/login-finish\" class=\"stack\">{}{agent_field}\
                          <button class=\"primary\">I entered it</button></form></li></ol>\
                          <p class=\"hint\">The code works for a few minutes. Codex finishes by itself once it is entered.</p>{}</section>",
                         esc(name),
@@ -2750,7 +2932,7 @@ fn space_post(c: &Ctx, name: &str, action: &str, form: &HashMap<String, String>)
                         esc(&code),
                         url_encode(name),
                         csrf(c),
-                        button(c, &format!("/space/{}/login-cancel", url_encode(name)), "Cancel", "link", "")
+                        button(c, &format!("/space/{}/login-cancel", url_encode(name)), "Cancel", "link", &agent_field)
                     ),
                     &Flash::default(),
                 ),
@@ -2764,13 +2946,13 @@ fn space_post(c: &Ctx, name: &str, action: &str, form: &HashMap<String, String>)
                         "<section class=\"card narrow\"><h1>Sign in {}</h1><ol class=\"steps\">\
                          <li><a class=\"btn primary\" href=\"{}\" target=\"_blank\" rel=\"noopener noreferrer\">Open the Claude sign-in page</a></li>\
                          <li>Sign in, then copy the code it shows.</li><li><form method=\"post\" \
-                         action=\"/space/{}/login-finish\" class=\"stack\">{}<label>Code <input name=\"code\" required \
+                         action=\"/space/{}/login-finish\" class=\"stack\">{}{agent_field}<label>Code <input name=\"code\" required \
                          autocomplete=\"off\"></label><button class=\"primary\">Finish</button></form></li></ol>{}</section>",
                         esc(name),
                         esc(&url),
                         url_encode(name),
                         csrf(c),
-                        button(c, &format!("/space/{}/login-cancel", url_encode(name)), "Cancel", "link", "")
+                        button(c, &format!("/space/{}/login-cancel", url_encode(name)), "Cancel", "link", &agent_field)
                     ),
                     &Flash::default(),
                 ),
@@ -2782,10 +2964,11 @@ fn space_post(c: &Ctx, name: &str, action: &str, form: &HashMap<String, String>)
                 c,
                 Op::LoginFinish {
                     name: name.into(),
+                    agent: agent.clone(),
                     code: f(form, "code").into(),
                 },
             );
-            back(&here, r.map(|_| "signed in; the space is starting".into()))
+            back(&here, r.map(|_| "signed in; it is starting".into()))
         }
         "login-key" => {
             let r = get::<serde_json::Value>(
@@ -2795,10 +2978,16 @@ fn space_post(c: &Ctx, name: &str, action: &str, form: &HashMap<String, String>)
                     key: f(form, "key").into(),
                 },
             );
-            back(&here, r.map(|_| "signed in; the space is starting".into()))
+            back(&here, r.map(|_| "signed in; Codex is starting".into()))
         }
         "login-cancel" => {
-            let r = get::<serde_json::Value>(c, Op::LoginCancel { name: name.into() });
+            let r = get::<serde_json::Value>(
+                c,
+                Op::LoginCancel {
+                    name: name.into(),
+                    agent: agent.clone(),
+                },
+            );
             back(&here, r.map(|_| "sign-in cancelled".into()))
         }
         "rename" => {
@@ -2840,6 +3029,39 @@ fn space_post(c: &Ctx, name: &str, action: &str, form: &HashMap<String, String>)
                 Ok(None) => back("/spaces", Ok(format!("deleted {name}"))),
                 Err(e) => back(&here, Err(e)),
             }
+        }
+        "agent-add" => {
+            let a = f(form, "add").trim().to_string();
+            back(
+                &format!("{here}#agents"),
+                get::<String>(
+                    c,
+                    Op::AgentAdd {
+                        name: name.into(),
+                        agent: a,
+                        code: f(form, "code").into(),
+                    },
+                ),
+            )
+        }
+        "agent-rm" => {
+            let a = f(form, "agent").trim().to_string();
+            let r = get::<Option<String>>(
+                c,
+                Op::AgentRm {
+                    name: name.into(),
+                    agent: a.clone(),
+                    purge: f(form, "purge") == "on",
+                    code: f(form, "code").into(),
+                },
+            );
+            back(
+                &format!("{here}#agents"),
+                r.map(|p| match p {
+                    Some(p) => format!("{a} removed; its files are archived in {p}"),
+                    None => format!("{a} removed with its files"),
+                }),
+            )
         }
         "remote" => {
             let on = f(form, "on") == "on";
@@ -4476,12 +4698,12 @@ fn chats_page(c: &Ctx, flash: &Flash) -> Reply {
     let claude: Vec<&SpaceView> = o
         .spaces
         .iter()
-        .filter(|s| s.agent == crate::config::CLAUDE)
+        .filter(|s| s.has(crate::config::CLAUDE))
         .collect();
     let codex: Vec<&SpaceView> = o
         .spaces
         .iter()
-        .filter(|s| s.agent == crate::config::CODEX)
+        .filter(|s| s.has(crate::config::CODEX))
         .collect();
     // (space, link, title, last written, dot, what it is doing)
     let mut rows: Vec<(&SpaceView, String, String, u64, &str, String)> = Vec::new();
@@ -4511,13 +4733,19 @@ fn chats_page(c: &Ctx, flash: &Flash) -> Reply {
                     },
                     ch.modified,
                     if ch.running { "ok" } else { "idle" },
-                    if ch.running { "running" } else { "not running" }.to_string(),
+                    format!(
+                        "Claude · {}",
+                        if ch.running { "running" } else { "not running" }
+                    ),
                 )
             })),
             Err(e) => error(s, &e),
         }
     }
-    for s in codex.iter().filter(|s| s.state == "running") {
+    for s in codex.iter().filter(|s| {
+        s.agent(crate::config::CODEX)
+            .is_some_and(|a| a.state == "running")
+    }) {
         match get::<Vec<crate::codex::Chat>>(
             c,
             Op::CodexChats {
@@ -4643,7 +4871,9 @@ fn codex_chats_card(c: &Ctx, s: &SpaceView) -> String {
     let n = url_encode(&s.name);
     let lvl = s.level.unwrap_or(crate::state::Level::Owner);
     let can_use = lvl >= crate::state::Level::Use;
-    let running = s.state == "running";
+    let running = s
+        .agent(crate::config::CODEX)
+        .is_some_and(|a| a.state == "running");
     let list = if running {
         get::<Vec<crate::codex::Chat>>(
             c,
@@ -4711,9 +4941,11 @@ fn codex_chats_card(c: &Ctx, s: &SpaceView) -> String {
         )
     };
     format!(
-        "<section class=\"card\" id=\"chats\"><h2>Chats</h2><p class=\"hint\">Each chat is a conversation of its own. \
+        "<section class=\"card\" id=\"{}\"><h2>{}</h2><p class=\"hint\">Each chat is a conversation of its own. \
          Codex runs commands in the space without asking for most; when it does ask, the chat shows what and waits \
-         for your answer.</p>{start}{rows}</section>"
+         for your answer.</p>{start}{rows}</section>",
+        if s.has(crate::config::CLAUDE) { "codex-chats" } else { "chats" },
+        if s.agents.len() > 1 { "Codex chats" } else { "Chats" },
     )
 }
 

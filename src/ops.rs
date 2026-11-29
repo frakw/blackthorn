@@ -6,7 +6,8 @@
 use crate::config::{Config, CLAUDE, CODEX};
 use crate::ctx::{self, Ctx};
 use crate::state::{
-    now, validate_name, validate_rc_name, Access, Block, Host, Level, Mode, Os, Space, State, Tier,
+    now, validate_name, validate_rc_name, Access, Block, Host, Level, Mode, Os, Run, Space, State,
+    Tier,
 };
 use crate::{apply, keys, paths, render, sys, units};
 use anyhow::{anyhow, bail, Context, Result};
@@ -60,27 +61,22 @@ pub struct SpaceView {
     pub name: String,
     /// The machines it works on, and how it stands on each.
     pub machines: Vec<MachineView>,
-    pub agent: String,
+    /// Its agents, in the order they were added.
+    pub agents: Vec<AgentView>,
     pub mode: Mode,
     /// Claude: reachable through Remote Control.
     #[serde(default = "crate::render::yes")]
     pub remote_control: bool,
     pub rc_name: String,
-    /// What the Claude app calls its environment: the work folder's name.
-    #[serde(default)]
-    pub dir: String,
-    /// "running", "stopped", "failed", "needs login", ...
+    /// Its agents together: "running" when each runs, else how the first
+    /// that does not stands ("stopped", "failed", "needs login", ...).
     pub state: String,
+    /// Its agents' memory together.
     pub memory_mb: Option<u64>,
-    /// Conversations written to in the last 24 hours (Claude only).
-    pub chats_24h: Option<usize>,
     /// Hosts it can reach right now.
     pub reachable: Vec<String>,
-    /// The model it last answered with ("Opus 5.5"), Claude only.
-    #[serde(default)]
-    pub model: Option<String>,
-    /// Its extra arguments skip permission prompts (auto mode): risky with
-    /// root.
+    /// Some agent's extra arguments skip permission prompts (auto mode):
+    /// risky with root.
     #[serde(default)]
     pub unattended: bool,
     /// Its owner (None: hub admins), and who else may do what with it.
@@ -93,7 +89,45 @@ pub struct SpaceView {
     pub level: Option<Level>,
 }
 
+/// One agent of a space's.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AgentView {
+    /// "claude", "codex", ...
+    pub agent: String,
+    /// "running", "stopped", "failed", "needs login", ...
+    pub state: String,
+    pub memory_mb: Option<u64>,
+    /// Conversations written to in the last 24 hours (Claude only).
+    #[serde(default)]
+    pub chats_24h: Option<usize>,
+    /// The model it last answered with ("Opus 5.5"), Claude only.
+    #[serde(default)]
+    pub model: Option<String>,
+    /// Its work folder's name (what the Claude app calls its
+    /// environment).
+    #[serde(default)]
+    pub dir: String,
+    /// Its extra arguments skip permission prompts.
+    #[serde(default)]
+    pub unattended: bool,
+}
+
 impl SpaceView {
+    /// Its agent of this kind.
+    pub fn agent(&self, agent: &str) -> Option<&AgentView> {
+        self.agents.iter().find(|a| a.agent == agent)
+    }
+
+    pub fn has(&self, agent: &str) -> bool {
+        self.agent(agent).is_some()
+    }
+
+    /// "claude", "claude and codex".
+    pub fn agents_text(&self) -> String {
+        let v: Vec<&str> = self.agents.iter().map(|a| a.agent.as_str()).collect();
+        crate::state::and_list(&v)
+    }
+
     pub fn machine(&self, host: &str) -> Option<&MachineView> {
         self.machines.iter().find(|m| m.host == host)
     }
@@ -210,16 +244,49 @@ pub fn overview(with_version: bool) -> Result<Overview> {
         .spaces
         .iter()
         .map(|(name, s)| {
-            let unit = paths::space_unit(&s.key);
-            let state_str = if !logged_in(s) {
-                "needs login".to_string()
-            } else {
-                match sys::unit_state(&unit).as_str() {
-                    "active" => "running".to_string(),
-                    "inactive" => "stopped".to_string(),
-                    other => other.to_string(),
-                }
-            };
+            let agents: Vec<AgentView> = s
+                .agents
+                .iter()
+                .map(|r| {
+                    let unit = paths::space_unit(&r.key);
+                    AgentView {
+                        agent: r.agent.clone(),
+                        state: if !logged_in(r) {
+                            "needs login".to_string()
+                        } else {
+                            match sys::unit_state(&unit).as_str() {
+                                "active" => "running".to_string(),
+                                "inactive" => "stopped".to_string(),
+                                other => other.to_string(),
+                            }
+                        },
+                        memory_mb: sys::unit_memory(&unit).map(|b| b / 1_048_576),
+                        chats_24h: (r.agent == CLAUDE).then(|| recent_chats(&r.key, t)),
+                        model: (r.agent == CLAUDE)
+                            .then(|| last_model(&r.key))
+                            .flatten()
+                            .map(|m| model_name(&m)),
+                        dir: r.dir.clone(),
+                        unattended: unattended(&r.args)
+                            || (r.agent == CLAUDE && unattended(&cfg.claude_args)),
+                    }
+                })
+                .collect();
+            let state_str = agents.iter().find(|a| a.state != "running").map_or_else(
+                || {
+                    if agents.is_empty() {
+                        "no agent".to_string()
+                    } else {
+                        "running".to_string()
+                    }
+                },
+                |a| a.state.clone(),
+            );
+            let memory = agents.iter().filter_map(|a| a.memory_mb).sum::<u64>();
+            let memory_mb = agents
+                .iter()
+                .any(|a| a.memory_mb.is_some())
+                .then_some(memory);
             let logins = state.logins(name, t);
             let machines = s
                 .machines
@@ -257,24 +324,18 @@ pub fn overview(with_version: bool) -> Result<Overview> {
             SpaceView {
                 name: name.clone(),
                 machines,
-                agent: s.agent.clone(),
+                unattended: agents.iter().any(|a| a.unattended),
+                agents,
                 mode: s.mode,
                 remote_control: s.remote_control,
                 rc_name: s.rc_name.clone(),
-                dir: s.dir.clone(),
                 state: state_str,
-                memory_mb: sys::unit_memory(&unit).map(|b| b / 1_048_576),
-                chats_24h: (s.agent == CLAUDE).then(|| recent_chats(&s.key, t)),
-                model: (s.agent == CLAUDE)
-                    .then(|| last_model(&s.key))
-                    .flatten()
-                    .map(|m| model_name(&m)),
+                memory_mb,
                 reachable: state
                     .reachable_hosts(name, t)
                     .into_iter()
                     .map(|(n, _)| n.to_string())
                     .collect(),
-                unattended: unattended(&cfg.claude_args) || unattended(&s.args),
                 owner: s.owner.clone(),
                 shares: s.shares.iter().map(|(a, l)| (a.clone(), *l)).collect(),
                 level: None,
@@ -652,8 +713,9 @@ pub fn parse_duration(d: &str) -> Result<u64> {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct NewSpace {
     pub host: String,
-    /// Default: claude.
-    pub agent: Option<String>,
+    /// Its agents (each at most once). Default: claude.
+    #[serde(default)]
+    pub agents: Vec<String>,
     /// Default: <host>-<agent>.
     pub name: Option<String>,
     #[serde(default)]
@@ -662,6 +724,7 @@ pub struct NewSpace {
     #[serde(default)]
     pub local: bool,
     pub rc_name: Option<String>,
+    /// Extra arguments for its agent (with one agent only).
     #[serde(default)]
     pub args: Vec<String>,
     /// Its usual login. Default: user where the machine has one, else
@@ -779,18 +842,18 @@ pub fn rename_in_shares(old: &str, new: &str) -> Result<()> {
     ctx.commit()
 }
 
-pub fn logged_in(s: &Space) -> bool {
-    match credentials_file(s) {
+pub fn logged_in(r: &Run) -> bool {
+    match credentials_file(r) {
         Some(f) => f.exists(),
         None => true,
     }
 }
 
-/// Where a space's agent keeps its sign-in, for the agents blackthorn
-/// signs in (Claude Code, Codex).
-fn credentials_file(s: &Space) -> Option<PathBuf> {
-    let home = paths::space_home(&s.key);
-    match s.agent.as_str() {
+/// Where an agent keeps its sign-in, for the agents blackthorn signs in
+/// (Claude Code, Codex).
+fn credentials_file(r: &Run) -> Option<PathBuf> {
+    let home = r.home();
+    match r.agent.as_str() {
         CLAUDE => Some(home.join(".claude/.credentials.json")),
         CODEX => Some(home.join(".codex/auth.json")),
         _ => None,
@@ -877,19 +940,22 @@ pub struct NewDone {
 pub fn space_new(o: NewSpace) -> Result<NewDone> {
     let mut ctx = Ctx::open()?;
     let h = ctx.state.host(&o.host)?.clone();
-    let agent = o.agent.unwrap_or_else(|| CLAUDE.to_string());
-    if !ctx.cfg.agent_exists(&agent) {
-        bail!(
-            "no agent named {agent:?}; available: {} (add others under [agents] in {})",
-            ctx.cfg.agent_names().join(", "),
-            paths::CONFIG_FILE
-        );
+    let mut agents: Vec<String> = Vec::new();
+    for a in &o.agents {
+        for a in a.split(',').map(str::trim).filter(|a| !a.is_empty()) {
+            if !agents.iter().any(|b| b == a) {
+                agents.push(a.to_string());
+            }
+        }
     }
-    if agent == CODEX && !ctx.cfg.codex_bin.is_file() {
-        bail!(
-            "Codex is not installed on the hub yet: install it under Settings, or with \
-             sudo thorn codex install"
-        );
+    if agents.is_empty() {
+        agents.push(CLAUDE.to_string());
+    }
+    for agent in &agents {
+        check_agent(&ctx.cfg, agent)?;
+    }
+    if agents.len() > 1 && !o.args.is_empty() {
+        bail!("extra arguments are for a space of one agent");
     }
     let (default_access, default_root) = default_logins(&h);
     let access = match o.access {
@@ -935,7 +1001,9 @@ pub fn space_new(o: NewSpace) -> Result<NewDone> {
             h.user
         );
     }
-    let name = o.name.unwrap_or_else(|| format!("{}-{agent}", o.host));
+    let name = o
+        .name
+        .unwrap_or_else(|| format!("{}-{}", o.host, agents.join("-")));
     validate_name("space", &name)?;
     if ctx.state.spaces.contains_key(&name) {
         bail!("there is already a space named {name:?}; choose another with --name");
@@ -957,41 +1025,16 @@ pub fn space_new(o: NewSpace) -> Result<NewDone> {
         bail!("another space already uses the Remote Control name {rc_name:?}");
     }
 
-    let key = loop {
-        let k = uuid::Uuid::new_v4().simple().to_string()[..8].to_string();
-        let taken = ctx.state.spaces.values().any(|s| s.key == k)
-            || sys::lookup_user(&paths::unix_user(&k)).is_some()
-            || paths::space_home(&k).exists();
-        if !taken {
-            break k;
-        }
-    };
-
-    let home = paths::space_home(&key);
-    let ids = sys::create_user(&paths::unix_user(&key), &home)?;
-    sys::mkdir(&home, 0o700)?;
-    sys::chown(&home, ids.uid, ids.gid)?;
-    let workdir = home.join(&rc_name);
-    sys::mkdir(&workdir, 0o755)?;
-    sys::chown(&workdir, ids.uid, ids.gid)?;
-    if agent == CLAUDE {
-        sys::write_file(
-            &home.join(".claude.json"),
-            &render::initial_claude_json(workdir.to_str().context("workdir path")?),
-            0o600,
-            Some((ids.uid, ids.gid)),
-        )?;
-    }
-    if agent == CODEX {
-        let dir = home.join(".codex");
-        sys::mkdir(&dir, 0o700)?;
-        sys::chown(&dir, ids.uid, ids.gid)?;
-        sys::write_file(
-            &dir.join("config.toml"),
-            &render::initial_codex_config(workdir.to_str().context("workdir path")?),
-            0o600,
-            Some((ids.uid, ids.gid)),
-        )?;
+    // The space's key is its first agent's too.
+    let key = fresh_key(&ctx.state);
+    let mut runs = Vec::new();
+    for (i, agent) in agents.iter().enumerate() {
+        let k = if i == 0 {
+            key.clone()
+        } else {
+            fresh_key_besides(&ctx.state, &runs)
+        };
+        runs.push(make_run(agent, &k, &rc_name)?);
     }
 
     let mut notes = Vec::new();
@@ -1010,11 +1053,12 @@ pub fn space_new(o: NewSpace) -> Result<NewDone> {
         }
         (r, _) => r,
     };
-    let mut space = Space::new(&key, &agent, &rc_name, ctx.now);
+    let mut space = Space::new(&key, &agents[0], &rc_name, ctx.now);
+    space.agents = runs;
+    space.agents[0].args = o.args;
     space.mode = if o.single { Mode::Single } else { Mode::Server };
     space.remote_control = !o.local;
     space.conversation = uuid::Uuid::new_v4().to_string();
-    space.args = o.args;
     space.owner = o.owner.clone();
     let mut m = crate::state::Machine::new(&o.host, access);
     if h.setup.is_none() {
@@ -1030,7 +1074,14 @@ pub fn space_new(o: NewSpace) -> Result<NewDone> {
         };
     }
     space.machines.push(m);
-    let start_now = logged_in(&space);
+    let start: Vec<String> = space
+        .agents
+        .iter()
+        .map(|r| (r.key.clone(), logged_in(r)))
+        .filter(|(_, ok)| *ok)
+        .map(|(k, _)| k)
+        .collect();
+    let all: Vec<String> = space.agents.iter().map(|r| r.key.clone()).collect();
     ctx.state.spaces.insert(name.clone(), space);
     ctx.commit()?;
     let now = ctx.now;
@@ -1053,11 +1104,83 @@ pub fn space_new(o: NewSpace) -> Result<NewDone> {
             Err(e) => notes.push(format!("its logins on {} are not made yet: {e:#}", o.host)),
         }
     }
-    sys::systemctl(&["enable", &paths::space_unit(&key)])?;
-    if start_now {
-        sys::systemctl(&["start", &paths::space_unit(&key)])?;
+    for k in &all {
+        sys::systemctl(&["enable", &paths::space_unit(k)])?;
+    }
+    for k in &start {
+        sys::systemctl(&["start", &paths::space_unit(k)])?;
     }
     Ok(NewDone { name, notes })
+}
+
+/// An agent blackthorn can run (Codex: once installed).
+fn check_agent(cfg: &Config, agent: &str) -> Result<()> {
+    if !cfg.agent_exists(agent) {
+        bail!(
+            "no agent named {agent:?}; available: {} (add others under [agents] in {})",
+            cfg.agent_names().join(", "),
+            paths::CONFIG_FILE
+        );
+    }
+    if agent == CODEX && !cfg.codex_bin.is_file() {
+        bail!(
+            "Codex is not installed on the hub yet: install it under Settings, or with \
+             sudo thorn codex install"
+        );
+    }
+    Ok(())
+}
+
+/// A key no space or agent has, nor any Unix user or home.
+fn fresh_key(state: &State) -> String {
+    fresh_key_besides(state, &[])
+}
+
+fn fresh_key_besides(state: &State, also: &[Run]) -> String {
+    loop {
+        let k = uuid::Uuid::new_v4().simple().to_string()[..8].to_string();
+        let taken = state.spaces.values().any(|s| s.key == k)
+            || state.runs().any(|(_, _, r)| r.key == k)
+            || also.iter().any(|r| r.key == k)
+            || sys::lookup_user(&paths::unix_user(&k)).is_some()
+            || paths::space_home(&k).exists();
+        if !taken {
+            return k;
+        }
+    }
+}
+
+/// An agent's Unix user, home and work folder (`dir`), with its first
+/// settings.
+fn make_run(agent: &str, key: &str, dir: &str) -> Result<Run> {
+    let r = Run::new(agent, key, dir);
+    let home = r.home();
+    let ids = sys::create_user(&r.user(), &home)?;
+    sys::mkdir(&home, 0o700)?;
+    sys::chown(&home, ids.uid, ids.gid)?;
+    let workdir = r.workdir();
+    sys::mkdir(&workdir, 0o755)?;
+    sys::chown(&workdir, ids.uid, ids.gid)?;
+    if agent == CLAUDE {
+        sys::write_file(
+            &home.join(".claude.json"),
+            &render::initial_claude_json(workdir.to_str().context("workdir path")?),
+            0o600,
+            Some((ids.uid, ids.gid)),
+        )?;
+    }
+    if agent == CODEX {
+        let dir = home.join(".codex");
+        sys::mkdir(&dir, 0o700)?;
+        sys::chown(&dir, ids.uid, ids.gid)?;
+        sys::write_file(
+            &dir.join("config.toml"),
+            &render::initial_codex_config(workdir.to_str().context("workdir path")?),
+            0o600,
+            Some((ids.uid, ids.gid)),
+        )?;
+    }
+    Ok(r)
 }
 
 /// Deletes a space. Returns where its files were archived (None if purged).
@@ -1066,9 +1189,11 @@ pub fn space_new(o: NewSpace) -> Result<NewDone> {
 pub fn space_rm(name: &str, purge: bool, purge_data: bool) -> Result<Option<PathBuf>> {
     let mut ctx = Ctx::open()?;
     let s = ctx.state.space(name)?.clone();
-    let _ = sys::systemctl(&["disable", "--now", &paths::space_unit(&s.key)]);
-    let _ = sys::systemctl(&["stop", &paths::agent_unit(&s.key)]);
-    login_cancel(&s.key);
+    for r in &s.agents {
+        let _ = sys::systemctl(&["disable", "--now", &paths::space_unit(&r.key)]);
+        let _ = sys::systemctl(&["stop", &paths::agent_unit(&r.key)]);
+        login_cancel(&r.key);
+    }
     ctx.state.spaces.remove(name);
     crate::logins::forget(&mut ctx.state, &s.key, purge_data, None);
     let hosts: Vec<String> = ctx
@@ -1089,23 +1214,34 @@ pub fn space_rm(name: &str, purge: bool, purge_data: bool) -> Result<Option<Path
     // Its secrets' values; the machines lose theirs with its logins.
     crate::secrets::forget(&s.key);
 
-    let home = paths::space_home(&s.key);
-    sys::delete_user(&paths::unix_user(&s.key))?;
-    let _ = std::fs::remove_file(paths::launch_file(&s.key));
-    if purge {
+    let dest = Path::new(paths::ARCHIVE_DIR).join(format!("{name}-{}", s.key));
+    let mut kept = false;
+    for r in &s.agents {
+        kept |= retire_run(r, if purge { None } else { Some(dest.as_path()) })?;
+    }
+    Ok(kept.then_some(dest))
+}
+
+/// An agent's Unix user goes; its home is deleted (`archive` None) or
+/// moved into `archive`, named after the agent. Whether it was kept.
+fn retire_run(r: &Run, archive: Option<&Path>) -> Result<bool> {
+    let home = r.home();
+    sys::delete_user(&r.user())?;
+    let _ = std::fs::remove_file(paths::launch_file(&r.key));
+    let Some(archive) = archive else {
         if home.exists() {
             std::fs::remove_dir_all(&home)
                 .with_context(|| format!("removing {}", home.display()))?;
         }
-        return Ok(None);
-    }
+        return Ok(false);
+    };
     if !home.exists() {
-        return Ok(None);
+        return Ok(false);
     }
     // The uid is free again; keep the files, but owned by root, so a future
-    // space that gets the same uid cannot read them.
+    // agent that gets the same uid cannot read them.
     sys::mkdir(Path::new(paths::ARCHIVE_DIR), 0o700)?;
-    let dest = Path::new(paths::ARCHIVE_DIR).join(format!("{name}-{}", s.key));
+    sys::mkdir(archive, 0o700)?;
     sys::run(
         "chown",
         &[
@@ -1115,8 +1251,70 @@ pub fn space_rm(name: &str, purge: bool, purge_data: bool) -> Result<Option<Path
             home.to_str().context("path")?,
         ],
     )?;
+    let mut dest = archive.join(&r.agent);
+    if dest.exists() {
+        dest = archive.join(format!("{}-{}", r.agent, r.key));
+    }
     std::fs::rename(&home, &dest)?;
-    Ok(Some(dest))
+    Ok(true)
+}
+
+/// Adds an agent to a space: a Unix user of its own here, working on the
+/// space's machines as the space does. It starts once signed in (an agent
+/// blackthorn does not sign in starts now).
+pub fn agent_add(name: &str, agent: &str) -> Result<String> {
+    let mut ctx = Ctx::open()?;
+    let agent = agent.trim();
+    check_agent(&ctx.cfg, agent)?;
+    let s = ctx.state.space(name)?.clone();
+    if s.has(agent) {
+        bail!("{name} runs {agent} already");
+    }
+    let key = fresh_key(&ctx.state);
+    let r = make_run(agent, &key, &s.rc_name)?;
+    let start = logged_in(&r);
+    ctx.state
+        .spaces
+        .get_mut(name)
+        .expect("checked")
+        .agents
+        .push(r.clone());
+    ctx.commit()?;
+    drop(ctx);
+    sys::systemctl(&["enable", &paths::space_unit(&r.key)])?;
+    if start {
+        sys::systemctl(&["start", &paths::space_unit(&r.key)])?;
+        return Ok(format!("{name} runs {agent} too"));
+    }
+    Ok(format!(
+        "{name} runs {agent} too, once signed in (thorn login {name} --agent {agent})"
+    ))
+}
+
+/// Takes an agent from a space (which keeps at least one). Its home (its
+/// sign-in and chats) is archived, or deleted with `purge`.
+pub fn agent_rm(name: &str, agent: &str, purge: bool) -> Result<Option<PathBuf>> {
+    let mut ctx = Ctx::open()?;
+    let s = ctx.state.space(name)?.clone();
+    let Some(r) = s.run(agent).cloned() else {
+        bail!("{name} runs no {agent} (its agents: {})", s.agents_text());
+    };
+    if s.agents.len() == 1 {
+        bail!("{agent} is {name}'s only agent; remove the space instead (thorn rm {name})");
+    }
+    let _ = sys::systemctl(&["disable", "--now", &paths::space_unit(&r.key)]);
+    let _ = sys::systemctl(&["stop", &paths::agent_unit(&r.key)]);
+    login_cancel(&r.key);
+    ctx.state
+        .spaces
+        .get_mut(name)
+        .expect("checked")
+        .agents
+        .retain(|x| x.key != r.key);
+    ctx.commit()?;
+    drop(ctx);
+    let dest = Path::new(paths::ARCHIVE_DIR).join(format!("{name}-{}", s.key));
+    Ok(retire_run(&r, if purge { None } else { Some(dest.as_path()) })?.then_some(dest))
 }
 
 /// The default Remote Control name of a space on a machine.
@@ -1174,20 +1372,32 @@ pub fn space_rename(old: &str, new: &str, rc_name: Option<String>) -> Result<boo
     if new == old && s.rc_name == old_rc {
         return Ok(false);
     }
-    let unit = paths::space_unit(&s.key);
-    let was_running = sys::unit_state(&unit) == "active";
-    let move_dir = s.agent == CLAUDE && s.rc_name != old_rc && s.dir != s.rc_name;
-    if move_dir {
+    // Claude's work folder is named after it (the Claude app shows the
+    // folder's name); other agents' keep theirs.
+    let claude = s.run(CLAUDE).cloned();
+    let unit = claude.as_ref().map(|r| paths::space_unit(&r.key));
+    let was_running = unit
+        .as_ref()
+        .is_some_and(|u| sys::unit_state(u) == "active");
+    let move_dir = claude
+        .as_ref()
+        .is_some_and(|r| s.rc_name != old_rc && r.dir != s.rc_name);
+    if let (true, Some(r), Some(unit)) = (move_dir, &claude, &unit) {
         if was_running {
-            sys::systemctl(&["stop", &unit])?;
+            sys::systemctl(&["stop", unit])?;
         }
-        move_workdir(&s, &s.rc_name)?;
-        s.dir = s.rc_name.clone();
+        move_workdir(r, &s.rc_name)?;
+        if let Some(r) = s.run_mut(CLAUDE) {
+            r.dir = s.rc_name.clone();
+        }
     }
     ctx.state.spaces.remove(old);
     ctx.state.spaces.insert(new.to_string(), s.clone());
     ctx.commit()?;
     drop(ctx);
+    let Some(unit) = unit else {
+        return Ok(false);
+    };
     if move_dir && was_running {
         sys::systemctl(&["start", &unit])?;
         return Ok(true);
@@ -1202,8 +1412,8 @@ pub fn space_rename(old: &str, new: &str, rc_name: Option<String>) -> Result<boo
 /// Renames a space's work folder to `dir`, with Claude Code's project
 /// folder for it (its chats) and its trust of the folder. Root acts inside
 /// the space's home: it only renames entries there, and refuses links.
-fn move_workdir(s: &Space, dir: &str) -> Result<()> {
-    let home = paths::space_home(&s.key);
+fn move_workdir(s: &Run, dir: &str) -> Result<()> {
+    let home = s.home();
     let from = s.workdir();
     let to = home.join(dir);
     let is_dir = |p: &Path| std::fs::symlink_metadata(p).is_ok_and(|m| m.is_dir());
@@ -1231,7 +1441,7 @@ fn move_workdir(s: &Space, dir: &str) -> Result<()> {
 
 /// Marks a folder as trusted in the space's ~/.claude.json, so Claude Code
 /// starts there without asking.
-fn trust_folder(s: &Space, dir: &Path) -> Result<()> {
+fn trust_folder(s: &Run, dir: &Path) -> Result<()> {
     use std::io::Read;
     use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
     let path = paths::space_home(&s.key).join(".claude.json");
@@ -1300,9 +1510,9 @@ impl Action {
     }
 }
 
-/// Starts, stops or restarts spaces (all of them if `names` is empty).
-/// Returns one line per space.
-pub fn space_control(action: Action, names: &[String]) -> Result<Vec<String>> {
+/// Starts, stops or restarts spaces (all of them if `names` is empty),
+/// each of their agents or only `agent`. Returns one line per agent.
+pub fn space_control(action: Action, names: &[String], agent: Option<&str>) -> Result<Vec<String>> {
     sys::require_root()?;
     let (_, state) = ctx::read_only()?;
     let targets: Vec<(String, Space)> = if names.is_empty() {
@@ -1319,33 +1529,51 @@ pub fn space_control(action: Action, names: &[String]) -> Result<Vec<String>> {
     };
     let mut out = Vec::new();
     for (name, s) in targets {
-        if action != Action::Stop && !logged_in(&s) {
-            out.push(format!("{name}: not signed in yet (thorn login {name})"));
-            continue;
+        let runs: Vec<&Run> = match agent.filter(|a| !a.is_empty()) {
+            Some(a) => vec![s.pick(Some(a))?],
+            None => s.agents.iter().collect(),
+        };
+        for r in runs {
+            let label = if s.agents.len() > 1 {
+                format!("{name} ({})", r.agent)
+            } else {
+                name.clone()
+            };
+            if action != Action::Stop && !logged_in(r) {
+                out.push(format!(
+                    "{label}: not signed in yet (thorn login {name}{})",
+                    if s.agents.len() > 1 {
+                        format!(" --agent {}", r.agent)
+                    } else {
+                        String::new()
+                    }
+                ));
+                continue;
+            }
+            if action == Action::Stop {
+                sys::systemctl(&["stop", &paths::space_unit(&r.key)])?;
+                out.push(format!("{label}: stopped"));
+                continue;
+            }
+            run_unit(r, action == Action::Restart)?;
+            out.push(format!("{label}: {}", action.done()));
         }
-        if action == Action::Stop {
-            sys::systemctl(&["stop", &paths::space_unit(&s.key)])?;
-            out.push(format!("{name}: stopped"));
-            continue;
-        }
-        start_unit(&name, action == Action::Restart)?;
-        out.push(format!("{name}: {}", action.done()));
     }
     Ok(out)
 }
 
-/// Starts (or restarts) a space, and has it start at boot.
-pub fn start_unit(name: &str, restart: bool) -> Result<()> {
-    let (_, state) = ctx::read_only()?;
-    let s = state.space(name)?;
-    let unit = paths::space_unit(&s.key);
+/// Starts (or restarts) an agent, and has it start at boot.
+pub fn run_unit(r: &Run, restart: bool) -> Result<()> {
+    let unit = paths::space_unit(&r.key);
     sys::systemctl(&["enable", &unit])?;
     sys::systemctl(&[if restart { "restart" } else { "start" }, &unit])
 }
 
-/// After signing in: start the space.
-pub fn start_after_login(name: &str) -> Result<bool> {
-    start_unit(name, true)?;
+/// After signing in: start the agent.
+pub fn start_after_login(name: &str, agent: &str) -> Result<bool> {
+    let (_, state) = ctx::read_only()?;
+    let r = state.space(name)?.pick(Some(agent))?.clone();
+    run_unit(&r, true)?;
     Ok(true)
 }
 
@@ -1413,7 +1641,7 @@ pub fn space_login(name: &str, host: Option<&str>, access: Access) -> Result<Str
             "{name} logs in to {host} as {access} once its root there ends"
         ));
     }
-    crate::logins::close_connections(&s.key);
+    crate::logins::close_connections(&s);
     Ok(format!("{name} now logs in to {host} as {access}"))
 }
 
@@ -1517,7 +1745,7 @@ pub fn space_disconnect(name: &str, host: &str) -> Result<String> {
     crate::logins::forget(&mut ctx.state, &s.key, false, Some(host));
     ctx.commit()?;
     drop(ctx);
-    crate::logins::close_connections(&s.key);
+    crate::logins::close_connections(&s);
     let _ = crate::logins::do_pending(host);
     if !m.key_id.is_empty() {
         let _ = keys::remove_space(&s.key, Some(&m.key_id));
@@ -1526,10 +1754,10 @@ pub fn space_disconnect(name: &str, host: &str) -> Result<String> {
 }
 
 /// The text on the space's terminal right now.
-pub fn space_screen(name: &str) -> Result<String> {
+pub fn space_screen(name: &str, agent: Option<&str>) -> Result<String> {
     sys::require_root()?;
     let (_, state) = ctx::read_only()?;
-    let s = state.space(name)?;
+    let s = state.space(name)?.pick(agent)?;
     let sock = paths::tmux_socket(&s.key);
     if !sock.exists() {
         bail!("space {name} is not running");
@@ -1556,10 +1784,16 @@ fn capture(sock: &Path) -> Result<String> {
 pub const SPECIAL_KEYS: &[&str] = &["Enter", "Escape", "C-c", "Up", "Down", "Tab", "BSpace"];
 
 /// Types text (followed by Enter if `enter`), or presses one special key.
-pub fn space_send(name: &str, text: Option<&str>, key: Option<&str>, enter: bool) -> Result<()> {
+pub fn space_send(
+    name: &str,
+    agent: Option<&str>,
+    text: Option<&str>,
+    key: Option<&str>,
+    enter: bool,
+) -> Result<()> {
     sys::require_root()?;
     let (_, state) = ctx::read_only()?;
-    let s = state.space(name)?;
+    let s = state.space(name)?.pick(agent)?;
     let sock = paths::tmux_socket(&s.key);
     if !sock.exists() {
         bail!("space {name} is not running");
@@ -1734,8 +1968,23 @@ pub(crate) fn space_uid(key: &str) -> Result<u32> {
         .uid)
 }
 
+/// A space's Claude, for what only Claude has (its chats here).
+pub(crate) fn claude_of<'a>(name: &str, s: &'a Space) -> Result<&'a Run> {
+    match s.run(CLAUDE) {
+        Some(r) => Ok(r),
+        None => bail!(
+            "space {name} runs {}, not Claude",
+            if s.agents.is_empty() {
+                "no agent".to_string()
+            } else {
+                s.agents_text()
+            }
+        ),
+    }
+}
+
 pub(crate) fn main_conversation(s: &Space) -> Option<&str> {
-    (s.agent == CLAUDE && (s.mode == Mode::Single || !s.remote_control))
+    (s.has(CLAUDE) && (s.mode == Mode::Single || !s.remote_control))
         .then_some(s.conversation.as_str())
 }
 
@@ -1743,21 +1992,16 @@ pub fn chat_list(name: &str) -> Result<Vec<Chat>> {
     sys::require_root()?;
     let (_, state) = ctx::read_only()?;
     let s = state.space(name)?;
-    if s.agent != CLAUDE {
-        bail!(
-            "space {name} runs {}; only Claude chats are listed",
-            s.agent
-        );
-    }
+    let r = claude_of(name, s)?;
     let main = main_conversation(s);
-    let windows = chat_windows(&s.key);
-    let active = sys::unit_state(&paths::space_unit(&s.key)) == "active";
+    let windows = chat_windows(&r.key);
+    let active = sys::unit_state(&paths::space_unit(&r.key)) == "active";
     let live = if active {
-        live_chats(&s.key)
+        live_chats(&r.key)
     } else {
         Some(Vec::new())
     };
-    let mut chats: Vec<Chat> = chat_files(&s.key)
+    let mut chats: Vec<Chat> = chat_files(&r.key)
         .into_iter()
         .filter_map(|(id, p)| {
             let meta = std::fs::symlink_metadata(&p).ok()?;
@@ -1858,19 +2102,19 @@ fn session_of(text: &str) -> Option<String> {
 /// window of its own, or one Claude Code lists as live (a chat from the
 /// Claude app). Without that list, one written to in the last ten minutes
 /// counts as running.
-pub(crate) fn chat_running(s: &Space, id: &str, path: &Path) -> bool {
-    let active = sys::unit_state(&paths::space_unit(&s.key)) == "active";
+pub(crate) fn chat_running(s: &Space, r: &Run, id: &str, path: &Path) -> bool {
+    let active = sys::unit_state(&paths::space_unit(&r.key)) == "active";
     if !active {
         return false;
     }
     if main_conversation(s) == Some(id)
-        || chat_windows(&s.key)
+        || chat_windows(&r.key)
             .iter()
             .any(|w| id.starts_with(w.as_str()))
     {
         return true;
     }
-    match live_chats(&s.key) {
+    match live_chats(&r.key) {
         Some(ids) => ids.iter().any(|i| i == id),
         None => recently_used(path),
     }
@@ -1896,7 +2140,8 @@ pub fn chat_rm(name: &str, id: &str) -> Result<String> {
     sys::require_root()?;
     let (_, state) = ctx::read_only()?;
     let s = state.space(name)?;
-    let (id, path) = find_chat(&s.key, id)?;
+    let r = claude_of(name, s)?;
+    let (id, path) = find_chat(&r.key, id)?;
     if main_conversation(s) == Some(id.as_str()) {
         bail!(
             "space {name} runs this chat; start a new chat or continue another one (the space \
@@ -1904,12 +2149,12 @@ pub fn chat_rm(name: &str, id: &str) -> Result<String> {
         );
     }
     let meta = std::fs::symlink_metadata(&path)?;
-    if !meta.is_file() || meta.uid() != space_uid(&s.key)? {
+    if !meta.is_file() || meta.uid() != space_uid(&r.key)? {
         bail!("{} is not the space's own transcript", path.display());
     }
     // One the hub started in a window of its own is stopped first.
-    close_window(&s.key, &id)?;
-    if chat_running(s, &id, &path) {
+    close_window(&r.key, &id)?;
+    if chat_running(s, r, &id, &path) {
         bail!("this chat is running in the Claude app; end it there (or stop the space) first");
     }
     std::fs::remove_file(&path)?;
@@ -1937,11 +2182,12 @@ pub fn chat_stop(name: &str, id: &str) -> Result<String> {
     sys::require_root()?;
     let (_, state) = ctx::read_only()?;
     let s = state.space(name)?;
-    let (id, _) = find_chat(&s.key, id)?;
+    let r = claude_of(name, s)?;
+    let (id, _) = find_chat(&r.key, id)?;
     if main_conversation(s) == Some(id.as_str()) {
         bail!("space {name} runs this chat: stop the space instead");
     }
-    if !close_window(&s.key, &id)? {
+    if !close_window(&r.key, &id)? {
         bail!(
             "this chat was not started from the hub, so it is not stopped here: end it in the Claude app"
         );
@@ -2005,32 +2251,33 @@ fn open_window(
     id: Option<&str>,
     title: Option<&str>,
 ) -> Result<ChatOpened> {
-    let sock = paths::tmux_socket(&s.key);
-    if !sock.exists() || sys::unit_state(&paths::space_unit(&s.key)) != "active" {
-        bail!("space {name} is not running; start it first");
+    let r = claude_of(name, s)?;
+    let sock = paths::tmux_socket(&r.key);
+    if !sock.exists() || sys::unit_state(&paths::space_unit(&r.key)) != "active" {
+        bail!("Claude in space {name} is not running; start it first");
     }
     let (id, resume) = match id {
         None => (uuid::Uuid::new_v4().to_string(), false),
         Some(i) => {
-            let (id, path) = find_chat(&s.key, i)?;
-            if chat_running(s, &id, &path) {
+            let (id, path) = find_chat(&r.key, i)?;
+            if chat_running(s, r, &id, &path) {
                 bail!("this chat is running already; continue it in the Claude app");
             }
             (id, true)
         }
     };
-    if chat_windows(&s.key)
+    if chat_windows(&r.key)
         .iter()
         .any(|w| id.starts_with(w.as_str()))
     {
         bail!("this chat is already running");
     }
-    let l = render::launch(name, s, cfg);
+    let l = render::launch(name, s, r, cfg);
     let window = format!("chat-{}", &id[..8]);
-    let home = paths::space_home(&s.key);
-    let workdir = s.workdir();
+    let home = r.home();
+    let workdir = r.workdir();
     let env_home = format!("HOME={}", home.display());
-    let env_agent = format!("SSH_AUTH_SOCK={}", paths::agent_socket(&s.key).display());
+    let env_agent = format!("SSH_AUTH_SOCK={}", paths::agent_socket(&r.key).display());
     let prefix = crate::runner::remote_control_prefix(&l);
     let mut args: Vec<&str> = vec![
         "-S",
@@ -2081,12 +2328,7 @@ pub fn chat_open(name: &str, id: Option<&str>, title: Option<&str>) -> Result<Ch
     let title = title.filter(|_| id.is_none());
     let mut ctx = Ctx::open()?;
     let s = ctx.state.space(name)?.clone();
-    if s.agent != CLAUDE {
-        bail!(
-            "space {name} runs {}; only Claude spaces have chats",
-            s.agent
-        );
-    }
+    let r = claude_of(name, &s)?.clone();
     if main_conversation(&s).is_none() {
         let cfg = ctx.cfg.clone();
         drop(ctx);
@@ -2094,7 +2336,7 @@ pub fn chat_open(name: &str, id: Option<&str>, title: Option<&str>) -> Result<Ch
     }
     let id = match id {
         None => uuid::Uuid::new_v4().to_string(),
-        Some(i) => find_chat(&s.key, i)?.0,
+        Some(i) => find_chat(&r.key, i)?.0,
     };
     if id == s.conversation {
         return Ok(ChatOpened {
@@ -2108,7 +2350,7 @@ pub fn chat_open(name: &str, id: Option<&str>, title: Option<&str>) -> Result<Ch
     sp.title = title.map(|t| claude_name(&id, t));
     ctx.commit()?;
     drop(ctx);
-    let unit = paths::space_unit(&s.key);
+    let unit = paths::space_unit(&r.key);
     let restarted = sys::unit_state(&unit) == "active";
     if restarted {
         sys::systemctl(&["restart", &unit])?;
@@ -2129,14 +2371,14 @@ pub fn space_set_remote(name: &str, on: bool) -> Result<bool> {
         .spaces
         .get_mut(name)
         .with_context(|| format!("no space named {name:?} (thorn ls lists them)"))?;
-    if s.agent != CLAUDE {
-        bail!("only Claude spaces have Remote Control");
-    }
+    let Some(r) = s.run(CLAUDE) else {
+        bail!("only Claude has Remote Control, and space {name} runs no Claude");
+    };
+    let unit = paths::space_unit(&r.key);
     if s.remote_control == on {
         return Ok(false);
     }
     s.remote_control = on;
-    let unit = paths::space_unit(&s.key);
     ctx.commit()?;
     drop(ctx);
     if sys::unit_state(&unit) == "active" {
@@ -2566,10 +2808,10 @@ pub struct LoginStarted {
 
 /// Starts the agent's sign-in for a space in the background: `claude auth
 /// login`, or `codex login --device-auth`. Finish with `login_finish`.
-pub fn login_start(name: &str) -> Result<LoginStarted> {
+pub fn login_start(name: &str, agent: Option<&str>) -> Result<LoginStarted> {
     sys::require_root()?;
     let (cfg, state) = ctx::read_only()?;
-    let s = state.space(name)?.clone();
+    let s = state.space(name)?.pick(agent)?.clone();
     if s.agent == CODEX {
         return codex_login_start(&cfg, &s);
     }
@@ -2618,7 +2860,7 @@ pub fn login_start(name: &str) -> Result<LoginStarted> {
 
 /// Starts a sign-in session for a space: `args` run as the space user, in
 /// a tmux of their own (so they outlive this request), in its home.
-fn login_session(s: &Space, bin: &Path, args: &[&str]) -> Result<PathBuf> {
+fn login_session(s: &Run, bin: &Path, args: &[&str]) -> Result<PathBuf> {
     login_cancel(&s.key);
     let user = paths::unix_user(&s.key);
     let ids = sys::lookup_user(&user).with_context(|| format!("user {user} is missing"))?;
@@ -2648,7 +2890,7 @@ fn login_session(s: &Space, bin: &Path, args: &[&str]) -> Result<PathBuf> {
 
 /// `codex login --device-auth`: it prints a page and a one-time code, and
 /// finishes by itself once the code is entered there.
-fn codex_login_start(cfg: &Config, s: &Space) -> Result<LoginStarted> {
+fn codex_login_start(cfg: &Config, s: &Run) -> Result<LoginStarted> {
     if !cfg.codex_bin.is_file() {
         bail!("Codex is not installed on the hub (Settings, or sudo thorn codex install)");
     }
@@ -2706,9 +2948,9 @@ pub fn login_api_key(name: &str, api_key: &str) -> Result<()> {
     sys::require_root()?;
     let (cfg, state) = ctx::read_only()?;
     let s = state.space(name)?.clone();
-    if s.agent != CODEX {
-        bail!("only Codex spaces sign in with an API key");
-    }
+    let Some(s) = s.run(CODEX).cloned() else {
+        bail!("only Codex signs in with an API key, and space {name} runs no Codex");
+    };
     let api_key = api_key.trim();
     if api_key.len() < 20 || api_key.len() > 512 || !api_key.chars().all(|c| c.is_ascii_graphic()) {
         bail!("that does not look like an OpenAI API key");
@@ -2743,7 +2985,7 @@ pub fn login_api_key(name: &str, api_key: &str) -> Result<()> {
             String::from_utf8_lossy(&out.stderr).trim()
         );
     }
-    start_after_login(name)?;
+    start_after_login(name, CODEX)?;
     Ok(())
 }
 
@@ -2756,10 +2998,10 @@ pub fn find_login_url(screen: &str) -> Option<String> {
 
 /// Gives the code from the sign-in page to the waiting `claude auth login`,
 /// then starts the space.
-pub fn login_finish(name: &str, code: &str) -> Result<()> {
+pub fn login_finish(name: &str, agent: Option<&str>, code: &str) -> Result<()> {
     sys::require_root()?;
     let (_, state) = ctx::read_only()?;
-    let s = state.space(name)?.clone();
+    let s = state.space(name)?.pick(agent)?.clone();
     let sock = paths::login_socket(&s.key);
     if !sock.exists() {
         bail!("no sign-in is in progress for {name}; start one first");
@@ -2778,7 +3020,7 @@ pub fn login_finish(name: &str, code: &str) -> Result<()> {
         std::thread::sleep(Duration::from_millis(500));
         if creds.exists() {
             login_cancel(&s.key);
-            start_after_login(name)?;
+            start_after_login(name, &s.agent)?;
             return Ok(());
         }
     }

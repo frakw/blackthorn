@@ -572,11 +572,11 @@
   }
 
   // ------------------------------------------------------------ terminal
-  // Poll the screen, send keys without leaving the page.
-  var screen = document.getElementById("screen");
-  if (screen) {
-    var refresh = function () {
-      if (document.hidden) return;
+  // Poll the screens (one per agent of a space), send keys without
+  // leaving the page.
+  var screens = Array.prototype.slice.call(document.querySelectorAll("pre.screen[data-src]"));
+  if (screens.length) {
+    var refreshOne = function (screen) {
       fetch(screen.getAttribute("data-src"), { credentials: "same-origin" })
         .then(function (r) { return r.ok && !loggedOut(r) ? r.text() : null; })
         .then(function (t) {
@@ -586,6 +586,10 @@
           if (atBottom) screen.scrollTop = screen.scrollHeight;
         })
         .catch(function () {});
+    };
+    var refresh = function () {
+      if (document.hidden) return;
+      screens.forEach(refreshOne);
     };
     refresh();
     setInterval(refresh, 2000);

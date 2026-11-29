@@ -15,12 +15,11 @@ pub fn new(o: NewSpace) -> Result<()> {
     let t = crate::state::now();
     let m = s.machines.first().context("the space has no machine")?;
     println!(
-        "created space {name}: {} on {}, logs in as {} (Remote Control name {}, user {})",
-        s.agent,
+        "created space {name}: {} on {}, logs in as {} (Remote Control name {})",
+        s.agents_text(),
         m.host,
         m.tier(t),
         s.rc_name,
-        paths::unix_user(&s.key)
     );
     match &m.root {
         Some(r) if r.active(t) => match r.until {
@@ -37,43 +36,54 @@ pub fn new(o: NewSpace) -> Result<()> {
     for n in &done.notes {
         println!("note: {n}");
     }
-    if ops::logged_in(s) {
-        println!("it is running; open it with: sudo thorn attach {name}");
-    } else {
-        if s.agent == crate::config::CODEX {
-            println!(
-                "\nnext: sign it in to Codex (once; it starts right after), with a device code:"
-            );
-            println!("  sudo thorn login {name}");
-            println!("or an OpenAI API key, read from standard input:");
-            println!("  sudo thorn login {name} --api-key");
+    let several = s.agents.len() > 1;
+    for r in &s.agents {
+        let flag = if several {
+            format!(" --agent {}", r.agent)
         } else {
-            println!("\nnext: sign it in to Claude (once; it starts right after):");
-            println!("  sudo thorn login {name}");
+            String::new()
+        };
+        if ops::logged_in(r) {
+            println!(
+                "{} is running; open it with: sudo thorn attach {name}{flag}",
+                r.agent
+            );
+        } else if r.agent == crate::config::CODEX {
+            println!("\nnext: sign Codex in (once; it starts right after), with a device code:");
+            println!("  sudo thorn login {name}{flag}");
+            println!("or an OpenAI API key, read from standard input:");
+            println!("  sudo thorn login {name}{flag} --api-key");
+        } else {
+            println!("\nnext: sign {} in (once; it starts right after):", r.agent);
+            println!("  sudo thorn login {name}{flag}");
         }
     }
     Ok(())
 }
 
-pub fn login(name: &str, api_key: bool) -> Result<()> {
+pub fn login(name: &str, agent: Option<&str>, api_key: bool) -> Result<()> {
     sys::require_root()?;
     let (cfg, state) = ctx::read_only()?;
-    let s = state.space(name)?.clone();
+    let sp = state.space(name)?.clone();
+    // An API key is Codex's.
+    let agent = agent.or(api_key.then_some(crate::config::CODEX));
+    let s = sp.pick(agent)?.clone();
     if s.agent == crate::config::CODEX {
         return codex_login(name, &s, &cfg, api_key);
     }
     if api_key {
-        bail!("only Codex spaces sign in with an API key");
+        bail!("only Codex signs in with an API key");
     }
     if s.agent != crate::config::CLAUDE {
         bail!(
-            "space {name} runs {}; sign it in on its own terminal: sudo thorn attach {name}",
+            "{} signs in on its own terminal: sudo thorn attach {name} --agent {}",
+            s.agent,
             s.agent
         );
     }
-    let user = paths::unix_user(&s.key);
-    let home = paths::space_home(&s.key);
-    println!("Signing in space {name}. Open the link it prints on any device, then paste the code here.\n");
+    let user = s.user();
+    let home = s.home();
+    println!("Signing in Claude of space {name}. Open the link it prints on any device, then paste the code here.\n");
     let status = Command::new("runuser")
         .args(["-u", &user, "--", "env"])
         .arg(format!("HOME={}", home.display()))
@@ -86,17 +96,11 @@ pub fn login(name: &str, api_key: bool) -> Result<()> {
     if !status.success() {
         bail!("sign-in did not complete");
     }
-    if ops::start_after_login(name)? {
-        println!(
-            "\nspace {name} is running; it appears in Remote Control as {}",
-            s.rc_name
-        );
-    } else {
-        println!(
-            "\nsigned in. {name} is an admin space: start it when you need it, for a time:\n  \
-             sudo thorn start {name} --for 1h"
-        );
-    }
+    ops::start_after_login(name, &s.agent)?;
+    println!(
+        "\nClaude of space {name} is running; it appears in Remote Control as {}",
+        sp.rc_name
+    );
     Ok(())
 }
 
@@ -104,20 +108,20 @@ pub fn login(name: &str, api_key: bool) -> Result<()> {
 /// and a code), or an API key read from standard input.
 fn codex_login(
     name: &str,
-    s: &crate::state::Space,
+    s: &crate::state::Run,
     cfg: &crate::config::Config,
     api_key: bool,
 ) -> Result<()> {
     if api_key {
         let key = crate::seal::read_password("OpenAI API key (not shown): ")?;
         ops::login_api_key(name, &key)?;
-        println!("signed in; space {name} is starting");
+        println!("signed in; Codex of space {name} is starting");
         return Ok(());
     }
-    let user = paths::unix_user(&s.key);
-    let home = paths::space_home(&s.key);
+    let user = s.user();
+    let home = s.home();
     println!(
-        "Signing in space {name}: open the page it prints on any device and enter the code.\n"
+        "Signing in Codex of space {name}: open the page it prints on any device and enter the code.\n"
     );
     let status = Command::new("runuser")
         .args(["-u", &user, "--", "env"])
@@ -130,8 +134,8 @@ fn codex_login(
     if !status.success() {
         bail!("sign-in did not complete");
     }
-    ops::start_after_login(name)?;
-    println!("\nspace {name} is running");
+    ops::start_after_login(name, &s.agent)?;
+    println!("\nCodex of space {name} is running");
     Ok(())
 }
 
@@ -159,23 +163,26 @@ pub fn rename(old: &str, new: &str, rc_name: Option<String>) -> Result<()> {
     Ok(())
 }
 
-pub fn control(action: Action, names: &[String], all: bool) -> Result<()> {
+pub fn control(action: Action, names: &[String], all: bool, agent: Option<&str>) -> Result<()> {
     if names.is_empty() && !all {
         bail!("name a space, or use --all");
     }
-    for line in ops::space_control(action, names)? {
+    for line in ops::space_control(action, names, agent)? {
         println!("{line}");
     }
     Ok(())
 }
 
-pub fn attach(name: &str) -> Result<()> {
+pub fn attach(name: &str, agent: Option<&str>) -> Result<()> {
     sys::require_root()?;
     let (_, state) = ctx::read_only()?;
-    let s = state.space(name)?;
+    let s = state.space(name)?.pick(agent)?;
     let sock = paths::tmux_socket(&s.key);
     if !sock.exists() {
-        bail!("space {name} is not running; start it with: sudo thorn start {name}");
+        bail!(
+            "{} of space {name} is not running; start it with: sudo thorn start {name}",
+            s.agent
+        );
     }
     println!("attaching to {name}; leave with Ctrl-b then d (the space keeps running)");
     let err = Command::new("tmux")
@@ -186,16 +193,60 @@ pub fn attach(name: &str) -> Result<()> {
     Err(err).context("running tmux")
 }
 
-pub fn screen(name: &str) -> Result<()> {
-    print!("{}", ops::space_screen(name)?);
+pub fn screen(name: &str, agent: Option<&str>) -> Result<()> {
+    print!("{}", ops::space_screen(name, agent)?);
     Ok(())
 }
 
-pub fn send(name: &str, text: Option<&str>, key: Option<&str>, no_enter: bool) -> Result<()> {
+pub fn send(
+    name: &str,
+    agent: Option<&str>,
+    text: Option<&str>,
+    key: Option<&str>,
+    no_enter: bool,
+) -> Result<()> {
     if text.is_none() && key.is_none() {
         bail!("give text to type, or --key");
     }
-    ops::space_send(name, text, key, text.is_some() && !no_enter)
+    ops::space_send(name, agent, text, key, text.is_some() && !no_enter)
+}
+
+/// thorn agent ls: a space's agents and how each stands.
+pub fn agent_ls(name: &str) -> Result<()> {
+    let o = ops::overview(false)?;
+    let s = o
+        .spaces
+        .iter()
+        .find(|s| s.name == name)
+        .with_context(|| format!("no space named {name:?} (thorn ls lists them)"))?;
+    let mut rows = vec![vec!["AGENT".to_string(), "STATE".into(), "MEMORY".into()]];
+    for a in &s.agents {
+        rows.push(vec![
+            agent_label(&a.agent, s.mode),
+            a.state.clone(),
+            a.memory_mb
+                .map(|m| format!("{m} MB"))
+                .unwrap_or_else(|| "-".into()),
+        ]);
+    }
+    print_table(&rows);
+    Ok(())
+}
+
+pub fn agent_add(name: &str, agent: &str) -> Result<()> {
+    println!("{}", ops::agent_add(name, agent)?);
+    Ok(())
+}
+
+pub fn agent_rm(name: &str, agent: &str, purge: bool) -> Result<()> {
+    match ops::agent_rm(name, agent, purge)? {
+        Some(dest) => println!(
+            "{name} no longer runs {agent}; its files (sign-in, chats) are in {}",
+            dest.display()
+        ),
+        None => println!("{name} no longer runs {agent}; its files are deleted"),
+    }
+    Ok(())
 }
 
 pub fn ls() -> Result<()> {
@@ -207,7 +258,7 @@ pub fn ls() -> Result<()> {
     let mut rows = vec![vec![
         "NAME".to_string(),
         "MACHINES".into(),
-        "AGENT".into(),
+        "AGENTS".into(),
         "LOGINS".into(),
         "STATE".into(),
         "REMOTE CONTROL".into(),
@@ -245,7 +296,11 @@ pub fn ls() -> Result<()> {
                 .map(|m| m.host.as_str())
                 .collect::<Vec<_>>()
                 .join(","),
-            agent_label(&s.agent, s.mode),
+            s.agents
+                .iter()
+                .map(|a| agent_label(&a.agent, s.mode))
+                .collect::<Vec<_>>()
+                .join(","),
             logins.join("; "),
             s.state.clone(),
             s.rc_name.clone(),

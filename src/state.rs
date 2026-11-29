@@ -357,20 +357,25 @@ pub struct Block {
     pub reason: Option<String>,
 }
 
-/// A space is one AI agent working on one or more machines: its own Unix
-/// user, firewall rules, ssh-agent and conversations.
+/// A space is what AI agents may do on one or more machines: its logins
+/// there, keys and certificates, firewall rules, secrets and sharing. The
+/// agents it runs (Claude, Codex, ...) each have a Unix user of their own
+/// on the hub, so none can read another's sign-in or chats; on the
+/// machines they all log in as the space.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Space {
-    /// Stable identity: names the Unix user (bt-<key>), the systemd units and
-    /// the home directory, so renaming a space touches none of them.
+    /// Stable identity on the machines: names its logins there
+    /// (bt-<key>), its keys, certificates and secrets, and its activity
+    /// log, so renaming a space touches none of them.
     pub key: String,
     /// The machines it works on, and how far it goes on each. All alike:
     /// none comes first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub machines: Vec<Machine>,
-    /// "claude", or the name of an agent in config.toml.
-    pub agent: String,
+    /// Its agents, one of each kind.
+    #[serde(default)]
+    pub agents: Vec<Run>,
     /// Claude only: one Remote Control server with many chats (default), or
     /// a single conversation that can also be typed into on the terminal.
     #[serde(default)]
@@ -381,20 +386,20 @@ pub struct Space {
     #[serde(default = "yes", skip_serializing_if = "is_true")]
     pub remote_control: bool,
     /// Name shown in Remote Control on your phone or laptop. The Claude app
-    /// names the environment after the work folder, so it is also that
-    /// folder's name (`dir`) for spaces made since v0.6.
+    /// names the environment after the work folder, so it is also the
+    /// name of each agent's work folder.
     pub rc_name: String,
-    /// The work folder in the space's home: the Remote Control name, or
-    /// "work" for spaces made before v0.6 (until their Remote Control name
-    /// is changed).
-    #[serde(default = "work_dir")]
-    pub dir: String,
-    /// The conversation a single-mode space resumes.
+    /// Claude only: the conversation a single-mode space resumes.
     pub conversation: String,
-    /// Extra arguments for the agent, e.g. ["--permission-mode", "acceptEdits"].
-    #[serde(default)]
-    pub args: Vec<String>,
     pub created: u64,
+    /// Before v0.20 a space ran one agent, its home and units named by the
+    /// space's key: read once, then turned into its only agent.
+    #[serde(default, rename = "agent", skip_serializing)]
+    old_agent: Option<String>,
+    #[serde(default, rename = "dir", skip_serializing)]
+    old_dir: Option<String>,
+    #[serde(default, rename = "args", skip_serializing)]
+    old_args: Option<Vec<String>>,
     /// Before v0.16 a space had one machine: `host`, its usual login there
     /// (`access`) and root. Read once, then turned into `machines`.
     #[serde(default, rename = "host", skip_serializing)]
@@ -422,6 +427,48 @@ pub struct Space {
     /// secrets.rs).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub secrets: Vec<SecretMeta>,
+}
+
+/// One agent of a space's, running on the hub as its own Unix user.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Run {
+    /// "claude", "codex", or the name of an agent in config.toml.
+    pub agent: String,
+    /// Names its Unix user here (bt-<key>), home, systemd units and
+    /// ssh-agent. A space's first agent of before v0.20 has the space's
+    /// own key.
+    pub key: String,
+    /// Its work folder in its home: the space's Remote Control name when
+    /// it was made ("work" for spaces made before v0.6).
+    pub dir: String,
+    /// Extra arguments for it, e.g. ["--permission-mode", "acceptEdits"].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub args: Vec<String>,
+}
+
+impl Run {
+    pub fn new(agent: &str, key: &str, dir: &str) -> Run {
+        Run {
+            agent: agent.to_string(),
+            key: key.to_string(),
+            dir: dir.to_string(),
+            args: Vec::new(),
+        }
+    }
+
+    /// Where it runs: its work folder.
+    pub fn workdir(&self) -> std::path::PathBuf {
+        crate::paths::space_home(&self.key).join(&self.dir)
+    }
+
+    pub fn home(&self) -> std::path::PathBuf {
+        crate::paths::space_home(&self.key)
+    }
+
+    pub fn user(&self) -> String {
+        crate::paths::unix_user(&self.key)
+    }
 }
 
 /// A secret of a space's: everything but its value.
@@ -529,19 +576,21 @@ impl Machine {
 }
 
 impl Space {
-    /// A new space's start: no machines yet.
+    /// A new space's start: no machines yet, and its first agent (whose
+    /// key is the space's).
     pub fn new(key: &str, agent: &str, rc_name: &str, created: u64) -> Space {
         Space {
             key: key.to_string(),
             machines: Vec::new(),
-            agent: agent.to_string(),
+            agents: vec![Run::new(agent, key, rc_name)],
             mode: Mode::Server,
             remote_control: true,
             rc_name: rc_name.to_string(),
-            dir: rc_name.to_string(),
             conversation: String::new(),
-            args: Vec::new(),
             created,
+            old_agent: None,
+            old_dir: None,
+            old_args: None,
             old_host: None,
             old_access: None,
             old_root: None,
@@ -551,6 +600,54 @@ impl Space {
             shares: BTreeMap::new(),
             secrets: Vec::new(),
         }
+    }
+
+    /// Its agent of this kind.
+    pub fn run(&self, agent: &str) -> Option<&Run> {
+        self.agents.iter().find(|r| r.agent == agent)
+    }
+
+    pub fn run_mut(&mut self, agent: &str) -> Option<&mut Run> {
+        self.agents.iter_mut().find(|r| r.agent == agent)
+    }
+
+    /// Its agent by the key of its Unix user.
+    pub fn run_by_key(&self, key: &str) -> Option<&Run> {
+        self.agents.iter().find(|r| r.key == key)
+    }
+
+    /// The agent asked for, or its only one (also the first, for
+    /// commands that need one: the terminal, say).
+    pub fn pick(&self, agent: Option<&str>) -> Result<&Run> {
+        match agent.filter(|a| !a.is_empty()) {
+            Some(a) => match self.run(a) {
+                Some(r) => Ok(r),
+                None => bail!(
+                    "this space runs no {a} (its agents: {})",
+                    self.agents_text()
+                ),
+            },
+            None => match self.agents.first() {
+                Some(r) => Ok(r),
+                None => bail!("this space runs no agent"),
+            },
+        }
+    }
+
+    /// Runs this kind of agent.
+    pub fn has(&self, agent: &str) -> bool {
+        self.run(agent).is_some()
+    }
+
+    /// "claude", "claude and codex".
+    pub fn agents_text(&self) -> String {
+        and_list(
+            &self
+                .agents
+                .iter()
+                .map(|r| r.agent.as_str())
+                .collect::<Vec<_>>(),
+        )
     }
 
     pub fn machine(&self, host: &str) -> Option<&Machine> {
@@ -667,8 +764,22 @@ impl State {
     ///   root, it was a user's all along.
     /// - Before v0.16 a space had one machine: it becomes its only one,
     ///   keeping its key. Bridges (v0.2 to v0.15) are gone.
+    /// - Before v0.20 a space ran one agent: it becomes its only one,
+    ///   keeping the space's key (its home, units and chats stay).
     pub fn upgrade(&mut self) {
         self.old_bridges.clear();
+        for s in self.spaces.values_mut() {
+            // Before v0.20: one agent, under the space's key.
+            if let Some(agent) = s.old_agent.take() {
+                if s.agents.is_empty() {
+                    let mut r = Run::new(&agent, &s.key, s.old_dir.as_deref().unwrap_or("work"));
+                    r.args = s.old_args.take().unwrap_or_default();
+                    s.agents.push(r);
+                }
+            }
+            s.old_dir = None;
+            s.old_args = None;
+        }
         for s in self.spaces.values_mut() {
             let Some(host) = s.old_host.take() else {
                 continue;
@@ -852,6 +963,20 @@ impl State {
             .map(|(n, s)| (n.as_str(), s))
     }
 
+    /// The space and agent whose Unix user has this key.
+    pub fn run_by_key(&self, key: &str) -> Option<(&str, &Space, &Run)> {
+        self.spaces
+            .iter()
+            .find_map(|(n, s)| s.run_by_key(key).map(|r| (n.as_str(), s, r)))
+    }
+
+    /// Every agent of every space.
+    pub fn runs(&self) -> impl Iterator<Item = (&str, &Space, &Run)> {
+        self.spaces
+            .iter()
+            .flat_map(|(n, s)| s.agents.iter().map(move |r| (n.as_str(), s, r)))
+    }
+
     pub fn space(&self, name: &str) -> Result<&Space> {
         match self.spaces.get(name) {
             Some(s) => Ok(s),
@@ -918,17 +1043,6 @@ pub fn validate_name(kind: &str, name: &str) -> Result<()> {
 }
 
 /// Remote Control names are shown to you and passed to claude as one argument.
-fn work_dir() -> String {
-    "work".into()
-}
-
-impl Space {
-    /// Where the agent runs: its work folder.
-    pub fn workdir(&self) -> std::path::PathBuf {
-        crate::paths::space_home(&self.key).join(&self.dir)
-    }
-}
-
 pub fn validate_rc_name(name: &str) -> Result<()> {
     let ok = !name.is_empty()
         && !name.starts_with('.')
@@ -1268,10 +1382,46 @@ since = 1
             ("mac".into(), Access::User, None),
             "frakw is no root"
         );
+        // One agent each, under the space's own key (home and chats stay).
+        assert_eq!(
+            st.spaces["fig-claude"].agents,
+            vec![Run::new("claude", "k1", "work")]
+        );
         st.save(&path).unwrap();
         let saved = std::fs::read_to_string(&path).unwrap();
         assert!(!saved.contains("bridges"), "bridges are gone");
+        assert!(!saved.contains("\nagent = "), "the old agent field is gone");
         assert_eq!(State::load(&path).unwrap(), st);
+    }
+
+    #[test]
+    fn spaces_of_several_agents() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state.toml");
+        let mut st = State::default();
+        let mut s = space("fig");
+        let mut codex = Run::new("codex", "c0dec0de", "fig-claude");
+        codex.args = vec!["-m".into(), "gpt-6".into()];
+        s.agents.push(codex);
+        st.spaces.insert("ops".into(), s);
+        st.save(&path).unwrap();
+        let back = State::load(&path).unwrap();
+        assert_eq!(back, st);
+        let s = &back.spaces["ops"];
+        assert_eq!(s.agents_text(), "claude and codex");
+        assert_eq!(s.pick(None).unwrap().agent, "claude");
+        assert_eq!(s.pick(Some("codex")).unwrap().key, "c0dec0de");
+        assert!(s.pick(Some("aider")).is_err());
+        assert_eq!(
+            back.run_by_key("c0dec0de")
+                .map(|(n, _, r)| (n, r.agent.as_str())),
+            Some(("ops", "codex"))
+        );
+        assert_eq!(back.runs().count(), 2);
+        assert_eq!(
+            s.run("codex").unwrap().workdir(),
+            std::path::PathBuf::from("/var/lib/blackthorn/spaces/c0dec0de/fig-claude")
+        );
     }
 
     #[test]

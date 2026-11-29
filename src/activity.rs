@@ -37,6 +37,10 @@ pub struct Entry {
     pub by: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub msg: String,
+    /// The agent whose transcript it came from ("claude", "codex"), in a
+    /// space of several.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub agent: String,
 }
 
 impl Entry {
@@ -93,16 +97,16 @@ fn copy_all(state: &State) -> Result<()> {
     // Secrets are looked for in what the chats wrote.
     let scanner = crate::secrets::Scanner::load(state, now());
     let mut leaks = Vec::new();
-    for (space_name, s) in state
-        .spaces
-        .iter()
-        .filter(|(_, s)| s.agent == CLAUDE || s.agent == CODEX)
+    for (space_name, s, r) in state
+        .runs()
+        .filter(|(_, _, r)| r.agent == CLAUDE || r.agent == CODEX)
     {
-        let codex = s.agent == CODEX;
+        let space_name = space_name.to_string();
+        let codex = r.agent == CODEX;
         let files = if codex {
-            codex_files(&s.key)
+            codex_files(&r.key)
         } else {
-            crate::ops::chat_files(&s.key)
+            crate::ops::chat_files(&r.key)
         };
         let mut new = Vec::new();
         for (id, path) in files {
@@ -141,6 +145,11 @@ fn copy_all(state: &State) -> Result<()> {
             }
         }
         if !new.is_empty() {
+            if s.agents.len() > 1 {
+                for e in &mut new {
+                    e.agent = r.agent.clone();
+                }
+            }
             append(&s.key, &new)?;
         }
     }

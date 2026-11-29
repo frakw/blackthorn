@@ -248,17 +248,25 @@ pub fn tick(state: &State, lifted: &[String], root_ended: &[(String, String)]) {
         ));
     }
     for (name, s) in &state.spaces {
-        let bad = if !ops::logged_in(s) {
-            Some("needs login")
-        } else if sys::unit_state(&paths::space_unit(&s.key)) == "failed" {
-            Some("failed")
-        } else {
-            None
-        };
-        match bad {
+        // Its first agent that needs you.
+        let bad = s.agents.iter().find_map(|r| {
+            let b = if !ops::logged_in(r) {
+                "needs login"
+            } else if sys::unit_state(&paths::space_unit(&r.key)) == "failed" {
+                "failed"
+            } else {
+                return None;
+            };
+            Some(if s.agents.len() > 1 {
+                format!("{b} ({})", r.agent)
+            } else {
+                b.to_string()
+            })
+        });
+        match bad.as_deref() {
             Some(b) if seen.spaces.get(name).map(String::as_str) != Some(b) => {
                 seen.spaces.insert(name.clone(), b.into());
-                let body = if b == "failed" {
+                let body = if b.starts_with("failed") {
                     "It stopped with an error; see its page in the web UI or `thorn logs`."
                 } else {
                     "Sign it in from its page in the web UI, or with `thorn login`."

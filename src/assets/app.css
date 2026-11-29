@@ -529,3 +529,11 @@ ul.on-machines a { color: var(--ink); }
 .codex-model select { font-size: 13.5px; padding: 3px 6px; }
 .codex-new .codex-model { font-size: 14px; }
 .composer.dropping { outline: 2px dashed var(--accent); outline-offset: 4px; }
+
+/* A space's agents: picked when it is made, listed on its page. */
+fieldset.agent-pick { border: 1px solid var(--line); border-radius: 10px; padding: 0.6rem 0.9rem; margin: 0; display: flex; flex-wrap: wrap; gap: 0.4rem 1.2rem; align-items: center; }
+fieldset.agent-pick legend { padding: 0 0.3rem; }
+fieldset.agent-pick .hint { flex-basis: 100%; margin: 0; }
+ul.agents { list-style: none; margin: 0 0 0.8rem; padding: 0; }
+ul.agents li { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; padding: 0.5rem 0; border-bottom: 1px solid var(--line); }
+ul.agents li .buttons { margin-left: auto; }

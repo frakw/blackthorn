@@ -482,12 +482,12 @@ pub fn tick() -> Result<()> {
     Ok(())
 }
 
-/// ExecStartPost of the agent unit: load the space's keys.
+/// ExecStartPost of an agent's ssh-agent unit: load its space's keys.
 pub fn load_keys(key: &str) -> Result<()> {
     sys::require_root()?;
     let (_, state) = ctx::read_only()?;
-    let Some((name, _)) = state.space_by_key(key) else {
-        bail!("no space with key {key}");
+    let Some((name, _, _)) = state.run_by_key(key) else {
+        bail!("no agent of a space with key {key}");
     };
     keys::wait_for_socket(key)?;
     let cfg = crate::config::Config::load(std::path::Path::new(crate::paths::CONFIG_FILE))?;

@@ -11,7 +11,6 @@
 //! It holds every private key and Claude login on the hub: keep it like one,
 //! or give it a password (see `seal`), which import then asks for.
 
-use crate::config::CLAUDE;
 use crate::ctx::Ctx;
 use crate::state::{now, State};
 use crate::{apply, paths, sys, units};
@@ -64,9 +63,9 @@ pub fn export(out: &Path, password: Option<&str>) -> Result<Manifest> {
         bail!("{} already exists", out.display());
     }
     let mut owners = BTreeMap::new();
-    for s in ctx.state.spaces.values() {
-        if let Some(ids) = sys::lookup_user(&paths::unix_user(&s.key)) {
-            owners.insert(s.key.clone(), (ids.uid, ids.gid));
+    for (_, _, r) in ctx.state.runs() {
+        if let Some(ids) = sys::lookup_user(&r.user()) {
+            owners.insert(r.key.clone(), (ids.uid, ids.gid));
         }
     }
     let m = Manifest {
@@ -287,22 +286,24 @@ pub fn import(file: &Path, replace: bool, password: Option<&str>) -> Result<Impo
     // The new state: a user for each space, its files given to it, the
     // system brought in line, the spaces started.
     let ctx = Ctx::open()?;
-    for s in ctx.state.spaces.values() {
-        let home = paths::space_home(&s.key);
-        let ids = sys::create_user(&paths::unix_user(&s.key), &home)?;
-        if let Some(&(uid, gid)) = m.owners.get(&s.key) {
+    for (_, _, r) in ctx.state.runs() {
+        let home = r.home();
+        let ids = sys::create_user(&r.user(), &home)?;
+        if let Some(&(uid, gid)) = m.owners.get(&r.key) {
             give(&home, uid, gid, ids.uid, ids.gid)?;
         }
     }
     apply::firewall_rules(&ctx.cfg, &ctx.state, ctx.now, true)?;
     apply::everything(&ctx.cfg, &ctx.state, ctx.now)?;
     let mut started = Vec::new();
-    for (name, s) in &ctx.state.spaces {
-        let unit = paths::space_unit(&s.key);
+    for (name, _, r) in ctx.state.runs() {
+        let unit = paths::space_unit(&r.key);
         sys::systemctl(&["enable", &unit])?;
-        if s.agent != CLAUDE || crate::ops::logged_in(s) {
+        if crate::ops::logged_in(r) {
             sys::systemctl(&["restart", &unit])?;
-            started.push(name.clone());
+            if !started.iter().any(|n| n == name) {
+                started.push(name.to_string());
+            }
         }
     }
     let (spaces, hosts) = (ctx.state.spaces.len(), ctx.state.hosts.len());
@@ -319,13 +320,13 @@ pub fn import(file: &Path, replace: bool, password: Option<&str>) -> Result<Impo
 /// Stops what is here, moves it aside, and unpacks the export in its
 /// place. Returns where the old files went.
 fn swap(file: &Path, password: Option<&str>, m: &Manifest, here: &State) -> Result<Vec<PathBuf>> {
-    for s in here.spaces.values() {
-        let _ = sys::systemctl(&["disable", "--now", &paths::space_unit(&s.key)]);
-        let _ = sys::systemctl(&["stop", &paths::agent_unit(&s.key)]);
-        crate::ops::login_cancel(&s.key);
+    for (_, _, r) in here.runs() {
+        let _ = sys::systemctl(&["disable", "--now", &paths::space_unit(&r.key)]);
+        let _ = sys::systemctl(&["stop", &paths::agent_unit(&r.key)]);
+        crate::ops::login_cancel(&r.key);
     }
-    for s in here.spaces.values() {
-        sys::delete_user(&paths::unix_user(&s.key))?;
+    for (_, _, r) in here.runs() {
+        sys::delete_user(&r.user())?;
     }
     let stamp = now();
     let mut before = Vec::new();

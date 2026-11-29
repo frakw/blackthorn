@@ -415,10 +415,11 @@ pub fn tick(cfg: &crate::config::Config, state: &State, now: u64) {
     for (name, s) in &state.spaces {
         match refresh_space(cfg, state, name, now) {
             Ok(true) => {
-                if let Err(e) =
-                    crate::keys::sync_agent(&s.key, &crate::apply::agent_keys(state, name, now))
-                {
-                    eprintln!("{name}: certificate: {e:#}");
+                let keys = crate::apply::agent_keys(state, name, now);
+                for r in &s.agents {
+                    if let Err(e) = crate::keys::sync_agent(&r.key, &keys) {
+                        eprintln!("{name} ({}): certificate: {e:#}", r.agent);
+                    }
                 }
             }
             Ok(false) => {}

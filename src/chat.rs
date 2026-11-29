@@ -6,8 +6,8 @@
 //! terminal. Nothing is typed while Claude Code is asking a question;
 //! those answers are buttons the person presses, seeing the question.
 
-use crate::ops::{chat_running, chat_windows, find_chat, main_conversation};
-use crate::state::Space;
+use crate::ops::{chat_running, chat_windows, claude_of, find_chat, main_conversation};
+use crate::state::{Run, Space};
 use crate::{ctx, paths, sys};
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -113,9 +113,9 @@ fn last_model(text: &str) -> String {
 }
 
 /// The model and effort level in the space's Claude Code settings.
-fn settings(s: &Space) -> (String, String) {
-    let path = paths::space_home(&s.key).join(".claude/settings.json");
-    let Ok(uid) = crate::ops::space_uid(&s.key) else {
+fn settings(r: &Run) -> (String, String) {
+    let path = r.home().join(".claude/settings.json");
+    let Ok(uid) = crate::ops::space_uid(&r.key) else {
         return Default::default();
     };
     let Ok(f) = open_own(&path, uid) else {
@@ -130,12 +130,12 @@ fn settings(s: &Space) -> (String, String) {
 
 /// A chat by (the start of) its id, and its transcript; a new chat the
 /// hub runs has none until its first message, so by its whole id.
-fn locate(s: &Space, id: &str) -> Result<(String, Option<std::path::PathBuf>)> {
-    match find_chat(&s.key, id) {
+fn locate(s: &Space, r: &Run, id: &str) -> Result<(String, Option<std::path::PathBuf>)> {
+    match find_chat(&r.key, id) {
         Ok((id, path)) => Ok((id, Some(path))),
         Err(e) => {
             let id = id.trim().to_ascii_lowercase();
-            if uuid::Uuid::parse_str(&id).is_ok() && target(s, &id).is_some() {
+            if uuid::Uuid::parse_str(&id).is_ok() && target(s, r, &id).is_some() {
                 Ok((id, None))
             } else {
                 Err(e)
@@ -150,19 +150,20 @@ pub fn feed(name: &str, id: &str, from: Option<u64>, before: Option<u64>) -> Res
     sys::require_root()?;
     let (_, state) = ctx::read_only()?;
     let s = state.space(name)?;
-    let (id, path) = locate(s, id)?;
-    let (model_setting, effort) = settings(s);
+    let r = claude_of(name, s)?;
+    let (id, path) = locate(s, r, id)?;
+    let (model_setting, effort) = settings(r);
     let Some(path) = path else {
         return Ok(Feed {
             reset: from.is_none(),
-            screen: screen(s, &id, Path::new("")),
+            screen: screen(s, r, &id, Path::new("")),
             typing: true,
             model_setting,
             effort,
             ..Feed::default()
         });
     };
-    let mut f = open_own(&path, crate::ops::space_uid(&s.key)?)?;
+    let mut f = open_own(&path, crate::ops::space_uid(&r.key)?)?;
     let len = f.metadata()?.len();
     if let Some(before) = before {
         return earlier(&mut f, before.min(len), &s.key, &id);
@@ -193,8 +194,8 @@ pub fn feed(name: &str, id: &str, from: Option<u64>, before: Option<u64>) -> Res
     let mut items = parse(&lines);
     senders(&mut items, &s.key, &id);
     let model = last_model(&lines);
-    let typing = target(s, &id).is_some();
-    let screen = screen(s, &id, &path);
+    let typing = target(s, r, &id).is_some();
+    let screen = screen(s, r, &id, &path);
     // The name is near the end; read again with each start over.
     let title = if reset {
         crate::ops::chat_title(&String::from_utf8_lossy(text)).unwrap_or_default()
@@ -499,31 +500,31 @@ pub fn parse(text: &str) -> Vec<Item> {
 }
 
 /// The tmux window the hub runs the chat in, if it does.
-fn target(s: &Space, id: &str) -> Option<String> {
-    if sys::unit_state(&paths::space_unit(&s.key)) != "active" {
+fn target(s: &Space, r: &Run, id: &str) -> Option<String> {
+    if sys::unit_state(&paths::space_unit(&r.key)) != "active" {
         return None;
     }
     if main_conversation(s) == Some(id) {
         return Some("main".into());
     }
-    chat_windows(&s.key)
+    chat_windows(&r.key)
         .into_iter()
         .find(|w| id.starts_with(w.as_str()))
         .map(|w| format!("chat-{w}"))
 }
 
-fn tmux(s: &Space, args: &[&str]) -> Result<String> {
-    let sock = paths::tmux_socket(&s.key);
+fn tmux(r: &Run, args: &[&str]) -> Result<String> {
+    let sock = paths::tmux_socket(&r.key);
     let sock = sock.to_str().context("socket path")?;
     let mut all = vec!["-S", sock];
     all.extend_from_slice(args);
     sys::output("tmux", &all)
 }
 
-fn screen(s: &Space, id: &str, path: &Path) -> Screen {
-    let Some(t) = target(s, id) else {
+fn screen(s: &Space, r: &Run, id: &str, path: &Path) -> Screen {
+    let Some(t) = target(s, r, id) else {
         return Screen {
-            state: if chat_running(s, id, path) {
+            state: if chat_running(s, r, id, path) {
                 "elsewhere"
             } else {
                 "stopped"
@@ -532,7 +533,7 @@ fn screen(s: &Space, id: &str, path: &Path) -> Screen {
             ..Screen::default()
         };
     };
-    match tmux(s, &["capture-pane", "-p", "-J", "-t", &t]) {
+    match tmux(r, &["capture-pane", "-p", "-J", "-t", &t]) {
         Ok(text) => read_screen(&text),
         Err(_) => Screen {
             state: "stopped".into(),
@@ -621,19 +622,20 @@ pub fn read_screen(text: &str) -> Screen {
 }
 
 /// The running chat's tmux window, or why there is none.
-fn typing_target(name: &str, id: &str) -> Result<(Space, String, std::path::PathBuf)> {
+fn typing_target(name: &str, id: &str) -> Result<(Space, Run, String, std::path::PathBuf)> {
     sys::require_root()?;
     let (_, state) = ctx::read_only()?;
     let s = state.space(name)?.clone();
-    let (id, path) = locate(&s, id)?;
+    let r = claude_of(name, &s)?.clone();
+    let (id, path) = locate(&s, &r, id)?;
     let path = path.unwrap_or_else(|| std::path::PathBuf::from(format!("{id}.jsonl")));
-    let Some(t) = target(&s, &id) else {
-        if chat_running(&s, &id, &path) {
+    let Some(t) = target(&s, &r, &id) else {
+        if chat_running(&s, &r, &id, &path) {
             bail!("this chat runs in the Claude app, not in a terminal of the hub: type there");
         }
         bail!("this chat is not running: continue it first");
     };
-    Ok((s, t, path))
+    Ok((s, r, t, path))
 }
 
 /// Types a message into the chat and sends it; `by` is recorded with it.
@@ -651,12 +653,12 @@ pub fn send(name: &str, id: &str, text: &str, by: &str) -> Result<()> {
     {
         bail!("the message holds control characters");
     }
-    let (s, t, path) = typing_target(name, id)?;
-    let now = screen(&s, id_of(&path), &path);
+    let (s, r, t, path) = typing_target(name, id)?;
+    let now = screen(&s, &r, id_of(&path), &path);
     if now.state == "asking" {
         bail!("Claude is asking a question; answer it first");
     }
-    let sock = paths::tmux_socket(&s.key);
+    let sock = paths::tmux_socket(&r.key);
     let sock = sock.to_str().context("socket path")?;
     let buffer = format!("bt-chat-{t}");
     let mut child = Command::new("tmux")
@@ -673,9 +675,9 @@ pub fn send(name: &str, id: &str, text: &str, by: &str) -> Result<()> {
         bail!("tmux could not take the message");
     }
     // As a paste, so lines are not sent one by one.
-    tmux(&s, &["paste-buffer", "-p", "-d", "-b", &buffer, "-t", &t])?;
+    tmux(&r, &["paste-buffer", "-p", "-d", "-b", &buffer, "-t", &t])?;
     std::thread::sleep(std::time::Duration::from_millis(300));
-    tmux(&s, &["send-keys", "-t", &t, "Enter"])?;
+    tmux(&r, &["send-keys", "-t", &t, "Enter"])?;
     crate::activity::record(&s.key, id_of(&path), by, text, "")?;
     Ok(())
 }
@@ -687,11 +689,11 @@ fn id_of(path: &Path) -> &str {
 /// Keys the chat page may press: Escape (stop), and a choice's number
 /// while Claude Code asks.
 pub fn key(name: &str, id: &str, key: &str, by: &str) -> Result<()> {
-    let (s, t, path) = typing_target(name, id)?;
+    let (s, r, t, path) = typing_target(name, id)?;
     let what = match key {
         "Escape" => "stopped Claude".to_string(),
         k if k.len() == 1 && k.chars().all(|c| c.is_ascii_digit()) => {
-            let now = screen(&s, id_of(&path), &path);
+            let now = screen(&s, &r, id_of(&path), &path);
             let Some((_, label)) = now.choices.iter().find(|(n, _)| n == k) else {
                 bail!("Claude is not asking that any more; look again");
             };
@@ -702,7 +704,7 @@ pub fn key(name: &str, id: &str, key: &str, by: &str) -> Result<()> {
         }
         _ => bail!("the chat page does not press {key:?}"),
     };
-    tmux(&s, &["send-keys", "-t", &t, key])?;
+    tmux(&r, &["send-keys", "-t", &t, key])?;
     crate::activity::record(&s.key, id_of(&path), by, "", &what)?;
     Ok(())
 }
@@ -713,15 +715,16 @@ pub fn upload(name: &str, id: &str, filename: &str, data: &[u8], by: &str) -> Re
     sys::require_root()?;
     let (_, state) = ctx::read_only()?;
     let s = state.space(name)?;
-    let (chat, _) = locate(s, id)?;
-    let rel = save_upload(s, filename, data)?;
+    let r = claude_of(name, s)?;
+    let (chat, _) = locate(s, r, id)?;
+    let rel = save_upload(r, filename, data)?;
     crate::activity::record(&s.key, &chat, by, "", &format!("added the file {rel}"))?;
     Ok(rel)
 }
 
 /// Saves a file, as the space's user, in .uploads in its folder: the
 /// path there (.uploads/<time>-<name>).
-pub fn save_upload(s: &crate::state::Space, filename: &str, data: &[u8]) -> Result<String> {
+pub fn save_upload(s: &Run, filename: &str, data: &[u8]) -> Result<String> {
     if data.len() > MAX_UPLOAD {
         bail!("files up to {} MB", MAX_UPLOAD >> 20);
     }
@@ -800,7 +803,7 @@ const BUILT_IN: &[(&str, &str)] = &[
 pub fn commands(name: &str) -> Result<Vec<SlashCommand>> {
     sys::require_root()?;
     let (_, state) = ctx::read_only()?;
-    let s = state.space(name)?;
+    let s = claude_of(name, state.space(name)?)?;
     let uid = crate::ops::space_uid(&s.key)?;
     let mut out: Vec<SlashCommand> = BUILT_IN
         .iter()
@@ -809,7 +812,7 @@ pub fn commands(name: &str) -> Result<Vec<SlashCommand>> {
             about: a.to_string(),
         })
         .collect();
-    let home = paths::space_home(&s.key).join(".claude");
+    let home = s.home().join(".claude");
     let work = s.workdir().join(".claude");
     for base in [&home, &work] {
         own_commands(&base.join("commands"), "", uid, 0, &mut out);

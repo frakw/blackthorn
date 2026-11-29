@@ -1132,7 +1132,7 @@ pub fn grant(space: &str, host: &str, until: Option<u64>, ask: bool, take: bool)
     }
     ctx.commit()?;
     drop(ctx);
-    close_connections(&s.key);
+    close_connections(&s);
     Ok(())
 }
 
@@ -1164,7 +1164,7 @@ pub fn revoke(space: &str, host: &str) -> Result<bool> {
     }
     ctx.commit()?;
     drop(ctx);
-    close_connections(&s.key);
+    close_connections(&s);
     if set_up {
         let _ = do_pending(host);
     }
@@ -1174,15 +1174,16 @@ pub fn revoke(space: &str, host: &str) -> Result<bool> {
 /// Ends a space's SSH connections on the hub (its open ones and the shared
 /// connections kept for reuse), so a changed login applies at once. What
 /// its chats run over SSH right then is cut off.
-pub fn close_connections(key: &str) {
-    let user = paths::unix_user(key);
-    let _ = std::process::Command::new("pkill")
-        .args(["-KILL", "-u", &user, "-x", "ssh"])
-        .status();
-    if let Ok(dir) = std::fs::read_dir(paths::space_runtime(key)) {
-        for e in dir.flatten() {
-            if e.file_name().to_string_lossy().starts_with("ssh-") {
-                let _ = std::fs::remove_file(e.path());
+pub fn close_connections(s: &crate::state::Space) {
+    for r in &s.agents {
+        let _ = std::process::Command::new("pkill")
+            .args(["-KILL", "-u", &r.user(), "-x", "ssh"])
+            .status();
+        if let Ok(dir) = std::fs::read_dir(paths::space_runtime(&r.key)) {
+            for e in dir.flatten() {
+                if e.file_name().to_string_lossy().starts_with("ssh-") {
+                    let _ = std::fs::remove_file(e.path());
+                }
             }
         }
     }
@@ -1339,7 +1340,9 @@ pub fn tick() -> Result<Vec<(String, String)>> {
     let state = ctx.state.clone();
     drop(ctx);
     for (_, key) in &revoke {
-        close_connections(key);
+        if let Some((_, s)) = state.space_by_key(key) {
+            close_connections(s);
+        }
     }
     for (name, h) in &state.hosts {
         if h.blocked(now) {

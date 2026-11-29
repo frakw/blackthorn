@@ -859,6 +859,52 @@ thorn log t1-codex | grep -q "ssh t1 uptime" && ok "Codex's commands are recorde
 web_get /space/t1-codex | grep -q "ssh t1 uptime" && ok "and shown under Activity" || fail "codex activity card"
 thorn rm t1-cx2 --purge >/dev/null
 
+say "spaces of several agents"
+# The key of a space's agent: its [[spaces.NAME.agents]] table with agent = AGENT.
+run_key() { hub awk -v n="[[spaces.$1.agents]]" -v a="$2" '
+  /^\[/ { if (f && g == a) { print k; exit } f = ($0 == n); k = ""; g = ""; next }
+  f && /^agent / { gsub(/"/, "", $3); g = $3 }
+  f && /^key / { gsub(/"/, "", $3); k = $3 }
+  END { if (f && g == a) print k }' /var/lib/blackthorn/state.toml; }
+out=$(thorn new t1 --agent claude,codex --name t1-both --root no 2>&1)
+echo "$out" | grep -q "created space t1-both: claude and codex" && ok "thorn new makes a space of two agents" || fail "two agents: $out"
+kb=$(key_of t1-both) kbc=$(run_key t1-both claude) kbx=$(run_key t1-both codex)
+[ -n "$kbc" ] && [ -n "$kbx" ] && [ "$kbc" != "$kbx" ] && [ "$kbc" = "$kb" ] && ok "each agent has a key of its own (the first, the space's)" || fail "agent keys: $kb $kbc $kbx"
+hub id "bt-$kbc" >/dev/null && hub id "bt-$kbx" >/dev/null && ok "and a Unix user of its own" || fail "agent users"
+hub runuser -u "bt-$kbx" -- ls "/var/lib/blackthorn/spaces/$kbc" >/dev/null 2>&1 && fail "Codex reads Claude's home" || ok "Codex cannot read Claude's home"
+hub runuser -u "bt-$kbc" -- ls "/var/lib/blackthorn/spaces/$kbx" >/dev/null 2>&1 && fail "Claude reads Codex's home" || ok "nor Claude Codex's"
+hub test -f "/var/lib/blackthorn/spaces/$kbc/t1-both/CLAUDE.md" && hub test -f "/var/lib/blackthorn/spaces/$kbx/t1-both/AGENTS.md" && ok "each has its instructions" || fail "instructions of two agents"
+rules=$(hub nft list table inet blackthorn)
+both_fw=yes
+for k in "$kbc" "$kbx"; do
+  echo "$rules" | grep "dport 22" | grep "$T1" | grep -q "skuid \(bt-$k\|\"bt-$k\"\|$(hub id -u "bt-$k")\) " || { both_fw=no; fail "firewall for bt-$k: $rules"; }
+done
+[ $both_fw = yes ] && ok "the firewall lets both reach the space's machine"
+ux=$(hub grep "User " "/var/lib/blackthorn/spaces/$kbx/.ssh/config") uc=$(hub grep "User " "/var/lib/blackthorn/spaces/$kbc/.ssh/config")
+[ -n "$ux" ] && [ "$ux" = "$uc" ] && ok "Codex logs in as the space does: $ux" || fail "codex ssh config: $ux / $uc"
+thorn agent ls t1-both | grep -q "^codex .*needs login" && ok "thorn agent ls shows each" || fail "agent ls: $(thorn agent ls t1-both)"
+echo "sk-test-0123456789abcdefghij" | thorni login t1-both --api-key >/dev/null && ok "an API key signs its Codex in" || fail "both: codex login"
+for _ in $(seq 30); do thorn codex chats t1-both >/dev/null 2>&1 && break; sleep 1; done
+thorn codex chats t1-both | grep -q "no chats in t1-both yet" && ok "its Codex runs, behind a bridge of its own" || fail "both: codex bridge: $(thorn codex chats t1-both 2>&1)"
+thorn ls | grep "^t1-both " | grep -q "claude,codex" && ok "thorn ls lists both agents" || fail "ls both: $(thorn ls)"
+page=$(web_get /space/t1-both)
+echo "$page" | grep -q 'id="agents"' && echo "$page" | grep -q "Sign in to Claude" && ok "its page has the Agents card and Claude's sign-in" || fail "both page"
+echo "$page" | grep -q 'data-src="/space/t1-both/screen?agent=codex"' && ok "and a terminal for each agent" || fail "both terminals"
+scr=$(web_get "/space/t1-both/screen?agent=codex")
+case "$scr" in "("*) fail "codex screen: $scr";; *) ok "each agent's terminal can be read";; esac
+thorn agent add t1-both codex 2>&1 | grep -q "runs codex already" && ok "an agent is added once" || fail "agent add twice"
+out=$(thorn agent rm t1-both codex 2>&1)
+echo "$out" | grep -q "no longer runs codex" && ok "thorn agent rm takes Codex away" || fail "agent rm: $out"
+hub id "bt-$kbx" >/dev/null 2>&1 && fail "Codex's user is still there" || ok "with its user"
+hub test -d "/var/lib/blackthorn/archive/t1-both-$kb/codex" && ok "its files archived" || fail "codex archive: $(hub ls /var/lib/blackthorn/archive)"
+hub id "bt-$kbc" >/dev/null && thorn agent ls t1-both | grep -q "^claude" && ok "Claude stays" || fail "claude after rm"
+thorn agent rm t1-both claude 2>&1 | grep -q "only agent" && ok "the last agent stays" || fail "last agent removed"
+out=$(thorn agent add t1-both codex 2>&1)
+echo "$out" | grep -q "runs codex too" && ok "thorn agent add brings one back" || fail "agent add: $out"
+[ -n "$(run_key t1-both codex)" ] && [ "$(run_key t1-both codex)" != "$kbx" ] && ok "with a new key" || fail "new codex key"
+thorn rm t1-both --purge >/dev/null
+hub id "bt-$kbc" >/dev/null 2>&1 && fail "t1-both's users remain" || ok "removing the space removes each agent's user"
+
 say "remove a space"
 thorn rm t2-claude >/dev/null
 hub id "bt-$k2" >/dev/null 2>&1 && fail "user bt-$k2 still exists" || ok "t2-claude's user removed"

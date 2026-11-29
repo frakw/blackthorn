@@ -75,13 +75,21 @@ pub fn map(o: &Overview) -> String {
                 " {} {}  {}  {}",
                 if last { "└─" } else { "├─" },
                 s.name,
-                agent_label(&s.agent, s.mode),
+                s.agents
+                    .iter()
+                    .map(|a| agent_label(&a.agent, s.mode))
+                    .collect::<Vec<_>>()
+                    .join("+"),
                 s.state
             );
-            if s.state == "needs login" {
-                let _ = write!(line, " → sudo thorn login {}", s.name);
+            for a in s.agents.iter().filter(|a| a.state == "needs login") {
+                if s.agents.len() > 1 {
+                    let _ = write!(line, " → sudo thorn login {} --agent {}", s.name, a.agent);
+                } else {
+                    let _ = write!(line, " → sudo thorn login {}", s.name);
+                }
             }
-            if let Some(n) = s.chats_24h {
+            if let Some(n) = s.agent(crate::config::CLAUDE).and_then(|a| a.chats_24h) {
                 let _ = write!(line, "  {n} chat(s)/24h");
             }
             if let Some(m) = s.memory_mb {

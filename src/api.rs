@@ -217,25 +217,55 @@ pub enum Op {
     SpaceControl {
         action: Action,
         names: Vec<String>,
+        /// Only this agent of theirs (None: each).
+        #[serde(default)]
+        agent: Option<String>,
     },
     SpaceScreen {
         name: String,
+        /// Its first agent's terminal, else this one's.
+        #[serde(default)]
+        agent: Option<String>,
     },
     SpaceSend {
         name: String,
+        #[serde(default)]
+        agent: Option<String>,
         text: Option<String>,
         key: Option<String>,
         enter: bool,
     },
     LoginStart {
         name: String,
+        #[serde(default)]
+        agent: Option<String>,
     },
     LoginFinish {
         name: String,
+        #[serde(default)]
+        agent: Option<String>,
         code: String,
     },
     LoginCancel {
         name: String,
+        #[serde(default)]
+        agent: Option<String>,
+    },
+    /// Adds an agent to a space: another AI that may do what the space
+    /// may, so it takes the step-up code.
+    AgentAdd {
+        name: String,
+        agent: String,
+        code: String,
+    },
+    /// Takes an agent from a space; its files are archived, or deleted
+    /// with `purge`.
+    AgentRm {
+        name: String,
+        agent: String,
+        #[serde(default)]
+        purge: bool,
+        code: String,
     },
     /// Signs a Codex space in with an OpenAI API key.
     LoginApiKey {
@@ -544,6 +574,8 @@ impl Op {
     fn step_up_code(&self) -> Option<&str> {
         match self {
             Op::SpaceRm { code, .. }
+            | Op::AgentAdd { code, .. }
+            | Op::AgentRm { code, .. }
             | Op::SpaceConnect { code, .. }
             | Op::HostAdd { code, .. }
             | Op::HostRm { code, .. }
@@ -1052,7 +1084,7 @@ fn need(op: &Op) -> Need {
         Op::SecretSet { name, .. } | Op::SecretRm { name, .. } => one(name, Manage),
         Op::ChatFeed { name, .. }
         | Op::ChatCommands { name }
-        | Op::SpaceScreen { name }
+        | Op::SpaceScreen { name, .. }
         | Op::ChatList { name }
         | Op::CodexChats { name }
         | Op::CodexFeed { name, .. }
@@ -1081,10 +1113,12 @@ fn need(op: &Op) -> Need {
         ),
         Op::SpaceControl { names, .. } => Need::Spaces(names.clone(), Use),
         Op::SpaceRm { name, .. }
-        | Op::LoginStart { name }
+        | Op::LoginStart { name, .. }
         | Op::LoginFinish { name, .. }
-        | Op::LoginCancel { name }
+        | Op::LoginCancel { name, .. }
         | Op::LoginApiKey { name, .. }
+        | Op::AgentAdd { name, .. }
+        | Op::AgentRm { name, .. }
         | Op::SpaceRoot { name, .. }
         | Op::SpaceRemote { name, .. }
         | Op::ChatRm { name, .. }
@@ -1735,20 +1769,31 @@ fn run_op(
             &new,
             rc_name.filter(|r| !r.is_empty()),
         )?),
-        Op::SpaceControl { action, names } => {
+        Op::SpaceControl {
+            action,
+            names,
+            agent,
+        } => {
             if names.is_empty() {
                 bail!("name a space");
             }
-            json(ops::space_control(action, &names)?)
+            json(ops::space_control(action, &names, agent.as_deref())?)
         }
-        Op::SpaceScreen { name } => json(ops::space_screen(&name)?),
+        Op::SpaceScreen { name, agent } => json(ops::space_screen(&name, agent.as_deref())?),
         Op::SpaceSend {
             name,
+            agent,
             text,
             key,
             enter,
         } => {
-            ops::space_send(&name, text.as_deref(), key.as_deref(), enter)?;
+            ops::space_send(
+                &name,
+                agent.as_deref(),
+                text.as_deref(),
+                key.as_deref(),
+                enter,
+            )?;
             // Typed on the space's terminal: recorded like a chat message.
             if let Ok((_, st)) = ctx::read_only() {
                 if let Ok(sp) = st.space(&name) {
@@ -1762,8 +1807,14 @@ fn run_op(
             }
             json(())
         }
-        Op::LoginStart { name } => json(ops::login_start(&name)?),
-        Op::LoginFinish { name, code } => json(ops::login_finish(&name, &code)?),
+        Op::LoginStart { name, agent } => json(ops::login_start(&name, agent.as_deref())?),
+        Op::LoginFinish { name, agent, code } => {
+            json(ops::login_finish(&name, agent.as_deref(), &code)?)
+        }
+        Op::AgentAdd { name, agent, .. } => json(ops::agent_add(&name, &agent)?),
+        Op::AgentRm {
+            name, agent, purge, ..
+        } => json(ops::agent_rm(&name, &agent, purge)?),
         Op::LoginApiKey { name, key } => json(ops::login_api_key(&name, &key)?),
         Op::CodexShow => json(ops::codex_view()?),
         Op::CaShow => json(crate::ca::status()?),
@@ -1793,9 +1844,9 @@ fn run_op(
         Op::CaRecovery { replace, .. } => json(crate::ca::make_recovery(replace)?),
         Op::HostDropKey { name, .. } => json(crate::ca::drop_key(&name)?),
         Op::CodexInstall { .. } => json(ops::codex_install()?),
-        Op::LoginCancel { name } => {
+        Op::LoginCancel { name, agent } => {
             let (_, state) = ctx::read_only()?;
-            ops::login_cancel(&state.space(&name)?.key);
+            ops::login_cancel(&state.space(&name)?.pick(agent.as_deref())?.key);
             json(())
         }
         Op::SpaceConnect {
@@ -2178,20 +2229,43 @@ pub fn all_op_names() -> Vec<String> {
         Op::SpaceControl {
             action: Action::Start,
             names: vec![],
+            agent: None,
         },
-        Op::SpaceScreen { name: s() },
+        Op::SpaceScreen {
+            name: s(),
+            agent: None,
+        },
         Op::SpaceSend {
             name: s(),
+            agent: None,
             text: None,
             key: None,
             enter: false,
         },
-        Op::LoginStart { name: s() },
+        Op::LoginStart {
+            name: s(),
+            agent: None,
+        },
         Op::LoginFinish {
             name: s(),
+            agent: None,
             code: s(),
         },
-        Op::LoginCancel { name: s() },
+        Op::LoginCancel {
+            name: s(),
+            agent: None,
+        },
+        Op::AgentAdd {
+            name: s(),
+            agent: s(),
+            code: s(),
+        },
+        Op::AgentRm {
+            name: s(),
+            agent: s(),
+            purge: false,
+            code: s(),
+        },
         Op::SpaceConnect {
             name: s(),
             host: s(),
@@ -2438,6 +2512,8 @@ pub fn all_op_names() -> Vec<String> {
             | Op::LoginStart { .. }
             | Op::LoginFinish { .. }
             | Op::LoginCancel { .. }
+            | Op::AgentAdd { .. }
+            | Op::AgentRm { .. }
             | Op::SpaceConnect { .. }
             | Op::SpaceDisconnect { .. }
             | Op::HostScan { .. }

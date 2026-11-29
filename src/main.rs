@@ -81,13 +81,15 @@ enum Cmd {
     },
     /// List spaces.
     Ls,
-    /// Create a space: one machine worked on by one agent.
+    /// Create a space: what AI agents may do on a machine (more machines
+    /// later: thorn connect). Each agent runs as a user of its own here.
     New {
         /// The machine it works on.
         host: String,
-        /// claude (default), codex, or an agent from config.toml.
-        #[arg(long)]
-        agent: Option<String>,
+        /// claude (default), codex, or an agent from config.toml; several
+        /// with --agent claude --agent codex (or claude,codex).
+        #[arg(long = "agent")]
+        agents: Vec<String>,
         /// Default: <host>-<agent>.
         #[arg(long)]
         name: Option<String>,
@@ -117,14 +119,20 @@ enum Cmd {
         #[arg(long)]
         root: Option<String>,
     },
-    /// Sign a Claude or Codex space in, then start it. Codex: a device code
-    /// (a page and a code to enter there), or --api-key.
+    /// Sign a space's Claude or Codex in, then start it. Codex: a device
+    /// code (a page and a code to enter there), or --api-key.
     Login {
         name: String,
+        /// Which agent, in a space of several.
+        #[arg(long)]
+        agent: Option<String>,
         /// Codex: read an OpenAI API key from standard input instead.
         #[arg(long)]
         api_key: bool,
     },
+    /// A space's agents: list them, add one, take one away.
+    #[command(subcommand)]
+    Agent(AgentCmd),
     /// Delete a space (its files are archived unless --purge). Its logins
     /// on its machine go too; its folder there (/srv/<name>) stays unless
     /// --purge-data.
@@ -144,31 +152,48 @@ enum Cmd {
         #[arg(long)]
         rc_name: Option<String>,
     },
-    /// Start spaces.
+    /// Start spaces (each of their agents, or --agent).
     Start {
         names: Vec<String>,
         #[arg(long)]
         all: bool,
+        #[arg(long)]
+        agent: Option<String>,
     },
     /// Stop spaces.
     Stop {
         names: Vec<String>,
         #[arg(long)]
         all: bool,
+        #[arg(long)]
+        agent: Option<String>,
     },
     /// Restart spaces (to pick up new instructions or a new Claude Code).
     Restart {
         names: Vec<String>,
         #[arg(long)]
         all: bool,
+        #[arg(long)]
+        agent: Option<String>,
     },
-    /// Open a space's terminal. Leave with Ctrl-b then d.
-    Attach { name: String },
+    /// Open a space's terminal (its first agent's, or --agent's). Leave
+    /// with Ctrl-b then d.
+    Attach {
+        name: String,
+        #[arg(long)]
+        agent: Option<String>,
+    },
     /// Print what a space's terminal shows.
-    Screen { name: String },
+    Screen {
+        name: String,
+        #[arg(long)]
+        agent: Option<String>,
+    },
     /// Type into a space's terminal (a line, followed by Enter), or press a key.
     Send {
         name: String,
+        #[arg(long)]
+        agent: Option<String>,
         text: Option<String>,
         /// Enter, Escape, C-c, Up, Down, Tab or BSpace.
         #[arg(long)]
@@ -430,6 +455,24 @@ fn ca_report(ok: &[String], failed: &[(String, String)]) {
     if !failed.is_empty() {
         println!("Run thorn ca push --recovery-key FILE once they can be reached.");
     }
+}
+
+#[derive(Subcommand)]
+enum AgentCmd {
+    /// A space's agents and how each stands.
+    Ls { space: String },
+    /// Add an agent to a space: claude, codex, or one from config.toml.
+    /// It runs as a user of its own here, and works on the space's
+    /// machines as the space does.
+    Add { space: String, agent: String },
+    /// Take an agent from a space (its sign-in and chats are archived,
+    /// or deleted with --purge).
+    Rm {
+        space: String,
+        agent: String,
+        #[arg(long)]
+        purge: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -850,7 +893,7 @@ fn run(cli: Cli) -> Result<()> {
         Cmd::Ls => s::ls(),
         Cmd::New {
             host,
-            agent,
+            agents,
             name,
             single,
             local,
@@ -860,7 +903,7 @@ fn run(cli: Cli) -> Result<()> {
             root,
         } => s::new(ops::NewSpace {
             host,
-            agent,
+            agents,
             name,
             single,
             local,
@@ -870,16 +913,33 @@ fn run(cli: Cli) -> Result<()> {
             root,
             owner: None,
         }),
-        Cmd::Login { name, api_key } => s::login(&name, api_key),
+        Cmd::Login {
+            name,
+            agent,
+            api_key,
+        } => s::login(&name, agent.as_deref(), api_key),
+        Cmd::Agent(c) => match c {
+            AgentCmd::Ls { space } => s::agent_ls(&space),
+            AgentCmd::Add { space, agent } => s::agent_add(&space, &agent),
+            AgentCmd::Rm {
+                space,
+                agent,
+                purge,
+            } => s::agent_rm(&space, &agent, purge),
+        },
         Cmd::Rm {
             name,
             purge,
             purge_data,
         } => s::rm(&name, purge, purge_data),
         Cmd::Rename { old, new, rc_name } => s::rename(&old, &new, rc_name),
-        Cmd::Start { names, all } => s::control(Action::Start, &names, all),
-        Cmd::Stop { names, all } => s::control(Action::Stop, &names, all),
-        Cmd::Restart { names, all } => s::control(Action::Restart, &names, all),
+        Cmd::Start { names, all, agent } => {
+            s::control(Action::Start, &names, all, agent.as_deref())
+        }
+        Cmd::Stop { names, all, agent } => s::control(Action::Stop, &names, all, agent.as_deref()),
+        Cmd::Restart { names, all, agent } => {
+            s::control(Action::Restart, &names, all, agent.as_deref())
+        }
         Cmd::Access { name, access, host } => {
             s::login_as(&name, host.as_deref(), parse_access(&access))
         }
@@ -909,14 +969,21 @@ fn run(cli: Cli) -> Result<()> {
         Cmd::Deny { id, reason } => s::decide(&id, false, reason.as_deref()),
         Cmd::AsksWatch => asks::run(),
         Cmd::Log { name, lines } => s::log(&name, lines),
-        Cmd::Attach { name } => s::attach(&name),
-        Cmd::Screen { name } => s::screen(&name),
+        Cmd::Attach { name, agent } => s::attach(&name, agent.as_deref()),
+        Cmd::Screen { name, agent } => s::screen(&name, agent.as_deref()),
         Cmd::Send {
             name,
+            agent,
             text,
             key,
             no_enter,
-        } => s::send(&name, text.as_deref(), key.as_deref(), no_enter),
+        } => s::send(
+            &name,
+            agent.as_deref(),
+            text.as_deref(),
+            key.as_deref(),
+            no_enter,
+        ),
         Cmd::Remote { name, state } => s::remote(&name, state == "on"),
         Cmd::Share {
             name,
@@ -1248,10 +1315,10 @@ mod tests {
         .unwrap();
         match cli.cmd {
             Cmd::New {
-                host, agent, args, ..
+                host, agents, args, ..
             } => {
                 assert_eq!(host, "fig");
-                assert_eq!(agent.as_deref(), Some("aider"));
+                assert_eq!(agents, vec!["aider"]);
                 assert_eq!(args, vec!["--permission-mode", "acceptEdits"]);
             }
             _ => panic!("wrong command"),
@@ -1351,6 +1418,8 @@ mod tests {
             ("codex_answer", &["codex", "answer"]),
             ("codex_rename", &["codex", "rename"]),
             ("codex_archive", &["codex", "archive"]),
+            ("agent_add", &["agent", "add"]),
+            ("agent_rm", &["agent", "rm"]),
         ];
         // Operations that exist only because of the web: sessions.
         // Passkeys are made and used in a browser.

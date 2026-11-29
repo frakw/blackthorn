@@ -4,7 +4,7 @@
 
 use crate::config::{self, Config};
 use crate::firewall::{self, InboundPlan, Plan, SpaceRules};
-use crate::state::{Space, State};
+use crate::state::{Run, Space, State};
 use crate::{keys, paths, render, sys};
 use anyhow::{Context, Result};
 use std::net::IpAddr;
@@ -23,8 +23,11 @@ pub fn everything(cfg: &Config, state: &State, now: u64) -> Result<()> {
         if let Err(e) = crate::ca::refresh_space(cfg, state, name, now) {
             eprintln!("warning: the certificate of space {name}: {e:#}");
         }
-        keys::sync_agent(&s.key, &agent_keys(state, name, now))
-            .with_context(|| format!("updating the keys of space {name}"))?;
+        let keys = agent_keys(state, name, now);
+        for r in &s.agents {
+            keys::sync_agent(&r.key, &keys)
+                .with_context(|| format!("updating the keys of space {name} ({})", r.agent))?;
+        }
     }
     Ok(())
 }
@@ -63,9 +66,14 @@ pub fn admin_ports(cfg: &Config) -> Vec<u16> {
 
 pub fn plan(cfg: &Config, state: &State, now: u64) -> Plan {
     let mut spaces = Vec::new();
-    for (name, s) in &state.spaces {
-        let Some(ids) = sys::lookup_user(&paths::unix_user(&s.key)) else {
-            eprintln!("warning: space {name} has no Unix user; it is not running");
+    // Each agent of a space's has a Unix user of its own; all of them may
+    // reach the space's machines.
+    for (name, _, r) in state.runs() {
+        let Some(ids) = sys::lookup_user(&r.user()) else {
+            eprintln!(
+                "warning: {} of space {name} has no Unix user; it is not running",
+                r.agent
+            );
             continue;
         };
         let allow = state
@@ -74,7 +82,7 @@ pub fn plan(cfg: &Config, state: &State, now: u64) -> Plan {
             .map(|(n, h)| (n.to_string(), h.address, h.port))
             .collect();
         spaces.push(SpaceRules {
-            name: name.clone(),
+            name: format!("{name} ({})", r.agent),
             uid: ids.uid,
             allow,
         });
@@ -117,20 +125,36 @@ pub fn firewall_rules(cfg: &Config, state: &State, now: u64, force: bool) -> Res
 }
 
 pub fn space_files(cfg: &Config, state: &State, name: &str, s: &Space, now: u64) -> Result<()> {
-    let home = paths::space_home(&s.key);
+    for r in &s.agents {
+        run_files(cfg, state, name, s, r, now)
+            .with_context(|| format!("the files of its {}", r.agent))?;
+    }
+    Ok(())
+}
+
+/// One agent's: its ssh settings, instructions and launch file.
+pub fn run_files(
+    cfg: &Config,
+    state: &State,
+    name: &str,
+    s: &Space,
+    r: &Run,
+    now: u64,
+) -> Result<()> {
+    let home = r.home();
     if !home.exists() {
         return Ok(());
     }
     let logins = state.logins(name, now);
 
-    // ~/.ssh belongs to root so the generated files are not the space's to
+    // ~/.ssh belongs to root so the generated files are not the agent's to
     // change (see THREAT_MODEL.md for what that does and does not stop).
     let ssh_dir = home.join(".ssh");
     sys::mkdir(&ssh_dir, 0o755)?;
     sys::chown(&ssh_dir, 0, 0)?;
     sys::write_file(
         &ssh_dir.join("config"),
-        &render::ssh_config(&s.key, &logins),
+        &render::ssh_config(&r.key, &logins),
         0o644,
         None,
     )?;
@@ -141,32 +165,22 @@ pub fn space_files(cfg: &Config, state: &State, name: &str, s: &Space, now: u64)
         None,
     )?;
 
-    let workdir = s.workdir();
+    let workdir = r.workdir();
     if workdir.exists() {
         sys::write_file(
-            &workdir.join(cfg.instructions_file(&s.agent)),
+            &workdir.join(cfg.instructions_file(&r.agent)),
             &render::instructions(name, state, now),
             0o644,
             None,
         )?;
     }
 
-    let launch = render::launch(name, s, cfg);
-    let before: Option<render::Launch> = std::fs::read_to_string(paths::launch_file(&s.key))
-        .ok()
-        .and_then(|t| toml::from_str(&t).ok());
+    let launch = render::launch(name, s, r, cfg);
     sys::write_file(
-        &paths::launch_file(&s.key),
+        &paths::launch_file(&r.key),
         &toml::to_string(&launch)?,
         0o644,
         None,
     )?;
-    // A Codex space from before v0.15 runs Codex in its terminal: restart
-    // it once, into the bridge, so its chats show on the web page.
-    if launch.kind == render::LaunchKind::Codex
-        && before.is_some_and(|b| b.kind != render::LaunchKind::Codex)
-    {
-        let _ = sys::systemctl(&["try-restart", &paths::space_unit(&s.key)]);
-    }
     Ok(())
 }
