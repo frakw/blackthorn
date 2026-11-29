@@ -64,6 +64,56 @@ def fit(page):
     page.locator('button[data-map="fit"]').click()
 
 
+def webkit(p):
+    """Pictures in WebKit. A step that fails is reported (as a GitHub
+    warning) and the others still run, so the pictures can be looked at."""
+    wk = p.webkit.launch()
+    # Signed in afresh: WebKit may not take Chromium's cookies as they are.
+    ctx = wk.new_context(viewport={"width": 1280, "height": 800},
+                         device_scale_factor=2, color_scheme="light")
+    page = ctx.new_page()
+    chat = f"/space/web-claude/chat/{web_chat}"
+
+    def model_menu(pg):
+        btn = pg.locator("#model-btn")
+        if btn.count() == 0 or not btn.is_visible():
+            print(f"::warning::webkit: no model button on {pg.url}")
+            return
+        btn.click()
+
+    def short_then_menu(pg):
+        pg.evaluate("document.getElementById('chat-log').innerHTML = ''")
+        model_menu(pg)
+
+    steps = [
+        ("sign in", lambda: sign_in(page)),
+        ("unlock", lambda: unlock(page, chat)),
+        # The header (Log out), a space's chats (Continue, Stop, Delete).
+        ("space", lambda: shot(page, "/space/web-claude", "webkit-space", full=True)),
+        # A chat's model menu, on a long chat and on a short one (where it
+        # must open downward).
+        ("menu", lambda: shot(page, chat, "webkit-chat-menu", before=model_menu)),
+        ("short menu", lambda: shot(page, chat, "webkit-chat-short-menu", before=short_then_menu)),
+        ("composer", lambda: shot(page, chat, "webkit-chat-foot", element="#composer")),
+        ("machine", lambda: shot(page, "/host/web-01", "webkit-machine", full=True)),
+    ]
+    if codex_chat != "none":
+        steps.append(("codex", lambda: shot(page, f"/space/ci-codex/codex/{codex_chat}",
+                                            "webkit-codex", settle=2500)))
+    for name, step in steps:
+        try:
+            step()
+        except Exception as e:  # noqa: BLE001 - reported, the rest go on
+            first = str(e).strip().splitlines()[0] if str(e).strip() else type(e).__name__
+            print(f"::warning::webkit {name}: {first}")
+            try:
+                page.screenshot(path=f"{out}/webkit-failed-{name.replace(' ', '-')}.png")
+            except Exception:  # noqa: BLE001
+                pass
+    wk.close()
+
+
+
 with sync_playwright() as p:
     browser = p.chromium.launch()
     desk = browser.new_context(viewport={"width": 1440, "height": 900},
@@ -93,34 +143,5 @@ with sync_playwright() as p:
     browser.close()
 
     if os.environ.get("SHOTS_WEBKIT") == "1":
-        wk = p.webkit.launch()
-        # Signed in afresh: WebKit may not take Chromium's cookies as they are.
-        ctx = wk.new_context(viewport={"width": 1280, "height": 800},
-                             device_scale_factor=2, color_scheme="light")
-        page = ctx.new_page()
-        sign_in(page)
-        unlock(page, f"/space/web-claude/chat/{web_chat}")
-        # The header (Log out), a space's chats (Continue, Stop, Delete).
-        shot(page, "/space/web-claude", "webkit-space", full=True)
-        # A chat's model menu, on a long chat and on a short one (where it
-        # must open downward).
-        chat = f"/space/web-claude/chat/{web_chat}"
+        webkit(p)
 
-        def model_menu(pg):
-            btn = pg.locator("#model-btn")
-            if btn.count() == 0 or not btn.is_visible():
-                print("no model button on", pg.url)
-                return
-            btn.click()
-
-        def short_then_menu(pg):
-            pg.evaluate("document.getElementById('chat-log').innerHTML = ''")
-            model_menu(pg)
-
-        shot(page, chat, "webkit-chat-menu", before=model_menu)
-        shot(page, chat, "webkit-chat-short-menu", before=short_then_menu)
-        shot(page, chat, "webkit-chat-foot", element="#composer")
-        if codex_chat != "none":
-            shot(page, f"/space/ci-codex/codex/{codex_chat}", "webkit-codex", settle=2500)
-        shot(page, "/host/web-01", "webkit-machine", full=True)
-        wk.close()
