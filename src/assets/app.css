@@ -117,12 +117,11 @@ h2 { font-size: 16px; margin: 0 0 8px; }
 .menu a:hover, .me a:hover { color: var(--ink); background: var(--bg); }
 .menu a.on, .me a.on { color: var(--ink); background: color-mix(in srgb, var(--accent) 14%, var(--panel)); font-weight: 600; }
 .me { display: flex; align-items: center; gap: 8px; margin-left: auto; flex: none; }
-/* Never squeezed onto two lines or over a neighbour: a form holding a
-   link-like button is sized by that button (Safari otherwise lays the
-   form out narrower than its button). */
-.me button, .buttons button.link { white-space: nowrap; }
-.me > *, .buttons > form.inline { flex: none; }
-.me form.inline, .buttons form.inline { display: inline-flex; }
+/* Never squeezed onto two lines or over a neighbour. A form holding a
+   button in a row of them takes no box of its own (Safari laid such forms
+   out narrower than their buttons): the button is the row's item. */
+.me > *, .buttons > *, .chat-actions > * { flex: none; }
+.me > form, .buttons > form.inline, .chat-actions > form { display: contents; }
 .me button.link { padding: 5px 10px; border-radius: 8px; line-height: inherit; }
 .me button.link:hover { background: var(--bg); }
 main { max-width: 1180px; margin: 0 auto; padding: 18px 16px 40px; }
@@ -157,7 +156,7 @@ a.item-name:hover { color: var(--accent); }
 .item { position: relative; transition: border-color .12s; }
 .item:hover { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); }
 .item a.item-name::after { content: ""; position: absolute; inset: 0; border-radius: var(--radius); }
-.item .buttons, .item a:not(.item-name), .item form { position: relative; z-index: 1; }
+.item .buttons, .item a:not(.item-name), .item form, .item button { position: relative; z-index: 1; }
 
 /* "+ New space", "+ Add a machine": folded forms at the top of a list. */
 details.card.add > summary { cursor: pointer; font-weight: 650; list-style: none; color: var(--accent); }
@@ -328,7 +327,8 @@ button, .btn {
 button:hover, .btn:hover { border-color: var(--accent); }
 button.primary, .btn.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
 button.danger { background: var(--bad); color: #fff; border-color: var(--bad); }
-button.link { border: 0; background: none; color: var(--dim); padding: 0; }
+button.link { border: 0; background: none; color: var(--dim); padding: 0; -webkit-appearance: none; appearance: none;
+  white-space: nowrap; min-width: max-content; flex: none; }
 button.link:hover { color: var(--ink); }
 .buttons { display: flex; flex-wrap: wrap; gap: 8px; }
 .buttons.keys { margin-top: 8px; }
@@ -415,8 +415,10 @@ pre.code .del { color: var(--bad); }
 .composer .send { border-radius: 12px; }
 .plus-wrap { position: relative; }
 .plus-menu { position: absolute; bottom: 44px; left: 0; background: var(--panel); border: 1px solid var(--line);
-  border-radius: 12px; padding: 6px; display: flex; flex-direction: column; min-width: 210px; z-index: 5;
-  box-shadow: 0 6px 24px rgba(0, 0, 0, .15); }
+  border-radius: 12px; padding: 6px; display: flex; flex-direction: column; min-width: 210px; z-index: 6;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, .15); overflow-y: auto; }
+.plus-menu.down { bottom: auto; top: 44px; }
+.plus-menu > * { flex: none; }
 .plus-menu button { text-align: left; background: none; border: 0; padding: 8px 10px; border-radius: 8px; color: var(--ink); }
 .plus-menu button:hover { background: var(--code-bg); }
 .attached { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 6px; }
@@ -463,9 +465,10 @@ a.chat-title:hover { text-decoration: underline; }
 
 /* Model and effort. */
 .composer-foot { display: flex; justify-content: flex-end; padding: 4px 6px 0; }
-.model-wrap { position: relative; }
+.model-wrap { position: relative; flex: none; }
 .model-btn { font-size: 13.5px; color: var(--dim); }
 .model-menu { left: auto; right: 0; bottom: 30px; }
+.model-menu.down { bottom: auto; top: 30px; }
 .menu-h { margin: 6px 10px 2px; font-size: 12px; color: var(--dim); }
 .plus-menu button.on::after { content: "✓"; float: right; color: var(--accent); }
 

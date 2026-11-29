@@ -184,6 +184,9 @@ pub fn pubkey(name: &str) -> Result<()> {
 pub fn check(name: &str) -> Result<()> {
     let os = ops::host_check(name)?;
     println!("ok: blackthorn can log in to {name} ({os})");
+    if let Some(p) = crate::clock::problem(crate::clock::offset(name)) {
+        println!("warning: {name}: {p}");
+    }
     Ok(())
 }
 

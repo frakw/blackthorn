@@ -472,6 +472,8 @@ pub fn tick() -> Result<()> {
         println!("root time up: {s} is back to its usual login on {h}");
     }
     let (cfg, state) = crate::ctx::read_only()?;
+    // The machines' clocks first: certificates are signed to suit them.
+    crate::clock::tick(&state);
     crate::ca::tick(&cfg, &state, now());
     crate::secrets::tick();
     crate::codex::tick(&state);

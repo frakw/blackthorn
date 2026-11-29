@@ -639,6 +639,22 @@ thorn host check t1 >/dev/null 2>&1 && ok "and blackthorn still logs in, with a 
 web_get /settings | grep -q 'id="ca"' && ok "Settings shows the certificates" || fail "ca card"
 web_get /host/t1 | grep -q "Only certificates open it" && ok "and t1's page says only certificates open it" || fail "host page ca"
 
+say "a machine whose clock is off"
+# t1 answers the time 15 minutes ahead (its sshd keeps the real one).
+docker exec "$P-t1" sh -c 'printf "#!/bin/sh\nif [ \"\$1\" = +%%s ]; then echo \$(( \$(/usr/bin/date +%%s) + 900 )); else exec /usr/bin/date \"\$@\"; fi\n" > /usr/local/bin/date; chmod 755 /usr/local/bin/date'
+out=$(thorn host check t1 2>&1)
+echo "$out" | grep -q "clock is 15 min ahead of the hub's" && ok "thorn host check finds t1's clock 15 min ahead" || fail "clock check: $out"
+hub grep -qE '"t1":\{[^}]*"offset":(89[0-9]|90[0-9])' /var/lib/blackthorn/clock.json && ok "and records it" || fail "clock.json: $(hub cat /var/lib/blackthorn/clock.json 2>&1)"
+thorn _tick >/dev/null 2>&1
+hub grep "principals=[^ ]*space-$k1-" /var/log/blackthorn/certs.log | tail -1 | grep -qE "for-clocks=-0m\+1[56]m" && ok "the space's certificate reaches 15 min further" || fail "cert window: $(hub tail -3 /var/log/blackthorn/certs.log)"
+[ "$(hub runuser -u "bt-$k1" -- ssh -o ControlMaster=no -o ControlPath=none t1 id -un 2>/dev/null)" = "bt-$k1" ] && ok "and still logs in" || fail "login with a wider certificate: $(hub runuser -u "bt-$k1" -- ssh -o ControlMaster=no -o ControlPath=none t1 id -un 2>&1)"
+web_get /host/t1 | grep -q "Its clock is 15 min ahead" && ok "t1's page says its clock is off" || fail "host page clock"
+web_get / | grep -q "clock is 15 min ahead" && ok "and so do the hub checks" || fail "health clock"
+docker exec "$P-t1" rm -f /usr/local/bin/date
+thorn host check t1 2>&1 | grep -q "clock is" && fail "the clock warning stayed" || ok "once it keeps time, the warning goes"
+thorn _tick >/dev/null 2>&1
+hub grep "principals=[^ ]*space-$k1-" /var/log/blackthorn/certs.log | tail -1 | grep -q "for-clocks" && fail "the certificate stayed wider" || ok "and its certificate is ten minutes again"
+
 say "root on approval"
 thorn new t1 --name t1-ask --root ask >/dev/null
 ka=$(key_of t1-ask)

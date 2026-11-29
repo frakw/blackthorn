@@ -1001,6 +1001,16 @@ fn health(o: &Overview) -> String {
                 .into(),
         );
     }
+    for h in &o.hosts {
+        if let Some(p) = &h.clock {
+            bad.push(format!(
+                "<a href=\"/host/{}\">{}</a>: {}",
+                url_encode(&h.name),
+                esc(&h.name),
+                esc(p)
+            ));
+        }
+    }
     if hub.memory_available_mb.is_some_and(|m| m <= 300) {
         bad.push(format!(
             "low memory: {} MB free",
@@ -3304,7 +3314,7 @@ fn host_card(h: &HostView) -> String {
     format!(
         "<article class=\"item\"><div class=\"item-head\"><span class=\"dot {}\"></span>\
          <a class=\"item-name\" href=\"/host/{}\">{}</a>{}</div>\
-         <p class=\"item-meta\">{}@{}{} · {}</p><p class=\"item-meta\">spaces: {}</p><p class=\"{}\">{}</p></article>",
+         <p class=\"item-meta\">{}@{}{} · {}</p><p class=\"item-meta\">spaces: {}</p><p class=\"{}\">{}</p>{}</article>",
         if h.blocked { "bad" } else { "ok" },
         url_encode(&h.name),
         esc(&h.name),
@@ -3318,8 +3328,21 @@ fn host_card(h: &HostView) -> String {
         h.os,
         if h.spaces.is_empty() { "none".into() } else { esc(&h.spaces.join(", ")) },
         if h.blocked { "t-bad" } else { "item-meta" },
-        esc(&h.status)
+        esc(&h.status),
+        h.clock
+            .as_ref()
+            .map(|p| format!("<p class=\"t-bad\">{}</p>", esc(&capital(p))))
+            .unwrap_or_default(),
     )
+}
+
+/// The text with its first letter a capital.
+fn capital(s: &str) -> String {
+    let mut c = s.chars();
+    match c.next() {
+        Some(f) => f.to_uppercase().chain(c).collect(),
+        None => String::new(),
+    }
 }
 
 const FINGERPRINT_CMD: &str =
@@ -3665,6 +3688,9 @@ fn logins_card(c: &Ctx, h: &HostView) -> String {
             ));
             b.push_str(&setup_dialog("Set up…", ""));
         }
+    }
+    if let Some(p) = &h.clock {
+        b.push_str(&format!("<p class=\"t-bad\">{}</p>", esc(&capital(p))));
     }
     if let Some(p) = &h.problem {
         b.push_str(&format!(

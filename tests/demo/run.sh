@@ -121,10 +121,14 @@ thorn web enable >/dev/null
 for _ in $(seq 30); do curl -s -o /dev/null "http://$HUB:7180/login" && break; sleep 1; done
 thorn _tick >/dev/null 2>&1 || true
 
+say "a chat running from the hub, and a Codex chat"
+thorn chat new web-claude --name "check the disks" >/dev/null 2>&1 || true
+codex_chat=$(thorn codex new ci-codex "What runs on ci-runner?" 2>/dev/null | awk '/started chat/{print $3}') || true
+
 say "screenshots"
 web_chat=$(awk '$1 == "web-claude" {print $2; exit}' "$T/ids")
 nas_chat=$(awk '$1 == "nas-claude" {print $2; exit}' "$T/ids")
 mkdir -p "$OUT"
-python3 "$HERE/shoot.py" "http://$HUB:7180" alex "$PASSWORD" "$OUT" "$web_chat" "$nas_chat" \
+python3 "$HERE/shoot.py" "http://$HUB:7180" alex "$PASSWORD" "$OUT" "$web_chat" "$nas_chat" "${codex_chat:-none}" \
   -- docker exec "$P-hub" /usr/local/bin/thorn _totp "$SECRET"
 ls -la "$OUT"

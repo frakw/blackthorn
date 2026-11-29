@@ -212,6 +212,9 @@ struct Seen {
     release: String,
     #[serde(default)]
     release_checked: u64,
+    /// Machines whose clock was reported off.
+    #[serde(default)]
+    clocks: std::collections::BTreeSet<String>,
 }
 
 const RELEASE_EVERY: u64 = 6 * 3600;
@@ -280,6 +283,20 @@ pub fn tick(state: &State, lifted: &[String], root_ended: &[(String, String)]) {
         }
     }
     seen.spaces.retain(|n, _| state.spaces.contains_key(n));
+    let clocks = crate::clock::load();
+    for name in state.hosts.keys() {
+        let off = crate::clock::offset_in(&clocks, name, crate::state::now());
+        match crate::clock::problem(off) {
+            Some(p) if seen.clocks.insert(name.clone()) => {
+                msgs.push((format!("the clock of {name} is off"), p, "alarm_clock"));
+            }
+            Some(_) => {}
+            None => {
+                seen.clocks.remove(name);
+            }
+        }
+    }
+    seen.clocks.retain(|n| state.hosts.contains_key(n));
     for h in lifted {
         msgs.push((
             format!("block on {h} lifted"),

@@ -918,7 +918,23 @@ document.querySelectorAll("time[data-local]").forEach(function (t) {
     }
   });
 
-  plus.addEventListener("click", function () { menu.hidden = !menu.hidden; slash.hidden = true; });
+  // A menu opens upward, over the chat, unless there is more room below
+  // (a short page, the composer near the top); either way it scrolls
+  // rather than run past the header or the window.
+  var place = function (m, anchor) {
+    if (m.hidden) return;
+    m.classList.remove("down");
+    m.style.maxHeight = "";
+    var head = document.querySelector(".top");
+    var ceiling = head ? Math.max(0, head.getBoundingClientRect().bottom) : 0;
+    var r = anchor.getBoundingClientRect();
+    var above = r.top - ceiling - 8;
+    var below = window.innerHeight - r.bottom - 8;
+    var down = m.offsetHeight > above && below > above;
+    m.classList.toggle("down", down);
+    m.style.maxHeight = Math.max(120, down ? below : above) + "px";
+  };
+  plus.addEventListener("click", function () { menu.hidden = !menu.hidden; slash.hidden = true; place(menu, plus); });
   menu.addEventListener("click", function (e) {
     var b = e.target.closest("button");
     if (!b) return;
@@ -967,7 +983,9 @@ document.querySelectorAll("time[data-local]").forEach(function (t) {
     });
   };
   modelBtn.hidden = false;
-  modelBtn.addEventListener("click", function () { modelMenu.hidden = !modelMenu.hidden; menu.hidden = true; slash.hidden = true; markCurrent(); });
+  modelBtn.addEventListener("click", function () {
+    modelMenu.hidden = !modelMenu.hidden; menu.hidden = true; slash.hidden = true; markCurrent(); place(modelMenu, modelBtn);
+  });
   modelMenu.addEventListener("click", function (e) {
     var b = e.target.closest("button[data-send]");
     if (!b) return;

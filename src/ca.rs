@@ -158,6 +158,10 @@ pub struct Sign<'a> {
     pub id: &'a str,
     pub principals: &'a [String],
     pub secs: u64,
+    /// How much earlier and later than the hub's clock it must also be
+    /// good for: the machines' clocks that are off (see clock.rs).
+    pub early: u64,
+    pub late: u64,
     /// The only addresses it may be used from (empty: anywhere the
     /// machine's own lines allow).
     pub from: &'a [IpAddr],
@@ -173,7 +177,12 @@ fn sign(s: &Sign) -> Result<u64> {
     let tmp = Path::new(CERT_DIR).join(format!(".sign-{}-{serial}", std::process::id()));
     let public = PathBuf::from(format!("{}.pub", tmp.display()));
     sys::write_file(&public, &format!("{}\n", s.public.trim()), 0o600, None)?;
-    let validity = format!("-5m:+{}m", s.secs.div_ceil(60));
+    // Five minutes back for a clock a little slow, more for one known to be.
+    let validity = format!(
+        "-{}m:+{}m",
+        5 + s.early.div_ceil(60),
+        (s.secs + s.late).div_ceil(60)
+    );
     let principals = s.principals.join(",");
     let id = format!("{}#{serial}", s.id);
     let mut args: Vec<String> = vec![
@@ -203,14 +212,23 @@ fn sign(s: &Sign) -> Result<u64> {
     let _ = std::fs::remove_file(&public);
     r?;
     std::fs::rename(&made, s.to).with_context(|| format!("placing {}", s.to.display()))?;
-    log(serial, &id, &principals, s.secs);
+    let moved = if s.early + s.late > 0 {
+        format!(
+            " for-clocks=-{}m+{}m",
+            s.early.div_ceil(60),
+            s.late.div_ceil(60)
+        )
+    } else {
+        String::new()
+    };
+    log(serial, &id, &principals, s.secs, &moved);
     Ok(serial)
 }
 
-fn log(serial: u64, id: &str, principals: &str, secs: u64) {
+fn log(serial: u64, id: &str, principals: &str, secs: u64, moved: &str) {
     let now = crate::state::now();
     let line = format!(
-        "{} serial={serial} id={id} principals={principals} valid={}m\n",
+        "{} serial={serial} id={id} principals={principals} valid={}m{moved}\n",
         humantime::format_rfc3339_seconds(
             std::time::UNIX_EPOCH + std::time::Duration::from_secs(now)
         ),
@@ -232,6 +250,9 @@ struct Meta {
     principals: Vec<String>,
     from: Vec<IpAddr>,
     until: u64,
+    /// The window's reach before and after (see Sign).
+    #[serde(default)]
+    window: (u64, u64),
 }
 
 fn meta_file(key_file: &Path) -> PathBuf {
@@ -289,6 +310,13 @@ pub fn refresh_space(
         return Ok(false);
     };
     let (principals, from) = space_principals(cfg, state, space, now);
+    let window = crate::clock::window(
+        state
+            .logins(space, now)
+            .iter()
+            .filter(|l| uses_cert(l.h, &s.key))
+            .filter_map(|l| crate::clock::offset(l.host)),
+    );
     let key = space_key(&s.key);
     let cert = cert_of(&key);
     let _l = lock()?;
@@ -306,6 +334,7 @@ pub fn refresh_space(
         && cert.exists()
         && old.principals == principals
         && old.from == from
+        && old.window == window
         && old.until > now + RENEW_LEFT;
     if fresh {
         return Ok(false);
@@ -336,12 +365,15 @@ pub fn refresh_space(
         id: &format!("{space}@{}", sys::hostname()),
         principals: &principals,
         secs: VALID_SECS,
+        early: window.0,
+        late: window.1,
         from: &from,
     })?;
     let meta = Meta {
         principals,
         from,
         until: now + VALID_SECS,
+        window,
     };
     sys::write_file(
         &meta_file(&key),
@@ -380,13 +412,14 @@ fn manage_cert_with(
     let now = crate::state::now();
     let _l = lock()?;
     let from = crate::ops::hub_addresses(cfg, h.address);
+    let window = crate::clock::window(crate::clock::offset(name));
     let fresh_for_hub = ca == Path::new(HUB_CA);
     if fresh_for_hub && to.exists() {
         let old: Meta = std::fs::read_to_string(&meta)
             .ok()
             .and_then(|t| serde_json::from_str(&t).ok())
             .unwrap_or_default();
-        if old.until > now + RENEW_LEFT / 2 && old.from == from {
+        if old.until > now + RENEW_LEFT / 2 && old.from == from && old.window == window {
             return Ok(to);
         }
     }
@@ -398,14 +431,39 @@ fn manage_cert_with(
         id: &format!("manage@{}:{name}", sys::hostname()),
         principals: &[MANAGE.to_string()],
         secs,
+        early: window.0,
+        late: window.1,
         from: &from,
     })?;
     let m = Meta {
         principals: vec![MANAGE.to_string()],
         from,
         until: if fresh_for_hub { now + secs } else { 0 },
+        window,
     };
     sys::write_file(&meta, &serde_json::to_string(&m)?, 0o600, None)?;
+    Ok(to)
+}
+
+/// A management certificate good for an hour either way, to ask a
+/// machine whose clock is off the time when only a certificate logs in
+/// there (clock.rs). The caller removes it after its one use.
+pub fn wide_manage_cert(name: &str, h: &Host) -> Result<PathBuf> {
+    let cfg = crate::config::Config::load(Path::new(crate::paths::CONFIG_FILE))?;
+    let to = Path::new(CERT_DIR).join(format!("manage-{name}-wide-cert.pub"));
+    let _l = lock()?;
+    let public = read_line(&paths::pubkey_file(name))?;
+    sign(&Sign {
+        ca: Path::new(HUB_CA),
+        public: &public,
+        to: &to,
+        id: &format!("manage-clock@{}:{name}", sys::hostname()),
+        principals: &[MANAGE.to_string()],
+        secs: 60,
+        early: crate::clock::MAX_FIX as u64,
+        late: crate::clock::MAX_FIX as u64,
+        from: &crate::ops::hub_addresses(&cfg, h.address),
+    })?;
     Ok(to)
 }
 
@@ -732,6 +790,8 @@ pub fn drop_key(name: &str) -> Result<()> {
         id: &format!("test@{}:{name}", sys::hostname()),
         principals: &[MANAGE.to_string()],
         secs: 120,
+        early: 0,
+        late: 0,
         from: &crate::ops::hub_addresses(&cfg, h.address),
     });
     drop(_l);

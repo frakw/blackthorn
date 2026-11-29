@@ -218,6 +218,9 @@ pub struct HostView {
     pub ca_problem: Option<String>,
     #[serde(default)]
     pub key_dropped: bool,
+    /// Its clock is off: what to do about it.
+    #[serde(default)]
+    pub clock: Option<String>,
 }
 
 pub fn overview(with_version: bool) -> Result<Overview> {
@@ -342,6 +345,7 @@ pub fn overview(with_version: bool) -> Result<Overview> {
             }
         })
         .collect();
+    let clocks = crate::clock::load();
     let hosts = state
         .hosts
         .iter()
@@ -411,6 +415,7 @@ pub fn overview(with_version: bool) -> Result<Overview> {
             ca: h.ca,
             ca_problem: h.ca_problem.clone(),
             key_dropped: h.key_dropped,
+            clock: crate::clock::problem(crate::clock::offset_in(&clocks, name, t)),
         })
         .collect();
     Ok(Overview {
@@ -3395,6 +3400,14 @@ pub fn host_check(name: &str) -> Result<Os> {
             host.os = os;
         }
         ctx.commit()?;
+    }
+    // And how far its clock is off: certificates depend on it.
+    if matches!(os, Os::Linux | Os::Macos) {
+        let h = Host { os, ..h };
+        match crate::clock::measure(name, &h) {
+            Ok(o) => crate::clock::record(name, o),
+            Err(e) => eprintln!("{e:#}"),
+        }
     }
     Ok(os)
 }

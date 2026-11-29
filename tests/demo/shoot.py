@@ -1,17 +1,20 @@
 #!/usr/bin/env python3
 """Signs in to a demo hub's web UI and saves screenshots of its pages.
 
-    shoot.py URL USER PASSWORD OUTDIR WEB_CHAT NAS_CHAT -- TOTP-COMMAND...
+    shoot.py URL USER PASSWORD OUTDIR WEB_CHAT NAS_CHAT CODEX_CHAT -- TOTP-COMMAND...
 
-TOTP-COMMAND prints a current authenticator code.
+TOTP-COMMAND prints a current authenticator code. With SHOTS_WEBKIT=1 it
+also takes pictures in WebKit (Safari's engine) of the places whose layout
+broke there before, as webkit-*.png.
 """
+import os
 import subprocess
 import sys
 import time
 
 from playwright.sync_api import sync_playwright
 
-url, user, password, out, web_chat, nas_chat = sys.argv[1:7]
+url, user, password, out, web_chat, nas_chat, codex_chat = sys.argv[1:8]
 totp_cmd = sys.argv[sys.argv.index("--") + 1:]
 
 
@@ -87,4 +90,31 @@ with sync_playwright() as p:
     page = phone.new_page()
     shot(page, f"/space/nas-claude/chat/{nas_chat}", "phone-approve", settle=2500)
     shot(page, "/spaces", "phone-spaces")
+    state = desk.storage_state()
     browser.close()
+
+    if os.environ.get("SHOTS_WEBKIT") == "1":
+        wk = p.webkit.launch()
+        ctx = wk.new_context(viewport={"width": 1280, "height": 800},
+                             device_scale_factor=2, color_scheme="light", storage_state=state)
+        page = ctx.new_page()
+        # The header (Log out), a space's chats (Continue, Stop, Delete).
+        shot(page, "/space/web-claude", "webkit-space", full=True)
+        # A chat's model menu, on a long chat and on a short one (where it
+        # must open downward).
+        chat = f"/space/web-claude/chat/{web_chat}"
+
+        def model_menu(pg):
+            pg.locator("#model-btn").click()
+
+        def short_then_menu(pg):
+            pg.evaluate("document.getElementById('chat-log').innerHTML = ''")
+            pg.locator("#model-btn").click()
+
+        shot(page, chat, "webkit-chat-menu", before=model_menu)
+        shot(page, chat, "webkit-chat-short-menu", before=short_then_menu)
+        shot(page, chat, "webkit-chat-foot", element="#composer")
+        if codex_chat != "none":
+            shot(page, f"/space/ci-codex/codex/{codex_chat}", "webkit-codex", settle=2500)
+        shot(page, "/host/web-01", "webkit-machine", full=True)
+        wk.close()

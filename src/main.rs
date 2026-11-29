@@ -7,6 +7,7 @@ mod asks;
 mod backup;
 mod ca;
 mod chat;
+mod clock;
 mod codex;
 mod codex_bridge;
 mod config;
