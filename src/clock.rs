@@ -30,6 +30,14 @@ pub struct Clock {
     pub at: u64,
     /// Its clock minus the hub's, in seconds.
     pub offset: i64,
+    /// When asking it last failed (it could not be logged in to, say), if
+    /// after `at`: it is asked again an hour later, not every minute.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub tried: u64,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
 }
 
 /// The last results, by machine.
@@ -55,7 +63,7 @@ pub fn offset(name: &str) -> Option<i64> {
 
 pub fn offset_in(all: &BTreeMap<String, Clock>, name: &str, now: u64) -> Option<i64> {
     all.get(name)
-        .filter(|c| now.saturating_sub(c.at) <= 24 * 3600)
+        .filter(|c| c.at > 0 && now.saturating_sub(c.at) <= 24 * 3600)
         .map(|c| c.offset)
 }
 
@@ -172,7 +180,14 @@ fn unix_f64() -> f64 {
 /// Records one machine's offset (after `thorn host check`).
 pub fn record(name: &str, offset: i64) {
     let mut all = load();
-    all.insert(name.to_string(), Clock { at: now(), offset });
+    all.insert(
+        name.to_string(),
+        Clock {
+            at: now(),
+            offset,
+            tried: 0,
+        },
+    );
     if let Err(e) = save(&all) {
         eprintln!("clock: {e:#}");
     }
@@ -182,6 +197,9 @@ pub fn record(name: &str, offset: i64) {
 fn due(c: Option<&Clock>, now: u64) -> bool {
     match c {
         None => true,
+        // It failed last: an hour later (not every minute, which would
+        // fill its log with failed logins).
+        Some(c) if c.tried > c.at => now.saturating_sub(c.tried) >= EVERY,
         Some(c) => {
             let every = if c.offset.abs() > WARN {
                 EVERY_OFF
@@ -221,10 +239,23 @@ pub fn tick(state: &State) {
                 if offset.abs() > WARN && before.map_or(true, |b| b.abs() <= WARN) {
                     println!("{name}: its clock is {}", describe(offset));
                 }
-                all.insert(name, Clock { at: t, offset });
+                all.insert(
+                    name,
+                    Clock {
+                        at: t,
+                        offset,
+                        tried: 0,
+                    },
+                );
             }
-            Ok(Err(e)) => eprintln!("clock: {e:#}"),
-            Err(_) => eprintln!("clock: asking {name} failed"),
+            Ok(Err(e)) => {
+                eprintln!("clock: {e:#}");
+                all.entry(name).or_default().tried = t;
+            }
+            Err(_) => {
+                eprintln!("clock: asking {name} failed");
+                all.entry(name).or_default().tried = t;
+            }
         }
     }
     if let Err(e) = save(&all) {
@@ -260,15 +291,29 @@ mod tests {
         let ok = Clock {
             at: 1000,
             offset: 2,
+            tried: 0,
         };
         let off = Clock {
             at: 1000,
             offset: 900,
+            tried: 0,
         };
         assert!(due(None, 1000));
         assert!(!due(Some(&ok), 1000 + 700));
         assert!(due(Some(&off), 1000 + 700));
         assert!(due(Some(&ok), 1000 + 3600));
+        // Failing: an hour later, not each minute.
+        let failing = Clock {
+            at: 0,
+            offset: 0,
+            tried: 5000,
+        };
+        assert!(!due(Some(&failing), 5000 + 60));
+        assert!(!due(Some(&failing), 5000 + 700));
+        assert!(due(Some(&failing), 5000 + 3600));
+        let mut all = BTreeMap::new();
+        all.insert("f".to_string(), failing);
+        assert_eq!(offset_in(&all, "f", 5000), None, "no offset was measured");
     }
 
     #[test]
@@ -279,6 +324,7 @@ mod tests {
             Clock {
                 at: 1000,
                 offset: 900,
+                tried: 0,
             },
         );
         assert_eq!(offset_in(&all, "a", 2000), Some(900));

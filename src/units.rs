@@ -119,6 +119,8 @@ RuntimeDirectoryMode=0700
 # out of its memory. Keys are added by root below and never touch the
 # space user's files.
 ExecStart=/usr/bin/ssh-agent -D -a /run/blackthorn-agent/%i/agent.sock
+# Stopped (SIGTERM), ssh-agent -D exits with 2: a clean stop, not a failure.
+SuccessExitStatus=2
 ExecStartPost=+/usr/local/bin/thorn _load-keys %i
 Restart=on-failure
 RestartSec=5

@@ -2389,6 +2389,20 @@ pub fn space_set_remote(name: &str, on: bool) -> Result<bool> {
 pub const RELEASES: &str = "https://github.com/frakw/blackthorn/releases";
 pub const UPDATE_UNIT: &str = "blackthorn-update.service";
 
+/// An update is running. Its unit is transient (systemd-run): once it is
+/// done its file is gone, and asking systemctl about it by name then logs
+/// "Failed to open /run/systemd/transient/..." every time (the web UI asks
+/// often), so it is asked about only while its file is there.
+pub fn update_running() -> bool {
+    Path::new("/run/systemd/transient")
+        .join(UPDATE_UNIT)
+        .exists()
+        && matches!(
+            sys::unit_state(UPDATE_UNIT).as_str(),
+            "active" | "activating"
+        )
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct UpdateInfo {
     pub current: String,
@@ -2448,10 +2462,7 @@ pub fn latest_release() -> Result<String> {
 
 pub fn update_check() -> UpdateInfo {
     let current = env!("CARGO_PKG_VERSION").to_string();
-    let running = matches!(
-        sys::unit_state(UPDATE_UNIT).as_str(),
-        "active" | "activating"
-    );
+    let running = update_running();
     match latest_release() {
         Ok(tag) => UpdateInfo {
             newer: parse_version(&tag) > parse_version(&current),

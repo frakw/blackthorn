@@ -2006,10 +2006,7 @@ fn run_op(
                     u
                 }
             };
-            info.running = matches!(
-                sys::unit_state(ops::UPDATE_UNIT).as_str(),
-                "active" | "activating"
-            );
+            info.running = ops::update_running();
             json(info)
         }
         Op::Update { .. } => {
