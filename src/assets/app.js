@@ -627,9 +627,10 @@ document.querySelectorAll("time[data-local]").forEach(function (t) {
   document.querySelectorAll("form[data-offers]").forEach(function (form) {
     var host = form.querySelector('select[name="host"]');
     if (!host) return;
-    var note = form.querySelector("[data-limits]");
+    // The sentence (a <p>; the machines' <option>s carry theirs too).
+    var note = form.querySelector("p[data-limits]");
     var next = form.nextElementSibling;
-    if (!note && next && next.hasAttribute("data-limits")) note = next;
+    if (!note && next && next.matches("p[data-limits]")) note = next;
     var access = form.querySelector('select[name="access"]');
     var then = form.querySelector('select[name="then"]');
     function update() {
@@ -698,8 +699,14 @@ document.querySelectorAll("time[data-local]").forEach(function (t) {
       // Spaces, capitals and underscores become what the rules allow.
       var v = name.value.toLowerCase().replace(/[\s_.]+/g, "-");
       if (v !== name.value) name.value = v;
-      name.setCustomValidity(taken.indexOf(v) >= 0 ? "There is already a space named " + v + "." : "");
+      var why = taken.indexOf(v) >= 0 ? "There is already a space named " + v + "." : "";
+      name.setCustomValidity(why);
+      if (said) {
+        said.textContent = why;
+        said.hidden = !why;
+      }
     };
+    var said = form.querySelector("[data-name-taken]");
     name.addEventListener("input", check);
     check();
   });

@@ -1479,7 +1479,7 @@ fn new_space_form(c: &Ctx, o: &Overview) -> String {
          <form method=\"post\" action=\"/spaces\" class=\"stack\" data-offers data-new-space>{csrf}\
          <div class=\"fields\"><label>Name <input name=\"name\" required pattern=\"{NAME_PATTERN}\" maxlength=\"32\" \
          autocomplete=\"off\" autocapitalize=\"none\" spellcheck=\"false\" placeholder=\"web-claude\" \
-         title=\"{NAME_RULES}\" data-taken=\"{taken}\"><span class=\"hint\">{NAME_RULES}. It is the space's \
+         title=\"{NAME_RULES}\" data-taken=\"{taken}\"><span class=\"t-bad\" data-name-taken hidden></span><span class=\"hint\">{NAME_RULES}. It is the space's \
          address here (/space/&lt;name&gt;) and its folder on the machines.</span></label>\
          <label>Machine <select name=\"host\">{hosts}</select></label></div>\
          <fieldset class=\"agent-pick\"><legend>Agents</legend>{agents}\
