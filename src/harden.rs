@@ -132,14 +132,7 @@ pub fn undo() -> Result<()> {
 }
 
 fn home_of(user: &str) -> Result<PathBuf> {
-    let c = std::ffi::CString::new(user)?;
-    // SAFETY: getpwnam returns static storage or null; we copy out at once.
-    let pw = unsafe { libc::getpwnam(c.as_ptr()) };
-    if pw.is_null() {
-        bail!("no user {user}");
-    }
-    let dir = unsafe { std::ffi::CStr::from_ptr((*pw).pw_dir) };
-    Ok(PathBuf::from(dir.to_string_lossy().into_owned()))
+    crate::sys::user_home(user).with_context(|| format!("no user {user}"))
 }
 
 fn pam_module_installed() -> bool {

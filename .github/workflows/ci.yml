@@ -76,6 +76,17 @@ jobs:
           s=${PIPESTATUS[0]}
           grep -E '^error|error:' build.log | head -10 | sed 's/^/::error::/' || true
           exit $s
+      # musl's libc differs from glibc's where threads share its state
+      # (getpwnam): the unit tests with the release's libc, where they run.
+      - name: test (musl)
+        if: matrix.arch == 'x86_64'
+        env:
+          CC_x86_64_unknown_linux_musl: musl-gcc
+        run: |
+          cargo test --release --locked --target x86_64-unknown-linux-musl 2>&1 | tee test.log
+          s=${PIPESTATUS[0]}
+          grep -E '^test .* FAILED|panicked' test.log | head -10 | sed 's/^/::error::/' || true
+          exit $s
 
   # Screenshots of the web UI from a demo hub (tests/demo), on dev branches,
   # pushed to the screenshots-preview branch to look at before a release.

@@ -77,31 +77,57 @@ pub struct UserIds {
     pub gid: u32,
 }
 
-pub fn lookup_user(name: &str) -> Option<UserIds> {
+/// A user from the password database: ids and home.
+pub struct Passwd {
+    pub uid: u32,
+    pub gid: u32,
+    pub home: PathBuf,
+}
+
+/// Looks a user up with getpwnam_r, into a buffer of its own. Not
+/// getpwnam: its storage is shared by the whole process (in musl, a line
+/// buffer it reallocates), so two threads asking at once (the API answers
+/// each request on a thread) free it twice and corrupt the heap.
+pub fn passwd(name: &str) -> Option<Passwd> {
     let c = CString::new(name).ok()?;
-    // SAFETY: getpwnam returns a pointer to static storage or null; we copy
-    // the two integers out immediately.
-    let pw = unsafe { libc::getpwnam(c.as_ptr()) };
-    if pw.is_null() {
-        return None;
+    let mut buf: Vec<libc::c_char> = vec![0; 1024];
+    loop {
+        // SAFETY: getpwnam_r writes only into `pw` and `buf` (whose length
+        // it is given) and sets `res` to null or to `pw`.
+        let mut pw: libc::passwd = unsafe { std::mem::zeroed() };
+        let mut res: *mut libc::passwd = std::ptr::null_mut();
+        let rc =
+            unsafe { libc::getpwnam_r(c.as_ptr(), &mut pw, buf.as_mut_ptr(), buf.len(), &mut res) };
+        if rc == libc::ERANGE && buf.len() < 1 << 20 {
+            let n = buf.len() * 2;
+            buf.resize(n, 0);
+            continue;
+        }
+        if rc != 0 || res.is_null() {
+            return None;
+        }
+        // SAFETY: pw_dir points into `buf`, alive here, NUL-terminated.
+        let home = unsafe { std::ffi::CStr::from_ptr(pw.pw_dir) }
+            .to_str()
+            .ok()?;
+        return Some(Passwd {
+            uid: pw.pw_uid,
+            gid: pw.pw_gid,
+            home: PathBuf::from(home),
+        });
     }
-    let pw = unsafe { &*pw };
-    Some(UserIds {
-        uid: pw.pw_uid,
-        gid: pw.pw_gid,
+}
+
+pub fn lookup_user(name: &str) -> Option<UserIds> {
+    passwd(name).map(|p| UserIds {
+        uid: p.uid,
+        gid: p.gid,
     })
 }
 
 /// A user's home directory from the password database.
 pub fn user_home(name: &str) -> Option<PathBuf> {
-    let c = CString::new(name).ok()?;
-    // SAFETY: as in lookup_user; the directory string is copied out at once.
-    let pw = unsafe { libc::getpwnam(c.as_ptr()) };
-    if pw.is_null() {
-        return None;
-    }
-    let dir = unsafe { std::ffi::CStr::from_ptr((*pw).pw_dir) };
-    Some(PathBuf::from(dir.to_str().ok()?))
+    passwd(name).map(|p| p.home)
 }
 
 /// A system user with its own group, no password and no login shell.
@@ -194,6 +220,27 @@ pub fn hostname() -> String {
 #[cfg(test)]
 mod write_tests {
     use super::*;
+
+    /// Many threads at once, as the API's requests do (getpwnam, which
+    /// this replaced, corrupted musl's heap so).
+    #[test]
+    fn users_are_looked_up_from_many_threads_at_once() {
+        let threads: Vec<_> = (0..16)
+            .map(|_| {
+                std::thread::spawn(|| {
+                    for _ in 0..300 {
+                        let p = passwd("root").expect("root is in the password database");
+                        assert_eq!(p.uid, 0);
+                        assert!(passwd("no-such-user-here").is_none());
+                    }
+                })
+            })
+            .collect();
+        for t in threads {
+            t.join().unwrap();
+        }
+        assert_eq!(user_home("root"), Some(PathBuf::from("/root")));
+    }
 
     #[test]
     fn write_file_does_not_follow_a_planted_link() {
