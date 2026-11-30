@@ -118,6 +118,8 @@ def webkit(p):
         ("short menu", lambda: shot(page, chat, "webkit-chat-short-menu", before=short_then_menu)),
         ("composer", lambda: shot(page, chat, "webkit-chat-foot", element="#composer")),
         ("machine", lambda: shot(page, "/host/web-01", "webkit-machine", full=True)),
+        ("new space", lambda: shot(page, "/spaces", "webkit-new-space", element="details.card.add",
+                                   before=new_space)),
     ]
     if codex_chat != "none":
         steps.append(("codex", lambda: shot(page, f"/space/ci-codex/codex/{codex_chat}",
@@ -149,6 +151,14 @@ with sync_playwright() as p:
     shot(page, "/approvals", "approvals")
     shot(page, "/host/web-01", "machine", element='section.card:has(h2:text-is("Logins"))')
     shot(page, "/chats", "chats")
+
+    def new_space(pg):
+        # The form open, both agents ticked and their options shown.
+        pg.evaluate("document.querySelector('details.card.add').open = true")
+        pg.check('input[name="agent-codex"]')
+        pg.evaluate("document.querySelectorAll('details[data-agent]').forEach(d => d.open = true)")
+        pg.fill('input[name="name"]', "Web Claude")
+    shot(page, "/spaces", "new-space", element="details.card.add", before=new_space)
 
     dark = browser.new_context(viewport={"width": 1440, "height": 900},
                                device_scale_factor=2, color_scheme="dark",

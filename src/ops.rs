@@ -7,11 +7,12 @@ use crate::config::{Config, CLAUDE, CODEX};
 use crate::ctx::{self, Ctx};
 use crate::state::{
     now, validate_name, validate_rc_name, Access, Block, Host, Level, Mode, Os, Run, Space, State,
-    Tier,
+    Tier, Want,
 };
 use crate::{apply, keys, paths, render, sys, units};
 use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -221,6 +222,12 @@ pub struct HostView {
     /// Its clock is off: what to do about it.
     #[serde(default)]
     pub clock: Option<String>,
+    /// It offers root on approval.
+    #[serde(default)]
+    pub ask: bool,
+    /// What its spaces cannot have there, in a sentence.
+    #[serde(default)]
+    pub limits: Option<String>,
 }
 
 pub fn overview(with_version: bool) -> Result<Overview> {
@@ -416,6 +423,8 @@ pub fn overview(with_version: bool) -> Result<Overview> {
             ca_problem: h.ca_problem.clone(),
             key_dropped: h.key_dropped,
             clock: crate::clock::problem(crate::clock::offset_in(&clocks, name, t)),
+            ask: h.can_ask(),
+            limits: h.limits(name),
         })
         .collect();
     Ok(Overview {
@@ -732,6 +741,9 @@ pub struct NewSpace {
     /// Extra arguments for its agent (with one agent only).
     #[serde(default)]
     pub args: Vec<String>,
+    /// Extra arguments for each of its agents, by agent.
+    #[serde(default)]
+    pub agent_args: BTreeMap<String, Vec<String>>,
     /// Its usual login. Default: user where the machine has one, else
     /// read-only.
     #[serde(default)]
@@ -962,6 +974,9 @@ pub fn space_new(o: NewSpace) -> Result<NewDone> {
     if agents.len() > 1 && !o.args.is_empty() {
         bail!("extra arguments are for a space of one agent");
     }
+    if let Some(a) = o.agent_args.keys().find(|a| !agents.contains(a)) {
+        bail!("there are extra arguments for {a}, which the space does not have");
+    }
     let (default_access, default_root) = default_logins(&h);
     let access = match o.access {
         Some(Access::Admin) => {
@@ -970,48 +985,25 @@ pub fn space_new(o: NewSpace) -> Result<NewDone> {
         Some(a) => a,
         None => default_access,
     };
-    let tiers = h.tiers();
-    if !tiers.contains(&access.tier()) && !(h.setup.is_none() && h.root_login()) {
-        bail!(
-            "{} has no {} login for spaces{}",
-            o.host,
-            access,
-            if h.setup.is_none() {
-                format!(
-                    " yet; set the machine up first (thorn host setup {})",
-                    o.host
-                )
-            } else {
-                String::new()
-            }
-        );
+    if let Some(why) = h.why_not(&o.host, Want::Login(access.tier())) {
+        bail!("{why}");
     }
     let root = match o.root.as_deref() {
         Some(r) => parse_root(r)?,
         None => default_root,
     };
-    if root.is_some_and(|g| g.ask)
-        && (h.setup.is_none() || h.setup_version < crate::logins::SETUP_VERSION)
-    {
-        bail!(
-            "root on approval needs {} set up for it (thorn host setup {})",
-            o.host,
-            o.host
-        );
-    }
-    if root.is_some() && !tiers.contains(&Tier::Root) {
-        bail!(
-            "blackthorn reaches {} as {}, not root, so it has no root to give",
-            o.host,
-            h.user
-        );
+    if let Some(g) = root {
+        let want = if g.ask { Want::Ask } else { Want::Root };
+        if let Some(why) = h.why_not(&o.host, want) {
+            bail!("{why}");
+        }
     }
     let name = o
         .name
         .unwrap_or_else(|| format!("{}-{}", o.host, agents.join("-")));
     validate_name("space", &name)?;
     if ctx.state.spaces.contains_key(&name) {
-        bail!("there is already a space named {name:?}; choose another with --name");
+        bail!("there is already a space named {name:?}; choose another name (thorn new: --name)");
     }
     // The Claude app lists Remote Control environments by this name:
     // machine and space ("fig-claude" already says both).
@@ -1061,6 +1053,11 @@ pub fn space_new(o: NewSpace) -> Result<NewDone> {
     let mut space = Space::new(&key, &agents[0], &rc_name, ctx.now);
     space.agents = runs;
     space.agents[0].args = o.args;
+    for run in &mut space.agents {
+        if let Some(a) = o.agent_args.get(&run.agent).filter(|a| !a.is_empty()) {
+            run.args = a.clone();
+        }
+    }
     space.mode = if o.single { Mode::Single } else { Mode::Server };
     space.remote_control = !o.local;
     space.conversation = uuid::Uuid::new_v4().to_string();
@@ -1607,15 +1604,8 @@ fn check_access(host: &str, h: &Host, access: Access) -> Result<()> {
     if access == Access::Admin {
         bail!("a usual login is read-only or user; root is given for a time (thorn root)");
     }
-    if !h.tiers().contains(&access.tier()) && !(h.setup.is_none() && h.root_login()) {
-        bail!(
-            "{host} has no {access} login for spaces{}",
-            if h.setup.is_none() {
-                format!(" yet; set the machine up first (thorn host setup {host})")
-            } else {
-                String::new()
-            }
-        );
+    if let Some(why) = h.why_not(host, Want::Login(access.tier())) {
+        bail!("{why}");
     }
     Ok(())
 }

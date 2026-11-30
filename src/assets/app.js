@@ -618,6 +618,93 @@ document.querySelectorAll("time[data-local]").forEach(function (t) {
   }
 });
 
+// Forms that pick a machine (a new space, adding a machine to one): only
+// the logins that machine offers its spaces, and what it cannot give, in
+// words. The hub checks again; this only keeps a choice that cannot work
+// from being made.
+(function () {
+  "use strict";
+  document.querySelectorAll("form[data-offers]").forEach(function (form) {
+    var host = form.querySelector('select[name="host"]');
+    if (!host) return;
+    var note = form.querySelector("[data-limits]");
+    var next = form.nextElementSibling;
+    if (!note && next && next.hasAttribute("data-limits")) note = next;
+    var access = form.querySelector('select[name="access"]');
+    var then = form.querySelector('select[name="then"]');
+    function update() {
+      var o = host.selectedOptions[0];
+      if (!o) return;
+      var tiers = (o.getAttribute("data-tiers") || "").split(" ");
+      var has = {
+        root: tiers.indexOf("root") >= 0,
+        ask: o.getAttribute("data-ask") === "1",
+        user: tiers.indexOf("user") >= 0,
+        "read-only": tiers.indexOf("read-only") >= 0
+      };
+      // A new space: its login radios.
+      var first = null, kept = false;
+      form.querySelectorAll('input[name="login"]').forEach(function (r) {
+        var on = !!has[r.value];
+        r.disabled = !on;
+        var label = r.closest("[data-want]") || r.parentNode;
+        label.hidden = !on;
+        if (on && !first) first = r;
+        if (on && r.checked) kept = true;
+      });
+      if (!kept && first) first.checked = true;
+      if (then) {
+        Array.prototype.forEach.call(then.options, function (opt) {
+          var on = !!has[opt.value];
+          opt.disabled = !on;
+          opt.hidden = !on;
+          if (!on && opt.selected) then.value = "user";
+        });
+      }
+      // Adding a machine: its usual login.
+      if (access) {
+        var usual = ["user", "read-only"].filter(function (t) { return has[t]; });
+        access.innerHTML = "";
+        if (!usual.length) {
+          // Reached only as root, not set up: its spaces log in as root.
+          access.add(new Option("root (all it has)", "user"));
+        }
+        usual.forEach(function (t) { access.add(new Option(t, t)); });
+      }
+      if (note) {
+        var text = o.getAttribute("data-limits") || "";
+        note.textContent = text;
+        note.hidden = !text;
+      }
+    }
+    host.addEventListener("change", update);
+    update();
+  });
+
+  // A new space: the options of each agent while it is ticked, and a name
+  // the hub takes (the rules of state::validate_name, and not one taken).
+  document.querySelectorAll("form[data-new-space]").forEach(function (form) {
+    form.querySelectorAll("details[data-agent]").forEach(function (d) {
+      var box = form.querySelector('input[name="agent-' + d.getAttribute("data-agent") + '"]');
+      if (!box) return;
+      var show = function () { d.hidden = !box.checked; };
+      box.addEventListener("change", show);
+      show();
+    });
+    var name = form.querySelector('input[name="name"]');
+    if (!name) return;
+    var taken = (name.getAttribute("data-taken") || "").split(" ").filter(Boolean);
+    var check = function () {
+      // Spaces, capitals and underscores become what the rules allow.
+      var v = name.value.toLowerCase().replace(/[\s_.]+/g, "-");
+      if (v !== name.value) name.value = v;
+      name.setCustomValidity(taken.indexOf(v) >= 0 ? "There is already a space named " + v + "." : "");
+    };
+    name.addEventListener("input", check);
+    check();
+  });
+})();
+
 // A chat's page: new messages as they come, typing, files, slash commands.
 (function () {
   "use strict";

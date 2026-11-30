@@ -56,6 +56,15 @@ impl Os {
         matches!(self, Os::Windows | Os::WindowsPowershell)
     }
 
+    /// "Linux", "macOS", "Windows": for sentences.
+    pub fn short(self) -> &'static str {
+        match self {
+            Os::Linux => "Linux",
+            Os::Macos => "macOS",
+            Os::Windows | Os::WindowsPowershell => "Windows",
+        }
+    }
+
     /// What `echo %OS%` and `echo $env:OS` print: on Windows, the shell
     /// its SSH server runs commands in expands one of them to
     /// "Windows_NT" (cmd.exe the first, PowerShell the second). Windows'
@@ -739,6 +748,100 @@ impl Host {
         });
         v
     }
+
+    /// Root on approval: each root command waits for a yes (blackthorn-ask,
+    /// put there by `thorn host setup`).
+    pub fn can_ask(&self) -> bool {
+        self.setup.is_some() && self.setup_version >= crate::logins::SETUP_VERSION
+    }
+
+    /// Why a space cannot have this on the machine (called `name`), in
+    /// words that say what would make it possible; None when it can.
+    pub fn why_not(&self, name: &str, want: Want) -> Option<String> {
+        let ok = match want {
+            Want::Login(Tier::Root) | Want::Root => self.tiers().contains(&Tier::Root),
+            // Reached only as root, not set up: its spaces have root, which
+            // goes back to nothing less (the state gives it).
+            Want::Login(Tier::User) if self.setup.is_none() && self.root_login() => true,
+            Want::Login(t) => self.tiers().contains(&t),
+            Want::Ask => self.can_ask(),
+        };
+        if ok {
+            return None;
+        }
+        let what = match want {
+            Want::Login(Tier::ReadOnly) => "a read-only login",
+            Want::Login(Tier::User) => "a user login of its own",
+            Want::Login(Tier::Root) | Want::Root => "root",
+            Want::Ask => "root on approval",
+        };
+        Some(if self.os != Os::Linux && self.setup.is_none() {
+            format!(
+                "{name} runs {}: its spaces log in as {}, the login blackthorn was given, with all it may do; \
+                 {what} is for Linux machines",
+                self.os.short(),
+                self.user
+            )
+        } else if self.setup.is_none() && matches!(want, Want::Login(Tier::Root) | Want::Root) {
+            format!(
+                "blackthorn reaches {name} as {}, not root, so it has no root to give; to give root, \
+                 reach it as root (or a user with sudo without a password) and set it up \
+                 (Set up on its page, or thorn host setup {name})",
+                self.user
+            )
+        } else if self.setup.is_none() {
+            format!(
+                "{name} is not set up for logins of each space's own yet, so a space cannot have {what} \
+                 there: set it up first (Set up on its page, or thorn host setup {name})"
+            )
+        } else {
+            format!(
+                "{what} needs {name} set up again by this version of blackthorn \
+                 (Set up on its page, or thorn host setup {name})"
+            )
+        })
+    }
+}
+
+impl Host {
+    /// What its spaces cannot have there, in one sentence for a form;
+    /// None when it offers everything.
+    pub fn limits(&self, name: &str) -> Option<String> {
+        if self.os != Os::Linux && self.setup.is_none() {
+            Some(format!(
+                "{name} runs {}: its spaces log in as {}, the login blackthorn was given, with all it may do. \
+                 Read-only logins, root for a time and root on approval are for Linux machines.",
+                self.os.short(),
+                self.user
+            ))
+        } else if self.setup.is_none() && !self.root_login() {
+            Some(format!(
+                "blackthorn reaches {name} as {}, not root: its spaces log in as {} and get no root. Setting it \
+                 up (on its page; it needs root or sudo without a password there) gives each space logins of \
+                 its own, and root.",
+                self.user, self.user
+            ))
+        } else if self.setup.is_none() {
+            Some(format!(
+                "{name} is not set up for logins of each space's own: its spaces log in as root. Set it up on \
+                 its page for read-only and user logins, root for a time and root on approval."
+            ))
+        } else if !self.can_ask() {
+            Some(format!(
+                "Root on approval needs {name} set up again by this version of blackthorn (on its page)."
+            ))
+        } else {
+            None
+        }
+    }
+}
+
+/// What a space may be given on a machine (see `Host::why_not`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Want {
+    Login(Tier),
+    Root,
+    Ask,
 }
 
 impl State {
@@ -1106,6 +1209,64 @@ mod tests {
             ca_problem: None,
             key_dropped: false,
         }
+    }
+
+    #[test]
+    fn says_what_a_machine_cannot_give_and_why() {
+        // Windows, reached as its user: that user, nothing else.
+        let win = Host {
+            os: Os::Windows,
+            ..host(None)
+        };
+        assert_eq!(win.why_not("pc", Want::Login(Tier::User)), None);
+        let why = win.why_not("pc", Want::Root).unwrap();
+        assert!(
+            why.contains("pc runs Windows") && why.contains("for Linux machines"),
+            "{why}"
+        );
+        assert!(win.why_not("pc", Want::Login(Tier::ReadOnly)).is_some());
+        assert!(win.why_not("pc", Want::Ask).is_some());
+        assert!(win.limits("pc").unwrap().contains("runs Windows"));
+
+        // Linux reached as a user, not set up: no root, told how to get it.
+        let lin = host(None);
+        let why = lin.why_not("box", Want::Root).unwrap();
+        assert!(
+            why.contains("not root") && why.contains("set it up"),
+            "{why}"
+        );
+        assert!(lin
+            .why_not("box", Want::Login(Tier::ReadOnly))
+            .unwrap()
+            .contains("not set up"));
+
+        // Reached as root, not set up: root, and "user" (which is root).
+        let rooted = Host {
+            user: "root".into(),
+            ..host(None)
+        };
+        assert_eq!(rooted.why_not("r", Want::Root), None);
+        assert_eq!(rooted.why_not("r", Want::Login(Tier::User)), None);
+        assert!(rooted.why_not("r", Want::Ask).is_some());
+
+        // Set up, by an older blackthorn: everything but root on approval.
+        let old = Host {
+            setup: Some(1),
+            setup_version: 1,
+            ..host(None)
+        };
+        assert_eq!(old.why_not("o", Want::Login(Tier::ReadOnly)), None);
+        assert_eq!(old.why_not("o", Want::Root), None);
+        assert!(old
+            .why_not("o", Want::Ask)
+            .unwrap()
+            .contains("set up again"));
+        let new = Host {
+            setup_version: crate::logins::SETUP_VERSION,
+            ..old
+        };
+        assert_eq!(new.why_not("o", Want::Ask), None);
+        assert_eq!(new.limits("o"), None);
     }
 
     pub fn space(host: &str) -> Space {

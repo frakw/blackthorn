@@ -1001,6 +1001,8 @@ mod tests {
             ca: false,
             ca_problem: None,
             clock: None,
+            ask: false,
+            limits: None,
             key_dropped: false,
         };
         let machine = |n: &str, h: &str| MachineView {

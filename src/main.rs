@@ -910,6 +910,7 @@ fn run(cli: Cli) -> Result<()> {
             local,
             rc_name,
             args,
+            agent_args: Default::default(),
             access: access.as_deref().map(parse_access),
             root,
             owner: None,

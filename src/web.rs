@@ -409,22 +409,41 @@ fn route(
         }
         ("GET", ["spaces"]) => spaces_page(&c, &flash),
         ("POST", ["spaces"]) => {
+            // Ticked agents (agent-claude=on), in the form's order; a
+            // single <select name=agent> works too.
+            let agents = {
+                let o = get::<Overview>(&c, Op::Overview)
+                    .map(|o| o.agents)
+                    .unwrap_or_default();
+                let mut v: Vec<String> = o
+                    .into_iter()
+                    .filter(|a| f(form, &format!("agent-{a}")) == "on")
+                    .collect();
+                v.extend(opt(form, "agent"));
+                v
+            };
+            // The form names a space by hand (the command line may leave
+            // it to blackthorn).
+            if f(form, "name").trim().is_empty() {
+                return back("/spaces", Err(format!("give the space a name ({NAME_RULES})")));
+            }
             let space = NewSpace {
                 host: f(form, "host").into(),
-                // Ticked agents (agent-claude=on), in the form's order; a
-                // single <select name=agent> works too.
-                agents: {
-                    let o = get::<Overview>(&c, Op::Overview)
-                        .map(|o| o.agents)
-                        .unwrap_or_default();
-                    let mut v: Vec<String> = o
-                        .into_iter()
-                        .filter(|a| f(form, &format!("agent-{a}")) == "on")
-                        .collect();
-                    v.extend(opt(form, "agent"));
-                    v
-                },
-                name: opt(form, "name"),
+                agent_args: agents
+                    .iter()
+                    .map(|a| {
+                        (
+                            a.clone(),
+                            f(form, &format!("args-{a}"))
+                                .split_whitespace()
+                                .map(String::from)
+                                .collect::<Vec<_>>(),
+                        )
+                    })
+                    .filter(|(_, v)| !v.is_empty())
+                    .collect(),
+                agents,
+                name: opt(form, "name").map(|n| n.trim().to_string()),
                 single: f(form, "single") == "on",
                 local: f(form, "local") == "on",
                 rc_name: opt(form, "rc_name"),
@@ -1346,6 +1365,140 @@ fn agents_card(c: &Ctx, s: &SpaceView, available: &[String]) -> String {
     )
 }
 
+/// A machine as an <option>, with what it offers its spaces (for the
+/// forms' script: see `offers` in app.js).
+fn host_option(h: &HostView, selected: bool) -> String {
+    format!(
+        "<option value=\"{n}\" data-tiers=\"{}\" data-ask=\"{}\" data-limits=\"{}\"{}>{n}</option>",
+        h.tiers
+            .iter()
+            .map(|t| t.to_string())
+            .collect::<Vec<_>>()
+            .join(" "),
+        if h.ask { "1" } else { "" },
+        esc(h.limits.as_deref().unwrap_or("")),
+        if selected { " selected" } else { "" },
+        n = esc(&h.name),
+    )
+}
+
+/// Whether a machine offers a login choice of the forms ("root", "ask",
+/// "user", "read-only").
+fn offers(h: &HostView, want: &str) -> bool {
+    match want {
+        "ask" => h.ask,
+        t => h.tiers.iter().any(|x| x.to_string() == t),
+    }
+}
+
+/// The rules of a space's name, for the form (state::validate_name).
+const NAME_PATTERN: &str = "[a-z][a-z0-9\\-]{0,31}";
+const NAME_RULES: &str =
+    "1–32 characters: lowercase letters, digits and '-', starting with a letter";
+
+fn new_space_form(c: &Ctx, o: &Overview) -> String {
+    let first = o.hosts.first();
+    let hosts: String = o
+        .hosts
+        .iter()
+        .enumerate()
+        .map(|(i, h)| host_option(h, i == 0))
+        .collect();
+    let agents: String = o
+        .agents
+        .iter()
+        .map(|a| {
+            format!(
+                "<label class=\"check\"><input type=\"checkbox\" name=\"agent-{0}\"{1}> {0}</label>",
+                esc(a),
+                if a == crate::config::CLAUDE { " checked" } else { "" }
+            )
+        })
+        .collect();
+    // The login choices; those the first machine does not offer start
+    // hidden (the script shows them as the machine changes).
+    let mut checked = false;
+    let mut choice = |want: &str, text: &str| {
+        let on = first.is_some_and(|h| offers(h, want));
+        let check = on && !checked;
+        checked |= check;
+        format!(
+            "<label class=\"check\" data-want=\"{want}\"{}><input type=\"radio\" name=\"login\" value=\"{want}\"{}{}> {text}</label>",
+            if on { "" } else { " hidden" },
+            if check { " checked" } else { "" },
+            if on { "" } else { " disabled" },
+        )
+    };
+    let root = choice("root", "<b>root</b>: can change anything there");
+    let ask = choice(
+        "ask",
+        "<b>user, root on approval</b>: each command it wants as root waits for you",
+    );
+    let user = choice(
+        "user",
+        "<b>user</b>: its own files in /srv/&lt;space&gt; and its own containers",
+    );
+    let ro = choice(
+        "read-only",
+        "<b>read-only</b>: reads logs and container status; changes nothing",
+    );
+    let limits = first.and_then(|h| h.limits.clone()).unwrap_or_default();
+    // Options of each agent, shown while it is ticked.
+    let opts: String = o
+        .agents
+        .iter()
+        .map(|a| {
+            let claude = a == crate::config::CLAUDE;
+            let title = match a.as_str() {
+                crate::config::CLAUDE => "Claude Code options".to_string(),
+                crate::config::CODEX => "Codex options".to_string(),
+                other => format!("{other} options"),
+            };
+            let only_claude = if claude {
+                "<label>Remote Control name, as the Claude app lists it <input name=\"rc_name\" \
+                 placeholder=\"machine-space\" pattern=\"[A-Za-z0-9_\\-][A-Za-z0-9_.\\-]*\" maxlength=\"64\"></label>\
+                 <label class=\"check\"><input type=\"checkbox\" name=\"single\"> One conversation, also typed into \
+                 on the terminal</label>\
+                 <label class=\"check\"><input type=\"checkbox\" name=\"local\"> No Remote Control (only from this \
+                 hub)</label>"
+            } else {
+                ""
+            };
+            format!(
+                "<details class=\"more\" data-agent=\"{a}\"{}><summary>{title}</summary><div class=\"stack\">{only_claude}\
+                 <label>Extra arguments <input name=\"args-{a}\" placeholder=\"{}\"></label></div></details>",
+                if claude { "" } else { " hidden" },
+                if claude { "--permission-mode acceptEdits" } else { "" },
+                a = esc(a),
+            )
+        })
+        .collect();
+    let taken: Vec<&str> = o.spaces.iter().map(|s| s.name.as_str()).collect();
+    format!(
+        "<details class=\"card add\"{open}><summary>+ New space</summary>\
+         <form method=\"post\" action=\"/spaces\" class=\"stack\" data-offers data-new-space>{csrf}\
+         <div class=\"fields\"><label>Name <input name=\"name\" required pattern=\"{NAME_PATTERN}\" maxlength=\"32\" \
+         autocomplete=\"off\" autocapitalize=\"none\" spellcheck=\"false\" placeholder=\"web-claude\" \
+         title=\"{NAME_RULES}\" data-taken=\"{taken}\"><span class=\"hint\">{NAME_RULES}. It is the space's \
+         address here (/space/&lt;name&gt;) and its folder on the machines.</span></label>\
+         <label>Machine <select name=\"host\">{hosts}</select></label></div>\
+         <fieldset class=\"agent-pick\"><legend>Agents</legend>{agents}\
+         <p class=\"hint\">Each runs as a user of its own on this hub (none reads another's sign-in or chats) \
+         and works on the machines as the space does. More can be added later.</p></fieldset>\
+         <fieldset class=\"login-pick\"><legend>Login on the machine</legend>\
+         {root}<div class=\"fields sub\">{rootsel}<label>Then <select name=\"then\">\
+         <option value=\"user\">user</option><option value=\"read-only\">read-only</option></select></label></div>\
+         {ask}{user}{ro}<p class=\"hint\" data-limits{lim_hidden}>{lim}</p></fieldset>\
+         {opts}<div><button class=\"primary\">Create space</button></div></form></details>",
+        open = if o.spaces.is_empty() { " open" } else { "" },
+        csrf = csrf(c),
+        rootsel = root_select("8h", false),
+        taken = esc(&taken.join(" ")),
+        lim_hidden = if limits.is_empty() { " hidden" } else { "" },
+        lim = esc(&limits),
+    )
+}
+
 fn spaces_page(c: &Ctx, flash: &Flash) -> Reply {
     let o = match overview_or_error(c, "Spaces", flash) {
         Ok(o) => o,
@@ -1361,64 +1514,7 @@ fn spaces_page(c: &Ctx, flash: &Flash) -> Reply {
     } else if o.hosts.is_empty() {
         b.push_str("<p>Add a machine first, under <a href=\"/hosts\">Machines</a>.</p>");
     } else {
-        let hosts: String = o
-            .hosts
-            .iter()
-            .map(|h| format!("<option>{}</option>", esc(&h.name)))
-            .collect();
-        let agents: String = o
-            .agents
-            .iter()
-            .map(|a| {
-                format!(
-                    "<label class=\"check\"><input type=\"checkbox\" name=\"agent-{0}\"{1}> {0}</label>",
-                    esc(a),
-                    if a == crate::config::CLAUDE { " checked" } else { "" }
-                )
-            })
-            .collect();
-        b.push_str(&format!(
-            "<details class=\"card add\"{}><summary>+ New space</summary><form method=\"post\" action=\"/spaces\" class=\"stack\">{}\
-             <div class=\"fields\"><label>Machine <select name=\"host\">{hosts}</select></label>\
-             <fieldset class=\"agent-pick\"><legend>Agents</legend>{agents}\
-             <p class=\"hint\">Each runs as a user of its own on this hub (none reads another's sign-in or chats) \
-             and works on the machines as the space does. More can be added later.</p></fieldset>\
-             </div><fieldset class=\"login-pick\"><legend>Login on the machine</legend>\
-             <label class=\"check\"><input type=\"radio\" name=\"login\" value=\"root\" checked> <b>root</b>: can change \
-             anything there</label><div class=\"fields sub\">{root}<label>Then <select name=\"then\">\
-             <option value=\"user\">user</option><option value=\"read-only\">read-only</option></select></label></div>\
-             <label class=\"check\"><input type=\"radio\" name=\"login\" value=\"ask\"> <b>user, root on approval</b>: \
-             each command it wants as root waits for you</label>\
-             <label class=\"check\"><input type=\"radio\" name=\"login\" value=\"user\"> <b>user</b>: its own files in \
-             /srv/&lt;space&gt; and its own containers</label>\
-             <label class=\"check\"><input type=\"radio\" name=\"login\" value=\"read-only\"> <b>read-only</b>: reads logs \
-             and container status; changes nothing</label><p class=\"hint\">What each machine offers: {offers}</p></fieldset>\
-             <details class=\"more\"><summary>More options</summary><div class=\"stack\">\
-             <label>Name <input name=\"name\" placeholder=\"machine-agent\"></label>\
-             <label>Claude: Remote Control name, as the Claude app lists it <input name=\"rc_name\" \
-             placeholder=\"machine-space\" pattern=\"[A-Za-z0-9_\\-][A-Za-z0-9_.\\-]*\" maxlength=\"64\"></label>\
-             <label>Extra arguments for the agent (one agent only) <input name=\"args\" placeholder=\"--permission-mode acceptEdits\"></label>\
-             <label class=\"check\"><input type=\"checkbox\" name=\"single\"> Claude: one conversation, also typed into on the terminal</label>\
-             <label class=\"check\"><input type=\"checkbox\" name=\"local\"> Claude: no Remote Control (only from this hub)</label>\
-             </div></details><div><button class=\"primary\">Create space</button></div></form></details>",
-            if o.spaces.is_empty() { " open" } else { "" },
-            csrf(c),
-            root = root_select("8h", false),
-            offers = esc(&o
-                .hosts
-                .iter()
-                .map(|h| format!(
-                    "{}: {}",
-                    h.name,
-                    h.tiers
-                        .iter()
-                        .map(|t| t.to_string())
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ))
-                .collect::<Vec<_>>()
-                .join("; ")),
-        ));
+        b.push_str(&new_space_form(c, &o));
     }
     if o.spaces.is_empty() {
         b.push_str("<p>No spaces yet.</p>");
@@ -2681,7 +2777,7 @@ fn machines_card(c: &Ctx, s: &SpaceView, o: &Overview, can_manage: bool) -> Stri
                          on.</p>{}{take}{}",
                         esc(&m.host),
                         m.access,
-                        root_select("8h", true),
+                        root_select("8h", h.is_some_and(|h| h.ask)),
                         code_field()
                     ),
                     "Give root",
@@ -2722,22 +2818,42 @@ fn machines_card(c: &Ctx, s: &SpaceView, o: &Overview, can_manage: bool) -> Stri
             machine_badge(m)
         ));
     }
-    let free: String = o
-        .hosts
-        .iter()
-        .filter(|h| !s.on(&h.name))
-        .map(|h| format!("<option>{}</option>", esc(&h.name)))
-        .collect();
+    let free: Vec<&HostView> = o.hosts.iter().filter(|h| !s.on(&h.name)).collect();
     if c.admin && !free.is_empty() {
+        let first = free[0];
+        let hosts: String = free
+            .iter()
+            .enumerate()
+            .map(|(i, h)| host_option(h, i == 0))
+            .collect();
+        // The usual logins; the script keeps to those the machine offers.
+        let mut picked = false;
+        let mut access = String::new();
+        for t in ["user", "read-only"] {
+            let on = offers(first, t);
+            access.push_str(&format!(
+                "<option value=\"{t}\"{}{}>{t}</option>",
+                if on && !picked { " selected" } else { "" },
+                if on { "" } else { " disabled hidden" }
+            ));
+            picked |= on;
+        }
+        // Reached only as root, not set up: its spaces log in as root.
+        if !picked {
+            access = "<option value=\"user\" selected>root (all it has)</option>".into();
+        }
+        let limits = first.limits.clone().unwrap_or_default();
         out.push_str(&format!(
-            "<form method=\"post\" action=\"/space/{n}/connect\" class=\"grid add-machine\">{}\
-             <label>Add a machine <select name=\"host\">{free}</select></label>\
-             <label>Login <select name=\"access\"><option value=\"read-only\">read-only</option>\
-             <option value=\"user\">user</option></select></label>{}<button>Add</button></form>\
+            "<form method=\"post\" action=\"/space/{n}/connect\" class=\"grid add-machine\" data-offers>{}\
+             <label>Add a machine <select name=\"host\">{hosts}</select></label>\
+             <label>Login <select name=\"access\">{access}</select></label>{}<button>Add</button></form>\
+             <p class=\"hint\" data-limits{}>{}</p>\
              <p class=\"hint\">Its chats can then work on that machine too. Root there is given separately, for a \
              time.</p>",
             csrf(c),
-            code_field()
+            code_field(),
+            if limits.is_empty() { " hidden" } else { "" },
+            esc(&limits),
         ));
     }
     out.push_str("</section>");
@@ -3347,6 +3463,9 @@ fn capital(s: &str) -> String {
 
 const FINGERPRINT_CMD: &str =
     "for f in /etc/ssh/ssh_host_*_key.pub; do ssh-keygen -lf \"$f\"; done";
+/// The same on Windows (OpenSSH keeps its host keys in ProgramData).
+const FINGERPRINT_CMD_WIN: &str =
+    "Get-ChildItem C:\\ProgramData\\ssh\\ssh_host_*_key.pub | ForEach-Object { ssh-keygen -lf $_.FullName }";
 
 /// "Is this really <name>?": the host key fingerprints, how to compare them,
 /// and the form that accepts them.
@@ -3370,13 +3489,15 @@ fn keys_confirm(
          and these are the fingerprints of the ones it showed:</p><ul class=\"fingerprints\">{fps}</ul>\
          <p>If something else answered at that address (a typo, another machine, someone in between), they would \
          differ. Once you accept them, blackthorn refuses to talk to {name} if they ever change.</p>\
-         <ol class=\"steps\"><li>On {name} itself, run this and compare its lines with the ones above:{cmd}</li>\
+         <ol class=\"steps\"><li>On {name} itself, run this and compare its lines with the ones above \
+         (on Linux or macOS):{cmd}<p class=\"hint\">On Windows, in PowerShell as administrator:</p>{wcmd}</li>\
          <li><form method=\"post\" action=\"{action}\" class=\"stack\">{csrf}{hidden}\
          <input type=\"hidden\" name=\"keys\" value=\"{keys}\">{code}<button class=\"primary\">They match: {accept}</button></form></li></ol>\
          <p><a href=\"{cancel}\">They do not match: stop here</a></p></section>",
         name = esc(name),
         addr = esc(&format!("{}:{}", scan.address, scan.port)),
         cmd = copyable("fpcmd", FINGERPRINT_CMD),
+        wcmd = copyable("fpcmdwin", FINGERPRINT_CMD_WIN),
         action = esc(action),
         csrf = csrf(c),
         keys = esc(&serde_json::to_string(&scan.host_keys).unwrap_or_default()),

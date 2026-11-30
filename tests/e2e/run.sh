@@ -721,6 +721,20 @@ thorn log t1-ro | grep -q "df -h" && ok "and what it held stays in the log" || f
 hub test -s /var/lib/blackthorn/reach.json && ok "the tick checks the machines" || fail "no reach.json"
 web_get /spaces | grep -q 'class="reach-link ok"' && ok "a space card shows it reaches its machine" || fail "link icon: $(hub cat /var/lib/blackthorn/reach.json)"
 
+say "the new space form"
+page=$(web_get /spaces)
+echo "$page" | grep -q 'name="name" required pattern=' && ok "a new space's name is asked for" || fail "name field: $(echo "$page" | grep -o '<input name="name"[^>]*>')"
+echo "$page" | grep -q 'data-taken="[^"]*t1-ro' && ok "with the names already taken" || fail "taken names"
+echo "$page" | grep -q 'value="t1" data-tiers="read-only user root" data-ask="1"' && ok "each machine says what it offers" || fail "machine offers: $(echo "$page" | grep -o '<option value="t1"[^>]*>')"
+echo "$page" | grep -q 'details class="more" data-agent="codex" hidden' && ok "Codex options show only while Codex is ticked" || fail "agent options"
+C=$(csrf)
+r=$(web_post /spaces --data-urlencode "csrf=$C" --data-urlencode "host=t1" --data-urlencode "agent-claude=on" --data-urlencode "login=user")
+case "$r" in *"err=give%20the%20space%20a%20name"*) ok "a space without a name is refused";; *) fail "no name: $r";; esac
+r=$(web_post /spaces --data-urlencode "csrf=$C" --data-urlencode "name=t1-ro" --data-urlencode "host=t1" --data-urlencode "agent-claude=on" --data-urlencode "login=user")
+case "$r" in *"err=there%20is%20already%20a%20space%20named"*) ok "and one with a name taken";; *) fail "taken name: $r";; esac
+r=$(web_post /spaces --data-urlencode "csrf=$C" --data-urlencode "name=Bad_Name" --data-urlencode "host=t1" --data-urlencode "agent-claude=on" --data-urlencode "login=user")
+case "$r" in *"err=space%20name"*"not%20allowed"*) ok "and one the address cannot take";; *) fail "bad name: $r";; esac
+
 say "secrets"
 sv=re_test_SECRET_value_12345
 out=$(printf '%s\n' "$sv" | thorni secret set t1-ro resend --url https://resend.com/api-keys --note "sending only" --remind-days 90 2>&1)

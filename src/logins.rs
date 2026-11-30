@@ -1085,11 +1085,10 @@ pub fn grant(space: &str, host: &str, until: Option<u64>, ask: bool, take: bool)
         revoke(&other, host)?;
         return grant(space, host, until, ask, false);
     }
-    if ask && (h.setup.is_none() || h.setup_version < SETUP_VERSION) {
-        bail!(
-            "root on approval needs {host} set up for it (thorn host setup {host}{})",
-            if h.setup.is_some() { ", again" } else { "" }
-        );
+    if ask {
+        if let Some(why) = h.why_not(host, crate::state::Want::Ask) {
+            bail!("{why}");
+        }
     }
     if h.setup.is_some() {
         if !h.accounts.get(&s.key).is_some_and(|a| a.full) {
@@ -1104,11 +1103,8 @@ pub fn grant(space: &str, host: &str, until: Option<u64>, ask: bool, take: bool)
             &h,
             &root_script(&s.key, until.map(|u| u.saturating_sub(now)), ask)?,
         )?;
-    } else if !h.root_login() {
-        bail!(
-            "blackthorn reaches {host} as {}, not root, so it has no root to give",
-            h.user
-        );
+    } else if let Some(why) = h.why_not(host, crate::state::Want::Root) {
+        bail!("{why}");
     }
     let mut ctx = Ctx::open()?;
     let now = ctx.now;
