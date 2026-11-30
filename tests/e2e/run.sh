@@ -735,6 +735,16 @@ case "$r" in *"err=there%20is%20already%20a%20space%20named"*) ok "and one with 
 r=$(web_post /spaces --data-urlencode "csrf=$C" --data-urlencode "name=Bad_Name" --data-urlencode "host=t1" --data-urlencode "agent-claude=on" --data-urlencode "login=user")
 case "$r" in *"err=space%20name"*"not%20allowed"*) ok "and one the address cannot take";; *) fail "bad name: $r";; esac
 
+say "what a space's user may read on the hub"
+ka=$(key_of t1-ro); kb=$(key_of t1-claude)
+thorn _tick >/dev/null 2>&1 || true
+hub runuser -u "bt-$ka" -- cat "/var/lib/blackthorn/launch/$ka.toml" >/dev/null 2>&1 && ok "its own launch file" || fail "own launch file: $(hub ls -l /var/lib/blackthorn/launch/)"
+hub runuser -u "bt-$ka" -- cat "/var/lib/blackthorn/launch/$kb.toml" >/dev/null 2>&1 && fail "it reads another space's launch file" || ok "not another space's"
+for f in reach.json clock.json; do
+  hub test -e "/var/lib/blackthorn/$f" || continue
+  hub runuser -u "bt-$ka" -- cat "/var/lib/blackthorn/$f" >/dev/null 2>&1 && fail "it reads $f" || ok "nor $f, which names every machine"
+done
+
 say "secrets"
 sv=re_test_SECRET_value_12345
 out=$(printf '%s\n' "$sv" | thorni secret set t1-ro resend --url https://resend.com/api-keys --note "sending only" --remind-days 90 2>&1)

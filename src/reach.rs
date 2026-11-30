@@ -93,10 +93,14 @@ pub fn tick(state: &State) {
 }
 
 fn save(r: &BTreeMap<String, Reach>) -> anyhow::Result<()> {
-    let tmp = format!("{}.tmp", paths::REACH_FILE);
-    std::fs::write(&tmp, serde_json::to_vec(r)?)?;
-    std::fs::rename(&tmp, paths::REACH_FILE)?;
-    Ok(())
+    // Root's alone: it names every machine, and a space's user is not to
+    // learn of those of other spaces.
+    crate::sys::write_file(
+        std::path::Path::new(paths::REACH_FILE),
+        &serde_json::to_string(r)?,
+        0o600,
+        None,
+    )
 }
 
 /// The last results, by machine.

@@ -49,10 +49,13 @@ pub fn load() -> BTreeMap<String, Clock> {
 }
 
 fn save(c: &BTreeMap<String, Clock>) -> Result<()> {
-    let tmp = format!("{}.tmp", paths::CLOCK_FILE);
-    std::fs::write(&tmp, serde_json::to_vec(c)?)?;
-    std::fs::rename(&tmp, paths::CLOCK_FILE)?;
-    Ok(())
+    // Root's alone, as reach.json: it names every machine.
+    crate::sys::write_file(
+        std::path::Path::new(paths::CLOCK_FILE),
+        &serde_json::to_string(c)?,
+        0o600,
+        None,
+    )
 }
 
 /// A machine's offset as last measured, if it is one to trust: no older

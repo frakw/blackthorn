@@ -175,12 +175,15 @@ pub fn run_files(
         )?;
     }
 
+    // Read by the agent's own user (thorn _run) and root alone: another
+    // space's user is not to learn its name, chats or folders.
     let launch = render::launch(name, s, r, cfg);
+    let group = sys::lookup_user(&paths::unix_user(&r.key)).map(|u| (0, u.gid));
     sys::write_file(
         &paths::launch_file(&r.key),
         &toml::to_string(&launch)?,
-        0o644,
-        None,
+        if group.is_some() { 0o640 } else { 0o644 },
+        group,
     )?;
     Ok(())
 }
