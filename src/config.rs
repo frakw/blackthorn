@@ -39,7 +39,8 @@ pub struct Config {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Egress {
-    /// Allow spaces to open HTTPS (TCP 443) connections to any address.
+    /// Allow spaces to open HTTPS (TCP 443) connections to any address on
+    /// the internet (never private, tailnet or link-local ones).
     /// Claude Code needs to reach Anthropic; their addresses are not fixed,
     /// so the default is true. See THREAT_MODEL.md.
     pub https_anywhere: bool,

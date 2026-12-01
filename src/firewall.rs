@@ -6,7 +6,8 @@
 //!   - to loopback, but not to the hub's own admin ports (SSH, web UI) at
 //!     any of its addresses,
 //!   - DNS to the configured nameservers,
-//!   - HTTPS anywhere (if enabled; Claude Code needs Anthropic),
+//!   - HTTPS to the internet (if enabled; Claude Code needs Anthropic), not
+//!     to private, tailnet or link-local addresses,
 //!   - to the address and SSH port of each of its machines that is not
 //!     blocked.
 //!
@@ -27,6 +28,26 @@ use std::net::IpAddr;
 use std::process::{Command, Stdio};
 
 pub const TABLE: &str = "blackthorn";
+
+/// Addresses that are not the internet: private, shared (CGNAT, which
+/// Tailscale uses), loopback, link-local, benchmarking, multicast and
+/// reserved. Spaces' HTTPS goes everywhere but there. No two overlap (nft
+/// refuses that in one set).
+pub const INTERNAL4: &[&str] = &[
+    "0.0.0.0/8",
+    "10.0.0.0/8",
+    "100.64.0.0/10",
+    "127.0.0.0/8",
+    "169.254.0.0/16",
+    "172.16.0.0/12",
+    "192.0.0.0/24",
+    "192.168.0.0/16",
+    "198.18.0.0/15",
+    "224.0.0.0/3",
+];
+/// Loopback, unique local (Tailscale's fd7a:115c:a1e0::/48 too),
+/// link-local and multicast.
+pub const INTERNAL6: &[&str] = &["::1", "fc00::/7", "fe80::/10", "ff00::/8"];
 /// Addresses of managed (or denied) machines that tried to open a
 /// connection to the hub, collected for `thorn _tick` to report.
 pub const TRIED4: &str = "tried4";
@@ -129,9 +150,6 @@ pub fn render(plan: &Plan) -> String {
                 set(dns6)
             );
         }
-        if plan.https_anywhere {
-            out.push_str("\t\ttcp dport 443 accept\n");
-        }
         for s in &plan.spaces {
             let _ = writeln!(out, "\t\t# space {}", s.name);
             for (host, addr, port) in &s.allow {
@@ -144,6 +162,21 @@ pub fn render(plan: &Plan) -> String {
                     host
                 );
             }
+        }
+        if plan.https_anywhere {
+            // HTTPS to the internet, not to your own networks: a router's
+            // admin page, a password manager or Tailscale's control server
+            // on the LAN or the tailnet are not the spaces' to reach.
+            let _ = writeln!(
+                out,
+                "\t\tip daddr != {} tcp dport 443 accept",
+                set(INTERNAL4)
+            );
+            let _ = writeln!(
+                out,
+                "\t\tip6 daddr != {} tcp dport 443 accept",
+                set(INTERNAL6)
+            );
         }
         out.push_str("\t\tmeta l4proto tcp counter reject with tcp reset\n");
         out.push_str("\t\tcounter reject with icmpx type admin-prohibited\n");
@@ -364,6 +397,22 @@ mod tests {
         );
         assert!(r.contains("ip6 daddr { fd7a::53 } meta l4proto { tcp, udp } th dport 53 accept"));
         assert!(r.contains("tcp dport 443 accept"));
+        // To the internet only: not the LAN, the tailnet or link-local.
+        let v4 = r.lines().find(|l| l.contains("ip daddr != {")).unwrap();
+        for a in [
+            "10.0.0.0/8",
+            "100.64.0.0/10",
+            "192.168.0.0/16",
+            "169.254.0.0/16",
+        ] {
+            assert!(v4.contains(a), "{v4}");
+        }
+        assert!(v4.ends_with("tcp dport 443 accept"), "{v4}");
+        let v6 = r.lines().find(|l| l.contains("ip6 daddr != {")).unwrap();
+        assert!(v6.contains("fc00::/7") && v6.contains("fe80::/10"), "{v6}");
+        assert!(!r.lines().any(|l| l.trim() == "tcp dport 443 accept"));
+        // After the spaces' own machines, which may take SSH on 443.
+        assert!(r.find("meta skuid 990 ip daddr").unwrap() < r.find("ip daddr != {").unwrap());
         let mut p = plan();
         p.https_anywhere = false;
         assert!(!render(&p).contains("dport 443"));

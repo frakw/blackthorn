@@ -127,8 +127,10 @@ Know these before you rely on it.
    line.
 
 4. **Data can leave over HTTPS.** By default spaces may open HTTPS
-   connections to any address, because Claude Code must reach Anthropic and
-   Anthropic's addresses change. A misbehaving space can therefore send
+   connections to any address on the internet (not private, tailnet,
+   link-local or loopback ones: your router's admin page and services on
+   your own networks stay out of reach), because Claude Code must reach
+   Anthropic and Anthropic's addresses change. A misbehaving space can therefore send
    anything it can read (including data from its hosts) to any HTTPS server.
    DNS queries to the allowed resolvers are a second, slower channel. A
    domain-allowlisting egress proxy is planned. Set

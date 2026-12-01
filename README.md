@@ -74,7 +74,8 @@ Each agent of a space is:
   ssh-agent refuses to let the space user read its memory;
 - **nftables rules** matching the space's uid: it may send packets only to
   loopback (but not the hub's own SSH and web UI), your DNS servers, HTTPS
-  (for Anthropic), and the SSH port of the machines it may reach. Everything else is rejected, including packets
+  to the internet (for Anthropic; not to your own networks), and the SSH
+  port of the machines it may reach. Everything else is rejected, including packets
   on connections that were already open, so blocks and taking a machine
   from a space take effect at once.
 
@@ -714,7 +715,7 @@ address, set it again with `thorn config set`.
 | `capacity` | `8` | Most chats one space runs at once |
 | `ssh_from` | `[]` | The hub's addresses as machines see them, for `from="..."` in key lines. Empty: the hub's source address on the route to each machine |
 | `never_manage` | `[]` | Addresses blackthorn refuses to manage and always drops (your tailnet control server, password manager...) |
-| `egress.https_anywhere` | `true` | Allow HTTPS to any address (Claude Code needs Anthropic, whose addresses change). See the threat model |
+| `egress.https_anywhere` | `true` | Allow HTTPS to any address on the internet (Claude Code needs Anthropic, whose addresses change); never to private, tailnet or link-local ones. See the threat model |
 | `egress.dns` | `[]` | DNS servers spaces may use; empty means those in `/etc/resolv.conf` |
 | `inbound.admin_from` | `[]` | If set, only these addresses may reach SSH and the web UI |
 | `inbound.ssh_port` | `22` | The hub's SSH port |

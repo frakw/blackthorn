@@ -996,6 +996,7 @@ for a in 127.0.0.1 "$HUB"; do
   done
 done
 ok "the space reaches neither the hub's SSH nor its web UI"
+thorn firewall show | grep -q 'ip daddr != { .*192.168.0.0/16.* } tcp dport 443 accept' && ok "and HTTPS only to the internet, not to private addresses" || fail "https rule: $(thorn firewall show | grep 443)"
 hub grep -q '^InaccessiblePaths=-/run/tailscale' /etc/systemd/system/blackthorn-space@.service && ok "nor Tailscale's local API" || fail "space unit: no InaccessiblePaths"
 # Files it lists as its live chats: a FIFO, or a link to /dev/zero.
 pid=$(hub pgrep -o -u "bt-$k1")
