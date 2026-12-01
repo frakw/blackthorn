@@ -998,6 +998,14 @@ done
 ok "the space reaches neither the hub's SSH nor its web UI"
 thorn firewall show | grep -q 'ip daddr != { .*192.168.0.0/16.* } tcp dport 443 accept' && ok "and HTTPS only to the internet, not to private addresses" || fail "https rule: $(thorn firewall show | grep 443)"
 hub grep -q '^InaccessiblePaths=-/run/tailscale' /etc/systemd/system/blackthorn-space@.service && ok "nor Tailscale's local API" || fail "space unit: no InaccessiblePaths"
+# Inside its unit: its own processes only, a /dev/shm of its own, in the
+# spaces' slice (which has a memory limit the hub's own units do not).
+mp=$(hub systemctl show -p MainPID --value "blackthorn-space@$k1.service")
+as_space() { hub nsenter -t "$mp" -m -- setpriv --reuid="bt-$k1" --regid="bt-$k1" --clear-groups "$@"; }
+as_space ps -eo user= | grep -qx root && fail "the space sees root's processes" || ok "the space sees no one else's processes"
+as_space sh -c 'echo x > /dev/shm/bt-e2e-shm' && ! hub test -e /dev/shm/bt-e2e-shm && ok "and has a /dev/shm of its own" || fail "shared /dev/shm"
+[ "$(hub systemctl show -p Slice --value "blackthorn-space@$k1.service")" = blackthorn-spaces.slice ] && ok "it runs in the spaces' slice" || fail "slice: $(hub systemctl show -p Slice --value "blackthorn-space@$k1.service")"
+[ "$(hub systemctl show -p MemoryMax --value blackthorn-spaces.slice)" != infinity ] && ok "which has a memory limit" || fail "slice MemoryMax"
 # Files it lists as its live chats: a FIFO, or a link to /dev/zero.
 pid=$(hub pgrep -o -u "bt-$k1")
 s="$h/.claude/sessions"

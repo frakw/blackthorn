@@ -18,6 +18,7 @@ pub const SPACE_TEMPLATE: &str = "blackthorn-space@.service";
 pub const API: &str = "blackthorn-api.service";
 pub const WEB: &str = "blackthorn-web.service";
 pub const ASKS: &str = "blackthorn-asks.service";
+pub const SPACES_SLICE: &str = "blackthorn-spaces.slice";
 
 pub fn all() -> Vec<(&'static str, String)> {
     vec![
@@ -29,7 +30,26 @@ pub fn all() -> Vec<(&'static str, String)> {
         (API, api()),
         (WEB, web()),
         (ASKS, asks()),
+        (SPACES_SLICE, spaces_slice()),
     ]
+}
+
+/// Every space's units, together: what they may take of the hub, so one
+/// (or all) of them cannot starve the API, the web UI or you.
+fn spaces_slice() -> String {
+    "# Installed by thorn init.
+[Unit]
+Description=blackthorn: the spaces
+
+[Slice]
+# Out of memory, the kernel ends something in here, not the API.
+MemoryMax=85%
+TasksMax=50%
+# Busy spaces get the CPU after the hub's own work.
+CPUWeight=50
+IOWeight=50
+"
+    .to_string()
 }
 
 fn firewall() -> String {
@@ -111,6 +131,7 @@ PartOf=blackthorn-space@%i.service
 
 [Service]
 Type=simple
+Slice=blackthorn-spaces.slice
 User=bt-%i
 Group=bt-%i
 RuntimeDirectory=blackthorn-agent/%i/bind
@@ -140,6 +161,7 @@ Wants=network-online.target
 
 [Service]
 Type=forking
+Slice=blackthorn-spaces.slice
 User=bt-%i
 Group=bt-%i
 Environment=HOME=/var/lib/blackthorn/spaces/%i
@@ -166,6 +188,12 @@ LockPersonality=yes
 # Tailscale's local API answers any local user: the tailnet's devices and
 # settings are not the space's to read.
 InaccessiblePaths=-/run/tailscale
+# Other users' processes (other spaces', root's, yours) and their command
+# lines are not the space's to see; nor is a /dev/shm shared with them.
+ProtectProc=invisible
+PrivateDevices=yes
+# Out of memory, the hub ends a space before anything of its own.
+OOMScoreAdjust=500
 
 [Install]
 WantedBy=multi-user.target
@@ -262,6 +290,22 @@ mod tests {
     #[test]
     fn firewall_fails_closed() {
         assert!(!firewall().contains("ExecStop"));
+    }
+
+    #[test]
+    fn spaces_run_in_their_slice_and_see_only_their_own() {
+        let slice = format!("Slice={SPACES_SLICE}\n");
+        assert!(space().contains(&slice) && agent().contains(&slice));
+        assert!(all()
+            .iter()
+            .any(|(n, t)| *n == SPACES_SLICE && t.contains("MemoryMax=")));
+        for line in [
+            "ProtectProc=invisible",
+            "PrivateDevices=yes",
+            "OOMScoreAdjust=500",
+        ] {
+            assert!(space().contains(&format!("{line}\n")), "{line}");
+        }
     }
 
     #[test]
