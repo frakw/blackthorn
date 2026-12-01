@@ -803,6 +803,11 @@ web_get /space/t1-ro | grep -q 'id="secrets"' && ok "the space page lists its se
 web_get /settings | grep -q "resend" && ok "and Settings lists every secret" || fail "all secrets card"
 printf '%s\n' "${sv}2" | thorni secret set t1-ro resend >/dev/null 2>&1
 [ "$(docker exec "$P-t1" cat "$f")" = "${sv}2" ] && ok "setting it again replaces it" || fail "secret replaced"
+if docker exec "$P-t1" test -d /run/systemd/system; then
+  out=$(printf 'x\n' | thorni secret set t1-ro other --restart ssh.service 2>&1)
+  echo "$out" | grep -q "^t1: done (secret other put there; ssh.service not restarted" && ok "a unit the space may not restart is not, and it says so" || fail "restart refusal: $out"
+  thorn secret rm t1-ro other >/dev/null 2>&1
+fi
 hubi runuser -u "bt-$kr" -- sh -c "cat >> '$d/$cid.jsonl'" <<JSONL
 {"type":"assistant","timestamp":"2026-11-20T08:01:05.120Z","message":{"content":[{"type":"tool_use","id":"x2","name":"Bash","input":{"command":"ssh t1 'echo ${sv}2'"}}]}}
 JSONL

@@ -448,7 +448,8 @@ fn send_now<'a>(hosts: impl Iterator<Item = &'a String>) -> Vec<String> {
     let mut out = Vec::new();
     for h in hosts {
         match crate::logins::do_pending(h) {
-            Ok(_) => out.push(format!("{h}: done")),
+            Ok(r) if r.is_empty() => out.push(format!("{h}: done")),
+            Ok(r) => out.push(format!("{h}: done ({})", r.join("; "))),
             Err(e) => out.push(format!(
                 "{h}: not reached yet, tried again every minute ({e:#})"
             )),

@@ -1236,12 +1236,9 @@ pub fn do_pending(name: &str) -> Result<Vec<String>> {
             Pending::Trust => crate::ca::trust_script(&crate::ca::trusted()?)?,
             Pending::Secret { .. } | Pending::SecretRm { .. } => {
                 let job = crate::secrets::pending_script(&state, name, &p)?;
-                let version = match job {
-                    Some((script, version)) => {
-                        run(name, &h, &script)?;
-                        version
-                    }
-                    None => 0,
+                let (version, said) = match job {
+                    Some((script, version)) => (version, run(name, &h, &script)?),
+                    None => (0, Vec::new()),
                 };
                 let mut ctx = Ctx::open()?;
                 if let Some(x) = ctx.state.hosts.get_mut(name) {
@@ -1253,6 +1250,8 @@ pub fn do_pending(name: &str) -> Result<Vec<String>> {
                     Pending::Secret { name: n, .. } => format!("secret {n} put there"),
                     _ => "secret removed".to_string(),
                 });
+                // Whether its unit was restarted, or why not.
+                done.extend(said);
                 continue;
             }
         };
