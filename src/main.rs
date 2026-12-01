@@ -287,7 +287,8 @@ enum Cmd {
         #[arg(long)]
         hub: bool,
     },
-    /// A space's Claude chats: list, name, delete.
+    /// A space's Claude chats: list, start (named, with a first message),
+    /// continue, send to, stop, delete. Codex chats: thorn codex.
     #[command(subcommand)]
     Chat(ChatCmd),
     /// Let a space work on one more machine (default: read-only there).
@@ -772,6 +773,10 @@ enum HostCmd {
         /// Accept the host keys without asking (only if you have compared the fingerprints).
         #[arg(long)]
         yes: bool,
+        /// The machine was reinstalled: its host keys are not the ones
+        /// recorded (compare them on it first).
+        #[arg(long)]
+        new_keys: bool,
     },
 }
 
@@ -1244,7 +1249,8 @@ fn run(cli: Cli) -> Result<()> {
                 target,
                 port,
                 yes,
-            } => host_cmd::set_address(&name, &target, port, yes),
+                new_keys,
+            } => host_cmd::set_address(&name, &target, port, yes, new_keys),
         },
         Cmd::Web(w) => match w {
             WebCmd::Enable => web_cmd::enable(),

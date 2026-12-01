@@ -3131,6 +3131,18 @@ pub struct Scan {
     pub port: u16,
     pub host_keys: Vec<String>,
     pub fingerprints: Vec<String>,
+    /// For a move: whether the machine at the new address shows host keys
+    /// recorded for the one moved (it is the same machine).
+    #[serde(default)]
+    pub same: Option<bool>,
+}
+
+/// Whether two lists of host keys share one: the same machine (a key line
+/// is "type base64", maybe with a comment).
+pub fn same_machine(recorded: &[String], scanned: &[String]) -> bool {
+    let key = |l: &String| l.split_whitespace().take(2).collect::<Vec<_>>().join(" ");
+    let known: std::collections::HashSet<String> = recorded.iter().map(key).collect();
+    scanned.iter().any(|l| known.contains(&key(l)))
 }
 
 /// Reads a machine's host keys, for you to confirm before `host_add`.
@@ -3142,7 +3154,10 @@ pub fn host_scan(target: &str, port: u16, client: Option<IpAddr>) -> Result<Scan
 /// Reads the host keys at a registered machine's new address, for you to
 /// confirm before `host_move`.
 pub fn host_move_scan(name: &str, target: &str, port: u16, client: Option<IpAddr>) -> Result<Scan> {
-    scan_target(target, port, client, Some(name))
+    let mut scan = scan_target(target, port, client, Some(name))?;
+    let (_, state) = ctx::read_only()?;
+    scan.same = Some(same_machine(&state.host(name)?.host_keys, &scan.host_keys));
+    Ok(scan)
 }
 
 /// `moving`: the registered machine that will get this address, if any.
@@ -3168,6 +3183,7 @@ fn scan_target(
         port,
         host_keys,
         fingerprints,
+        same: None,
     })
 }
 
@@ -3187,8 +3203,21 @@ fn check_address_free(
     Ok(())
 }
 
+/// Whether an address is the hub's own (it can be bound here).
+fn hub_itself(address: IpAddr) -> bool {
+    address.is_loopback()
+        || address.is_unspecified()
+        || std::net::UdpSocket::bind(std::net::SocketAddr::new(address, 0)).is_ok()
+}
+
 /// Machines blackthorn will not manage: they would have a path back.
 fn refuse_address(cfg: &Config, address: IpAddr, client: Option<IpAddr>) -> Result<()> {
+    if hub_itself(address) {
+        bail!(
+            "{address} is this hub itself: a managed machine is another machine, which the spaces \
+             reach and which never reaches the hub"
+        );
+    }
     if cfg.never_manage.contains(&address) {
         bail!(
             "{address} is listed in never_manage in {}: blackthorn must have nothing to do with it",
@@ -3257,21 +3286,32 @@ pub fn host_add(
 /// (from `host_move_scan`). Its spaces stay; their files and firewall rules
 /// follow. Returns the new authorized_keys line, which replaces the old one
 /// on the machine.
+/// The machine at the new address must show a host key recorded for
+/// `name` (it is the same machine), unless `new_keys`: you say it was
+/// reinstalled, and compared the new keys on it.
 pub fn host_move(
     name: &str,
     target: &str,
     port: u16,
     confirmed_keys: &[String],
+    new_keys: bool,
     client: Option<IpAddr>,
 ) -> Result<String> {
     let mut ctx = Ctx::open()?;
-    ctx.state.host(name)?;
+    let recorded = ctx.state.host(name)?.host_keys.clone();
     let (user, address) = parse_target(target)?;
     refuse_address(&ctx.cfg, address, client)?;
     check_address_free(&ctx.state, address, port, Some(name))?;
     let host_keys = keys::scan(address, port)?;
     if host_keys != confirmed_keys {
         bail!("{address}'s host keys changed since you confirmed them; scan again");
+    }
+    if !new_keys && !same_machine(&recorded, &host_keys) {
+        bail!(
+            "the machine at {address} is not {name}: its host keys are not the ones recorded for \
+             {name}. Only if {name} was reinstalled (new host keys), and you compared them on it, \
+             move it anyway (--new-keys; on the web, the box saying so)"
+        );
     }
     let h = ctx.state.hosts.get_mut(name).expect("exists");
     h.address = address;
@@ -3548,7 +3588,8 @@ pub const SETTINGS: &[(&str, &str)] = &[
     ),
     (
         "egress.https_anywhere",
-        "Spaces may open HTTPS to any address (true or false). Claude Code needs it.",
+        "Spaces may open HTTPS to the internet (true or false): any public address, never a \
+         private, tailnet or link-local one. Claude Code needs it.",
     ),
 ];
 
@@ -4025,6 +4066,29 @@ mod tests {
         );
         assert!(check_chat_name(" \n").is_err());
         assert_eq!(check_chat_name(" web check ").unwrap(), "web check");
+    }
+
+    #[test]
+    fn a_move_knows_the_same_machine_by_its_host_keys() {
+        let rec = vec![
+            "ssh-ed25519 AAAA1 root@a".to_string(),
+            "ssh-rsa BBBB2".to_string(),
+        ];
+        assert!(same_machine(&rec, &["ssh-ed25519 AAAA1".to_string()]));
+        assert!(same_machine(
+            &rec,
+            &[
+                "ecdsa-sha2-nistp256 CCC".to_string(),
+                "ssh-rsa BBBB2 x".to_string()
+            ]
+        ));
+        assert!(!same_machine(&rec, &["ssh-ed25519 ZZZZ".to_string()]));
+        assert!(!same_machine(&[], &["ssh-ed25519 AAAA1".to_string()]));
+        assert!(hub_itself("127.0.0.1".parse().unwrap()));
+        assert!(
+            !hub_itself("192.0.2.1".parse().unwrap()),
+            "TEST-NET is nobody's here"
+        );
     }
 
     #[test]

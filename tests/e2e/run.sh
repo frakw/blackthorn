@@ -148,6 +148,8 @@ done
 thorn host set-address t2 "alice@$T2" --yes | grep -q "replace its blackthorn line" && ok "host set-address" || fail "host set-address"
 thorn host check t2 | grep -q "(linux)" && ok "t2 still logs in after set-address" || fail "t2 after set-address"
 thorn host set-address t2 "alice@$T1" --yes 2>&1 | grep -q "already registered as t1" && ok "set-address refuses another machine's address" || fail "set-address to t1's address"
+thorn host set-address t2 "root@$HUB" --yes 2>&1 | grep -q "is this hub itself" && ok "and the hub's own" || fail "set-address to the hub: $(thorn host set-address t2 "root@$HUB" --yes 2>&1)"
+thorn host set-address t2 "alice@$T2" --yes | grep -q "it is the same machine" && ok "a move to where the same machine answers says so" || fail "set-address same machine"
 thorn host add laptop "me@$ADMIN" --yes 2>&1 | grep -q "device you administer" && ok "refuses to manage an admin device" || fail "refuses to manage an admin device"
 thorn host add hs "me@192.0.2.99" --yes 2>&1 | grep -q "never_manage" && ok "refuses a never_manage address" || fail "refuses a never_manage address"
 

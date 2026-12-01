@@ -3527,6 +3527,55 @@ fn keys_confirm(
         .iter()
         .map(|f| format!("<li><code>{}</code></li>", esc(f)))
         .collect();
+    let form = |extra: &str| {
+        format!(
+            "<form method=\"post\" action=\"{}\" class=\"stack\">{}{hidden}\
+             <input type=\"hidden\" name=\"keys\" value=\"{}\">{extra}{}<button class=\"primary\">{}</button></form>",
+            esc(action),
+            csrf(c),
+            esc(&serde_json::to_string(&scan.host_keys).unwrap_or_default()),
+            code_field(),
+            esc(accept),
+        )
+    };
+    let addr = esc(&format!("{}:{}", scan.address, scan.port));
+    match scan.same {
+        // A move to an address where the same machine answers: its keys
+        // are the ones recorded, nothing to compare by hand.
+        Some(true) => {
+            return format!(
+                "<section class=\"card narrow\"><h1>It is {name}</h1>\
+                 <p>blackthorn reached <code>{addr}</code>, and the machine there shows the host keys recorded for \
+                 {name} (every SSH server has its own, like an ID card): it is the same machine.</p>\
+                 <ul class=\"fingerprints\">{fps}</ul>{}<p><a href=\"{}\">Cancel</a></p></section>",
+                form(""),
+                esc(cancel),
+                name = esc(name),
+            );
+        }
+        // Another machine answers there, or this one was reinstalled.
+        Some(false) => {
+            return format!(
+                "<section class=\"card narrow\"><h1>That is not {name}</h1>\
+                 <p class=\"t-bad\">The machine at <code>{addr}</code> shows other host keys than the ones recorded \
+                 for {name}: it is another machine (a typo, a wrong address, someone in between), unless {name} \
+                 was reinstalled and has new keys.</p><ul class=\"fingerprints\">{fps}</ul>\
+                 <p><a href=\"{}\">Stop here</a> unless you know {name} was reinstalled. Then, on {name} itself, \
+                 run this and compare its lines with the ones above:</p>{}\
+                 <p class=\"hint\">On Windows, in PowerShell as administrator:</p>{}{}</section>",
+                esc(cancel),
+                copyable("fpcmd", FINGERPRINT_CMD),
+                copyable("fpcmdwin", FINGERPRINT_CMD_WIN),
+                form(&format!(
+                    "<label class=\"check\"><input type=\"checkbox\" name=\"new_keys\" value=\"1\" required> \
+                     {} was reinstalled, and these are its new keys</label>",
+                    esc(name)
+                )),
+                name = esc(name),
+            );
+        }
+        None => {}
+    }
     format!(
         "<section class=\"card narrow\"><h1>Is this really {name}?</h1>\
          <p>blackthorn reached <code>{addr}</code>. Every SSH server has its own <b>host keys</b>, like an ID card, \
@@ -3675,15 +3724,16 @@ fn host_page(c: &Ctx, name: &str, flash: &Flash) -> Reply {
     b.push_str(&logins_card(c, h));
     b.push_str("<section class=\"row\">");
     b.push_str(&format!(
-        "<section class=\"card\"><h2>Address</h2><p>Moved {} to another network, such as its tailnet \
-         address? Its spaces stay.</p><form method=\"post\" action=\"/host/{n}/move-scan\" class=\"stack\">{}\
+        "<section class=\"card\"><h2>Address</h2><p>Moved {name} to another network, such as its tailnet \
+         address? Its spaces stay. blackthorn first checks that the machine at the new address is {name}: \
+         it must show the host keys recorded for it.</p><form method=\"post\" action=\"/host/{n}/move-scan\" class=\"stack\">{}\
          <div class=\"fields\"><label>Login <input name=\"target\" value=\"{}\" required></label>\
          <label class=\"narrow\">Port <input name=\"port\" value=\"{}\" inputmode=\"numeric\"></label></div>\
          <div><button>Next: check it is the right machine</button></div></form></section>",
-        esc(&h.name),
         csrf(c),
         esc(&format!("{}@{}", h.user, h.address)),
-        h.port
+        h.port,
+        name = esc(&h.name),
     ));
     if h.blocked {
         b.push_str(&format!(
@@ -4007,6 +4057,7 @@ fn host_post(c: &Ctx, name: &str, action: &str, form: &HashMap<String, String>) 
                     target: f(form, "target").into(),
                     port: f(form, "port").parse().unwrap_or(22),
                     keys: serde_json::from_str(f(form, "keys")).unwrap_or_default(),
+                    new_keys: f(form, "new_keys") == "1",
                     code: f(form, "code").into(),
                 },
             )

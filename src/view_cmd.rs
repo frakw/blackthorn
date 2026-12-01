@@ -50,7 +50,11 @@ pub fn map(o: &Overview) -> String {
     let _ = writeln!(
         out,
         "egress: https {}{}",
-        if h.https_anywhere { "anywhere" } else { "off" },
+        if h.https_anywhere {
+            "to the internet"
+        } else {
+            "off"
+        },
         h.memory_available_mb
             .map(|m| format!(" · memory {m} MB available"))
             .unwrap_or_default()

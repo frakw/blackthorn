@@ -45,10 +45,31 @@ pub fn add(name: &str, target: &str, port: u16, yes: bool) -> Result<()> {
     Ok(())
 }
 
-pub fn set_address(name: &str, target: &str, port: u16, yes: bool) -> Result<()> {
+pub fn set_address(name: &str, target: &str, port: u16, yes: bool, new_keys: bool) -> Result<()> {
     let scan = ops::host_move_scan(name, target, port, ops::ssh_client())?;
-    confirm_fingerprints(name, &scan, yes)?;
-    let line = ops::host_move(name, target, port, &scan.host_keys, ops::ssh_client())?;
+    if scan.same == Some(true) {
+        println!(
+            "the machine at {} shows the host keys recorded for {name}: it is the same machine",
+            scan.address
+        );
+    } else {
+        if !new_keys {
+            bail!(
+                "the machine at {} is not {name}: its host keys are not the ones recorded for {name}. \
+                 Only if {name} was reinstalled: compare them on it, then add --new-keys",
+                scan.address
+            );
+        }
+        confirm_fingerprints(name, &scan, yes)?;
+    }
+    let line = ops::host_move(
+        name,
+        target,
+        port,
+        &scan.host_keys,
+        new_keys,
+        ops::ssh_client(),
+    )?;
     println!(
         "\n{name} is now {}@{}, port {port}; its spaces follow.",
         scan.user, scan.address

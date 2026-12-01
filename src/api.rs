@@ -376,6 +376,9 @@ pub enum Op {
         target: String,
         port: u16,
         keys: Vec<String>,
+        /// The keys are not the ones recorded: it was reinstalled.
+        #[serde(default)]
+        new_keys: bool,
         code: String,
     },
     ConfigShow,
@@ -1911,8 +1914,11 @@ fn run_op(
             target,
             port,
             keys,
+            new_keys,
             ..
-        } => json(ops::host_move(&name, &target, port, &keys, client)?),
+        } => json(ops::host_move(
+            &name, &target, port, &keys, new_keys, client,
+        )?),
         Op::ConfigShow => json(ops::config_show()?),
         Op::TailnetPeers => json(ops::tailnet_peers()),
         Op::TailscaleShow => json(ops::tailscale_view()),
@@ -2341,6 +2347,7 @@ pub fn all_op_names() -> Vec<String> {
             target: s(),
             port: 22,
             keys: vec![],
+            new_keys: false,
             code: s(),
         },
         Op::ConfigShow,
