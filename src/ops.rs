@@ -3520,6 +3520,7 @@ pub fn host_rescan(name: &str) -> Result<(Scan, bool)> {
             port: h.port,
             fingerprints: keys::fingerprints(&host_keys)?,
             host_keys,
+            same: None,
         },
         changed,
     ))
