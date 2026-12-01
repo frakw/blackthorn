@@ -164,12 +164,26 @@ fn value(key: &str, name: &str, version: u32) -> Result<Vec<u8>> {
 }
 
 /// What a secret is put on a machine with, run as root there.
+/// A unit name as systemd takes it, which cannot pass for an option.
+pub fn unit_ok(unit: &str) -> bool {
+    unit.len() <= 100
+        && !unit.starts_with('-')
+        && unit
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"@._:-\\".contains(&b))
+}
+
+/// The unit, if given, is restarted only where the space could restart it
+/// itself: one of its own user, a system unit that runs as its login, or
+/// any while it has root on the machine. Whoever may manage the space
+/// cannot have root restart the machine's other services (sshd, Docker)
+/// with every delivery.
 pub fn deliver_script(key: &str, name: &str, value: &[u8], restart: &str) -> Result<String> {
     use base64::Engine as _;
     if !name_ok(name) || !key_ok(key) {
         bail!("an odd secret name");
     }
-    if restart.contains(['\'', '\n']) {
+    if !restart.is_empty() && !unit_ok(restart) {
         bail!("an odd unit name");
     }
     let b64 = base64::engine::general_purpose::STANDARD.encode(value);
@@ -195,10 +209,14 @@ chown root:"$u" "$d/.$n.tmp"
 chmod 640 "$d/.$n.tmp"
 mv -f "$d/.$n.tmp" "$d/$n"
 if [ -n "$unit" ] && [ -d /run/systemd/system ]; then
-  if systemctl cat "$unit" >/dev/null 2>&1; then
-    systemctl try-restart "$unit" && echo "bt: restarted $unit"
+  if systemctl cat -- "$unit" >/dev/null 2>&1; then
+    if [ "$(systemctl show -p User --value -- "$unit" 2>/dev/null)" = "$u" ] || grep -qs 'NOPASSWD: ALL' "/etc/sudoers.d/bt-$k-root"; then
+      systemctl try-restart -- "$unit" && echo "bt: restarted $unit"
+    else
+      echo "bt: $unit not restarted: it does not run as $u, and the space has no root here"
+    fi
   else
-    systemctl --machine="$u@" --user try-restart "$unit" 2>/dev/null && echo "bt: restarted $unit (the space's)" || echo "bt: $unit not restarted"
+    systemctl --machine="$u@" --user try-restart -- "$unit" 2>/dev/null && echo "bt: restarted $unit (the space's)" || echo "bt: $unit not restarted"
   fi
 fi
 echo "bt: done"
@@ -287,7 +305,7 @@ pub fn set(space: &str, name: &str, value: &[u8], o: &Options, by: &str) -> Resu
     if value.is_empty() || value.len() > MAX_VALUE {
         bail!("a secret is 1 byte to {} KB", MAX_VALUE / 1024);
     }
-    if o.restart.contains(['\'', '\n', ' ']) || o.restart.len() > 100 {
+    if !o.restart.is_empty() && !unit_ok(&o.restart) {
         bail!("not a unit name: {}", o.restart);
     }
     if o.note.len() > 500 || o.url.len() > 300 || o.note.contains('\n') {
@@ -745,6 +763,15 @@ mod tests {
         assert!(s.contains("chmod 640"));
         assert!(!s.contains("re_123"), "the value only as base64");
         assert!(deliver_script("a1b2c3d4", "x", b"v", "a'b").is_err());
+        assert!(deliver_script("a1b2c3d4", "x", b"v", "--host=x").is_err());
+        assert!(
+            unit_ok("shop.service") && unit_ok("app@1.service") && unit_ok("dev-sda\\x2d1.mount")
+        );
+        assert!(!unit_ok("-x") && !unit_ok("a b") && !unit_ok("a;b") && !unit_ok("a$b"));
+        assert!(
+            s.contains("systemctl show -p User --value -- \"$unit\" 2>/dev/null)\" = \"$u\" ]"),
+            "a system unit is restarted only if it runs as the space"
+        );
         assert!(remove_script("a1b2c3d4", "resend")
             .unwrap()
             .contains("rm -f \"$d/resend\""));

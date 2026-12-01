@@ -548,7 +548,9 @@ sudo thorn secret set shop resend --url https://resend.com/api-keys --note "send
 - On each of the space's machines it is
   `/etc/blackthorn/secrets/<space id>/<name>`, root's, readable only by
   that space's own logins. A unit given with `--restart` is restarted when
-  it changes.
+  it changes, if the space could restart it itself: one of its own user
+  units, a system unit that runs as its login, or any while it has root
+  there (whoever may manage a space cannot have root restart sshd).
 - The space's instructions name each secret, where it is, and how
   programs take it without the value passing through the agent (a
   `*_FILE` setting, Docker Compose `secrets:`, systemd `LoadCredential=`,
