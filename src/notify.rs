@@ -223,6 +223,73 @@ struct Seen {
     /// Machines whose clock was reported off.
     #[serde(default)]
     clocks: std::collections::BTreeSet<String>,
+    /// How full the hub's disk was last said to be (see `disk_level`).
+    #[serde(default)]
+    disk: String,
+}
+
+/// How full a disk is, from the share of it still free: "" (fine), "low"
+/// (under 10%) or "full" (under 3%). Once low, it stays low until 15% is
+/// free again, so a disk at the line is not reported again and again.
+fn disk_level(free_pct: u64, was: &str) -> &'static str {
+    if free_pct < 3 {
+        "full"
+    } else if free_pct < 10 || (free_pct < 15 && !was.is_empty()) {
+        "low"
+    } else {
+        ""
+    }
+}
+
+fn rank(level: &str) -> u8 {
+    match level {
+        "full" => 2,
+        "low" => 1,
+        _ => 0,
+    }
+}
+
+/// Bytes, for people: "12.3 GB".
+fn gb(bytes: u64) -> String {
+    format!("{:.1} GB", bytes as f64 / 1e9)
+}
+
+/// The fullest of the disks the hub keeps its state and the spaces' files
+/// on: (free bytes, total bytes, free percent).
+fn hub_disk() -> Option<(u64, u64, u64)> {
+    [paths::SPACES_DIR, paths::STATE_DIR]
+        .iter()
+        .filter_map(|p| sys::disk_space(Path::new(p)))
+        .filter(|(_, total)| *total > 0)
+        .map(|(free, total)| (free, total, free.saturating_mul(100) / total))
+        .min_by_key(|d| d.2)
+}
+
+/// A message when the disk got fuller than last said (and None when it is
+/// as before or better; `seen` follows it either way).
+fn disk_message(seen: &mut String, free: u64, total: u64, pct: u64) -> Option<(String, String)> {
+    let level = disk_level(pct, seen);
+    let worse = rank(level) > rank(seen);
+    *seen = level.to_string();
+    if !worse {
+        return None;
+    }
+    let title = if level == "full" {
+        "the disk is almost full"
+    } else {
+        "the disk is getting full"
+    };
+    Some((
+        title.to_string(),
+        format!(
+            "{} of {} free ({pct}%) where the hub keeps its state and the spaces' files. \
+             When it runs out, the spaces' chats fail and the hub cannot save changes. \
+             What takes the room: sudo du -sh {}/*",
+            gb(free),
+            gb(total),
+            paths::SPACES_DIR
+        ),
+    ))
 }
 
 const RELEASE_EVERY: u64 = 6 * 3600;
@@ -305,6 +372,11 @@ pub fn tick(state: &State, lifted: &[String], root_ended: &[(String, String)]) {
         }
     }
     seen.clocks.retain(|n| state.hosts.contains_key(n));
+    if let Some((free, total, pct)) = hub_disk() {
+        if let Some((title, body)) = disk_message(&mut seen.disk, free, total, pct) {
+            msgs.push((title, body, "floppy_disk"));
+        }
+    }
     for h in lifted {
         msgs.push((
             format!("block on {h} lifted"),
@@ -458,6 +530,32 @@ pub fn cmd_test() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_fuller_disk_is_said_once_and_again_only_when_fuller() {
+        let mut seen = String::new();
+        let g = 1_000_000_000;
+        assert!(disk_message(&mut seen, 50 * g, 100 * g, 50).is_none());
+        let (t, body) = disk_message(&mut seen, 9 * g, 100 * g, 9).unwrap();
+        assert_eq!(t, "the disk is getting full");
+        assert!(body.starts_with("9.0 GB of 100.0 GB free (9%)"), "{body}");
+        assert!(disk_message(&mut seen, 9 * g, 100 * g, 9).is_none(), "once");
+        assert!(disk_message(&mut seen, 12 * g, 100 * g, 12).is_none());
+        assert!(
+            disk_message(&mut seen, 9 * g, 100 * g, 9).is_none(),
+            "still low"
+        );
+        let (t, _) = disk_message(&mut seen, 2 * g, 100 * g, 2).unwrap();
+        assert_eq!(t, "the disk is almost full");
+        assert!(disk_message(&mut seen, 5 * g, 100 * g, 5).is_none());
+        assert_eq!(seen, "low");
+        assert!(disk_message(&mut seen, 20 * g, 100 * g, 20).is_none());
+        assert_eq!(seen, "");
+        assert!(
+            disk_message(&mut seen, 8 * g, 100 * g, 8).is_some(),
+            "low again"
+        );
+    }
 
     #[test]
     fn a_body_never_names_a_file_for_curl() {

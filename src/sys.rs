@@ -388,6 +388,22 @@ pub fn which(prog: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// The room on the filesystem `path` is on, as an ordinary user sees it
+/// (without what it keeps for root): (available, total) bytes.
+pub fn disk_space(path: &Path) -> Option<(u64, u64)> {
+    use std::os::unix::ffi::OsStrExt;
+    let c = CString::new(path.as_os_str().as_bytes()).ok()?;
+    // SAFETY: statvfs fills the struct it is given; c is a valid C string.
+    let mut s: libc::statvfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statvfs(c.as_ptr(), &mut s) } != 0 {
+        return None;
+    }
+    // The fields' types differ between platforms (u32 or u64).
+    #[allow(clippy::unnecessary_cast, clippy::useless_conversion)]
+    let (avail, blocks, unit) = (s.f_bavail as u64, s.f_blocks as u64, s.f_frsize as u64);
+    Some((avail.saturating_mul(unit), blocks.saturating_mul(unit)))
+}
+
 pub fn hostname() -> String {
     std::fs::read_to_string("/etc/hostname")
         .map(|s| s.trim().to_string())
