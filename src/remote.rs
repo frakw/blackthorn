@@ -11,7 +11,7 @@
 //! ran nor read what other spaces ran (the admin login is root and could).
 
 use crate::state::Host;
-use anyhow::{Context, Result};
+use anyhow::{bail, Context, Result};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -228,11 +228,110 @@ pub fn ssh_command_with(
     c
 }
 
+/// How long root on the hub waits for a machine: a command, and a script
+/// (a setup may install packages). A machine that never ends a session
+/// (one taken over, or with logins stuck) must not hold up the tick.
+const COMMAND_SECS: u64 = 60;
+const SCRIPT_SECS: u64 = 900;
+/// The most kept of what it writes, each of output and errors.
+const OUTPUT_MAX: u64 = 4 << 20;
+
 fn finish(child: std::io::Result<std::process::Child>, input: Option<&str>) -> Result<Output> {
+    let secs = if input.is_some() {
+        SCRIPT_SECS
+    } else {
+        COMMAND_SECS
+    };
+    finish_within(child, input, std::time::Duration::from_secs(secs))
+}
+
+/// Waits for ssh at most `limit`, keeping at most OUTPUT_MAX of each of
+/// its outputs (the rest is read and dropped, so it is not held up).
+fn finish_within(
+    child: std::io::Result<std::process::Child>,
+    input: Option<&str>,
+    limit: std::time::Duration,
+) -> Result<Output> {
+    use std::io::Read;
     let mut child = child.context("running ssh")?;
-    if let Some(text) = input {
-        let mut stdin = child.stdin.take().context("ssh stdin")?;
-        stdin.write_all(text.as_bytes())?;
+    fn keep(r: Option<impl Read + Send + 'static>) -> std::thread::JoinHandle<Vec<u8>> {
+        std::thread::spawn(move || {
+            let mut out = Vec::new();
+            if let Some(mut r) = r {
+                let _ = r.by_ref().take(OUTPUT_MAX).read_to_end(&mut out);
+                let _ = std::io::copy(&mut r, &mut std::io::sink());
+            }
+            out
+        })
     }
-    Ok(child.wait_with_output()?)
+    let out = keep(child.stdout.take());
+    let err = keep(child.stderr.take());
+    let fed = input.map(|text| {
+        let stdin = child.stdin.take();
+        let text = text.to_string();
+        std::thread::spawn(move || {
+            if let Some(mut s) = stdin {
+                let _ = s.write_all(text.as_bytes());
+            }
+        })
+    });
+    let start = std::time::Instant::now();
+    let status = loop {
+        if let Some(s) = child.try_wait()? {
+            break s;
+        }
+        if start.elapsed() >= limit {
+            let _ = child.kill();
+            let _ = child.wait();
+            bail!(
+                "the machine did not finish within {}s; cut off",
+                limit.as_secs()
+            );
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    };
+    if let Some(f) = fed {
+        let _ = f.join();
+    }
+    Ok(Output {
+        status,
+        stdout: out.join().unwrap_or_default(),
+        stderr: err.join().unwrap_or_default(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    fn sh(script: &str) -> std::io::Result<std::process::Child> {
+        Command::new("sh")
+            .args(["-c", script])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+    }
+
+    #[test]
+    fn a_machine_that_never_finishes_is_cut_off() {
+        let t = Instant::now();
+        let r = finish_within(sh("sleep 30"), None, Duration::from_millis(500));
+        assert!(r.is_err());
+        assert!(t.elapsed() < Duration::from_secs(10), "{:?}", t.elapsed());
+    }
+
+    #[test]
+    fn what_a_machine_writes_is_kept_up_to_a_limit() {
+        let r = finish_within(
+            sh("cat >/dev/null; head -c 6000000 /dev/zero; echo err >&2"),
+            Some("the script\n"),
+            Duration::from_secs(30),
+        )
+        .unwrap();
+        assert!(r.status.success());
+        assert_eq!(r.stdout.len() as u64, OUTPUT_MAX);
+        assert_eq!(r.stderr, b"err\n");
+    }
 }

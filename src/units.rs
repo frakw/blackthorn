@@ -13,6 +13,8 @@
 pub const FIREWALL: &str = "blackthorn-firewall.service";
 pub const TICK_SERVICE: &str = "blackthorn-tick.service";
 pub const TICK_TIMER: &str = "blackthorn-tick.timer";
+pub const CERTS_SERVICE: &str = "blackthorn-certs.service";
+pub const CERTS_TIMER: &str = "blackthorn-certs.timer";
 pub const AGENT_TEMPLATE: &str = "blackthorn-agent@.service";
 pub const SPACE_TEMPLATE: &str = "blackthorn-space@.service";
 pub const API: &str = "blackthorn-api.service";
@@ -25,6 +27,8 @@ pub fn all() -> Vec<(&'static str, String)> {
         (FIREWALL, firewall()),
         (TICK_SERVICE, tick_service()),
         (TICK_TIMER, tick_timer()),
+        (CERTS_SERVICE, certs_service()),
+        (CERTS_TIMER, certs_timer()),
         (AGENT_TEMPLATE, agent()),
         (SPACE_TEMPLATE, space()),
         (API, api()),
@@ -101,6 +105,40 @@ Description=blackthorn: lift expired blocks and root, refresh the firewall
 [Service]
 Type=oneshot
 ExecStart=/usr/local/bin/thorn _tick
+# A machine that never answers must not hold up the next ticks.
+TimeoutStartSec=30min
+"
+    .to_string()
+}
+
+/// The spaces' certificates, renewed apart from the tick: that one waits on
+/// the machines, and a machine that does not answer must not let every
+/// space's certificate run out.
+fn certs_service() -> String {
+    "# Installed by thorn init.
+[Unit]
+Description=blackthorn: renew the spaces' certificates
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/thorn _certs
+TimeoutStartSec=5min
+"
+    .to_string()
+}
+
+fn certs_timer() -> String {
+    "# Installed by thorn init.
+[Unit]
+Description=blackthorn: run thorn _certs every minute
+
+[Timer]
+OnBootSec=30s
+OnUnitActiveSec=1min
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target
 "
     .to_string()
 }
@@ -292,6 +330,13 @@ mod tests {
     #[test]
     fn firewall_fails_closed() {
         assert!(!firewall().contains("ExecStop"));
+    }
+
+    #[test]
+    fn certificates_do_not_wait_for_the_machines() {
+        assert!(tick_service().contains("TimeoutStartSec="));
+        assert!(certs_service().contains("ExecStart=/usr/local/bin/thorn _certs\n"));
+        assert!(all().iter().any(|(n, _)| *n == CERTS_TIMER));
     }
 
     #[test]

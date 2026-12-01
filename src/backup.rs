@@ -273,7 +273,12 @@ pub fn import(file: &Path, replace: bool, password: Option<&str>) -> Result<Impo
     drop(ctx);
 
     // Nothing may change the files while they are swapped.
-    let quiet = [units::TICK_TIMER, units::WEB, units::API];
+    let quiet = [
+        units::TICK_TIMER,
+        units::CERTS_TIMER,
+        units::WEB,
+        units::API,
+    ];
     for u in quiet {
         let _ = sys::systemctl(&["stop", u]);
     }

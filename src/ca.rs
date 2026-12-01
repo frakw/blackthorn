@@ -10,8 +10,9 @@
 //! - A space's key lives only in memory (/run, a tmpfs): made again at
 //!   boot, in its agent with one certificate naming every login it has now
 //!   (`space-<key>-<machine id>` for its user login on a machine,
-//!   `space-<key>-ro` for its read-only ones), for ten minutes, renewed by
-//!   the minute tick.
+//!   `space-<key>-ro` for its read-only ones), for ten minutes, renewed
+//!   every minute by blackthorn-certs.timer (not the tick, which waits on
+//!   the machines).
 //! - The management login gets a certificate the same way
 //!   (`blackthorn-manage`), signed when a command needs one.
 //! - On a machine, sshd trusts the CAs in /etc/ssh/blackthorn/ca.pub and

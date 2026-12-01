@@ -135,7 +135,13 @@ pub fn init(opts: InitOpts) -> Result<()> {
         let (cfg, state) = ctx::read_only()?;
         apply::everything(&cfg, &state, now())?;
     }
-    sys::systemctl(&["enable", "--now", units::FIREWALL, units::TICK_TIMER])?;
+    sys::systemctl(&[
+        "enable",
+        "--now",
+        units::FIREWALL,
+        units::TICK_TIMER,
+        units::CERTS_TIMER,
+    ])?;
     // Restarted, so an update runs the new program.
     sys::systemctl(&["enable", units::ASKS])?;
     sys::systemctl(&["restart", units::ASKS])?;
@@ -480,15 +486,24 @@ pub fn tick() -> Result<()> {
         println!("root time up: {s} is back to its usual login on {h}");
     }
     let (cfg, state) = crate::ctx::read_only()?;
-    // The machines' clocks first: certificates are signed to suit them.
+    // The machines' clocks, which the certificates are signed to suit
+    // (renewed by `certs_tick`, on a timer of its own).
     crate::clock::tick(&state);
-    crate::ca::tick(&cfg, &state, now());
     crate::secrets::tick();
     crate::codex::tick(&state);
     crate::tls::tick(&cfg);
     crate::activity::tick(&state);
     crate::reach::tick(&state);
     crate::notify::tick(&state, &lifted, &root_ended);
+    Ok(())
+}
+
+/// Run every minute by blackthorn-certs.timer: the spaces' certificates,
+/// apart from the tick, which waits on the machines.
+pub fn certs_tick() -> Result<()> {
+    sys::require_root()?;
+    let (cfg, state) = crate::ctx::read_only()?;
+    crate::ca::tick(&cfg, &state, now());
     Ok(())
 }
 

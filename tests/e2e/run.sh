@@ -133,6 +133,7 @@ EOF
 thorn apply >/dev/null
 [ "$(hub systemctl is-active blackthorn-firewall.service)" = active ] && ok "firewall unit active" || fail "firewall unit active"
 [ "$(hub systemctl is-active blackthorn-tick.timer)" = active ] && ok "tick timer active" || fail "tick timer active"
+[ "$(hub systemctl is-active blackthorn-certs.timer)" = active ] && ok "and the certificates' timer, apart from it" || fail "certs timer active"
 
 say "machines"
 for t in t1 t2; do
@@ -674,14 +675,14 @@ docker exec "$P-t1" sh -c 'printf "#!/bin/sh\nif [ \"\$1\" = +%%s ]; then echo \
 out=$(thorn host check t1 2>&1)
 echo "$out" | grep -q "clock is 15 min ahead of the hub's" && ok "thorn host check finds t1's clock 15 min ahead" || fail "clock check: $out"
 hub grep -qE '"t1":\{[^}]*"offset":(89[0-9]|90[0-9])' /var/lib/blackthorn/clock.json && ok "and records it" || fail "clock.json: $(hub cat /var/lib/blackthorn/clock.json 2>&1)"
-thorn _tick >/dev/null 2>&1
+thorn _tick >/dev/null 2>&1; thorn _certs >/dev/null 2>&1
 hub grep "principals=[^ ]*space-$k1-" /var/log/blackthorn/certs.log | tail -1 | grep -qE "for-clocks=-0m\+1[56]m" && ok "the space's certificate reaches 15 min further" || fail "cert window: $(hub tail -3 /var/log/blackthorn/certs.log)"
 [ "$(hub runuser -u "bt-$k1" -- ssh -o ControlMaster=no -o ControlPath=none t1 id -un 2>/dev/null)" = "bt-$k1" ] && ok "and still logs in" || fail "login with a wider certificate: $(hub runuser -u "bt-$k1" -- ssh -o ControlMaster=no -o ControlPath=none t1 id -un 2>&1)"
 web_get /host/t1 | grep -q "Its clock is 15 min ahead" && ok "t1's page says its clock is off" || fail "host page clock"
 web_get / | grep -q "clock is 15 min ahead" && ok "and so do the hub checks" || fail "health clock"
 docker exec "$P-t1" rm -f /usr/local/bin/date
 thorn host check t1 2>&1 | grep -q "clock is" && fail "the clock warning stayed" || ok "once it keeps time, the warning goes"
-thorn _tick >/dev/null 2>&1
+thorn _tick >/dev/null 2>&1; thorn _certs >/dev/null 2>&1
 hub grep "principals=[^ ]*space-$k1-" /var/log/blackthorn/certs.log | tail -1 | grep -q "for-clocks" && fail "the certificate stayed wider" || ok "and its certificate is ten minutes again"
 
 say "root on approval"
@@ -1062,7 +1063,7 @@ hub rm -rf "$h/.ssh-was" /root/victim
 # Its ssh-agent's socket: in root's folder, and only the unit's ssh-agent
 # is handed keys.
 d="/run/blackthorn-agent/$k1"
-thorn _tick >/dev/null 2>&1 || true
+thorn _tick >/dev/null 2>&1 || true; thorn _certs >/dev/null 2>&1 || true
 [ "$(hub stat -c '%U:%G %a' "$d")" = "root:bt-$k1 750" ] && ok "the agent's socket is in root's folder" || fail "agent folder: $(hub stat -c '%U:%G %a' "$d")"
 hub runuser -u "bt-$k1" -- mv "$d/agent.sock" "$d/real.sock" 2>/dev/null && fail "the space moved its agent's socket" || ok "the space cannot move its agent's socket"
 n=$(hub env SSH_AUTH_SOCK="$d/agent.sock" ssh-add -L 2>/dev/null | grep -c ssh- || true)

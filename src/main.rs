@@ -373,6 +373,8 @@ enum Cmd {
     LoadKeys { key: String },
     #[command(name = "_tick", hide = true)]
     Tick,
+    #[command(name = "_certs", hide = true)]
+    Certs,
     #[command(name = "_api", hide = true)]
     Api,
     #[command(name = "_web", hide = true)]
@@ -875,7 +877,8 @@ fn parse_access(a: &str) -> state::Access {
 
 fn main() {
     if let Err(e) = run(Cli::parse()) {
-        eprintln!("thorn: {e:#}");
+        // An error can carry what a space wrote (a tmux reply, a file).
+        eprintln!("thorn: {}", sys::for_terminal(&format!("{e:#}")));
         std::process::exit(1);
     }
 }
@@ -1286,6 +1289,7 @@ fn run(cli: Cli) -> Result<()> {
         Cmd::CodexBridge { key } => codex_bridge::run(&key),
         Cmd::LoadKeys { key } => init_cmd::load_keys(&key),
         Cmd::Tick => init_cmd::tick(),
+        Cmd::Certs => init_cmd::certs_tick(),
         Cmd::Api => api::serve(),
         Cmd::WebServe => web::serve(),
         Cmd::Totp { secret } => web_cmd::totp(&secret),
