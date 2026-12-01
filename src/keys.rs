@@ -236,9 +236,10 @@ pub fn fingerprints(host_keys: &[String]) -> Result<Vec<String>> {
 /// if the agent is not running.
 pub fn sync_agent(key: &str, files: &[std::path::PathBuf]) -> Result<()> {
     let sock = paths::agent_socket(key);
-    if !sock.exists() {
+    if !sock.exists() && !paths::agent_bind_socket(key).exists() {
         return Ok(());
     }
+    check_socket(key)?;
     ssh_add(&sock, &["-D"]).or_else(|e| {
         // "The agent has no identities" is not an error worth stopping for.
         if e.to_string().contains("no identities") {
@@ -251,6 +252,72 @@ pub fn sync_agent(key: &str, files: &[std::path::PathBuf]) -> Result<()> {
         if file.exists() {
             ssh_add(&sock, &[file.to_str().context("key path")?])?;
         }
+    }
+    Ok(())
+}
+
+/// Before root hands an agent keys: its socket is in root's folder, and
+/// is the agent unit's own ssh-agent's. The space's user owns that
+/// ssh-agent (and the folder it makes its socket in) and could otherwise
+/// stop it and listen there itself, to be handed the private keys.
+fn check_socket(key: &str) -> Result<()> {
+    use std::os::unix::fs::{FileTypeExt, OpenOptionsExt, PermissionsExt};
+    let sock = paths::agent_socket(key);
+    let dir = sock.parent().expect("the socket has a folder");
+    let gid = crate::sys::lookup_user(&paths::unix_user(key))
+        .with_context(|| format!("the user of agent {key} is missing"))?
+        .gid;
+    // The folder: root's (before v0.21.1 it was the space user's). Its
+    // own folder, /run/blackthorn-agent, is root's: what is opened here is
+    // the folder, not a link the space put in its place.
+    let d = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+        .open(dir)
+        .with_context(|| format!("opening {}", dir.display()))?;
+    std::os::unix::fs::fchown(&d, Some(0), Some(gid))?;
+    d.set_permissions(std::fs::Permissions::from_mode(0o750))?;
+    // A socket ssh-agent has just made: moved in. bind/ is the space's, so
+    // what is moved may be anything; it is checked below.
+    let bind = paths::agent_bind_socket(key);
+    if std::fs::symlink_metadata(&bind).is_ok() {
+        if std::fs::symlink_metadata(&sock).is_ok_and(|m| m.is_dir()) {
+            std::fs::remove_dir_all(&sock)?;
+        }
+        // It replaces the old socket at once. Not there any more: the tick
+        // and the unit's start moved it at the same time.
+        match std::fs::rename(&bind, &sock) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                return Err(e)
+                    .with_context(|| format!("moving {} to {}", bind.display(), sock.display()))
+            }
+            _ => {}
+        }
+    }
+    // Only root changes the folder now, so what is checked is what ssh-add
+    // will talk to: a socket (not a link to one the space may swap) whose
+    // listener is the unit's main process.
+    let is_socket = std::fs::symlink_metadata(&sock).is_ok_and(|m| m.file_type().is_socket());
+    let main: i32 = crate::sys::output(
+        "systemctl",
+        &["show", "-p", "MainPID", "--value", &paths::agent_unit(key)],
+    )?
+    .trim()
+    .parse()
+    .unwrap_or(0);
+    let peer = std::os::unix::net::UnixStream::connect(&sock)
+        .ok()
+        .and_then(|c| crate::sys::peer_cred(&c).ok())
+        .map(|c| c.pid);
+    if !is_socket || main <= 0 || peer != Some(main) {
+        let _ = std::fs::remove_file(&sock);
+        bail!(
+            "{} is not the ssh-agent of its unit (pid {main}, but {}); not handing it keys",
+            sock.display(),
+            peer.map_or("nothing listens there".into(), |p| format!(
+                "pid {p} listens there"
+            ))
+        );
     }
     Ok(())
 }
@@ -275,7 +342,7 @@ fn ssh_add(sock: &Path, args: &[&str]) -> Result<()> {
 /// Waits for an agent socket to appear (the agent unit's ExecStartPost runs
 /// right after ssh-agent is started).
 pub fn wait_for_socket(key: &str) -> Result<()> {
-    let sock = paths::agent_socket(key);
+    let sock = paths::agent_bind_socket(key);
     for _ in 0..50 {
         if sock.exists() {
             return Ok(());

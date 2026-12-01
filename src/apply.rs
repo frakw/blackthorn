@@ -149,29 +149,29 @@ pub fn run_files(
 
     // ~/.ssh belongs to root so the generated files are not the agent's to
     // change (see THREAT_MODEL.md for what that does and does not stop).
-    let ssh_dir = home.join(".ssh");
-    sys::mkdir(&ssh_dir, 0o755)?;
-    sys::chown(&ssh_dir, 0, 0)?;
-    sys::write_file(
-        &ssh_dir.join("config"),
+    // The home is the agent's: it may have made ~/.ssh a link to a folder
+    // of root's, so nothing here goes by path.
+    let ssh_dir = sys::root_dir_in(&home, ".ssh", 0o755)?;
+    sys::write_file_at(
+        &ssh_dir,
+        "config",
         &render::ssh_config(&r.key, &logins),
         0o644,
-        None,
     )?;
-    sys::write_file(
-        &ssh_dir.join("known_hosts"),
+    sys::write_file_at(
+        &ssh_dir,
+        "known_hosts",
         &render::known_hosts(&logins),
         0o644,
-        None,
     )?;
 
-    let workdir = r.workdir();
-    if workdir.exists() {
-        sys::write_file(
-            &workdir.join(cfg.instructions_file(&r.agent)),
+    // The work folder is in the home too.
+    if let Some(workdir) = sys::dir_in(&home, &r.dir)? {
+        sys::write_file_at(
+            &workdir,
+            &cfg.instructions_file(&r.agent),
             &render::instructions(name, state, now),
             0o644,
-            None,
         )?;
     }
 

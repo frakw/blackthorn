@@ -35,7 +35,33 @@ pub fn run(prog: &str, args: &[&str]) -> Result<()> {
 
 /// Runs a command and returns its stdout.
 pub fn output(prog: &str, args: &[&str]) -> Result<String> {
-    let out = Command::new(prog)
+    checked(Command::new(prog), prog, args)
+}
+
+/// A command that runs as `user` (with its own group alone), not root: for
+/// talking to what that user runs. A space's tmux server, say, can make its
+/// client write files (save-buffer from a hook); as root, anywhere.
+pub fn command_as(user: &str, prog: &str) -> Result<Command> {
+    use std::os::unix::process::CommandExt;
+    let ids = lookup_user(user).with_context(|| format!("user {user} is missing"))?;
+    let mut c = Command::new(prog);
+    // Running as root, std drops the supplementary groups before setuid.
+    c.uid(ids.uid).gid(ids.gid).current_dir("/");
+    Ok(c)
+}
+
+/// `output`, as `user`.
+pub fn output_as(user: &str, prog: &str, args: &[&str]) -> Result<String> {
+    checked(command_as(user, prog)?, prog, args)
+}
+
+/// `run`, as `user`.
+pub fn run_as(user: &str, prog: &str, args: &[&str]) -> Result<()> {
+    output_as(user, prog, args).map(|_| ())
+}
+
+fn checked(mut cmd: Command, prog: &str, args: &[&str]) -> Result<String> {
+    let out = cmd
         .args(args)
         .stdin(Stdio::null())
         .output()
@@ -48,6 +74,23 @@ pub fn output(prog: &str, args: &[&str]) -> Result<String> {
         );
     }
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// Opens a file a user owns, for root to read: a real file of that user's,
+/// not a link, pipe or device it put there (O_NONBLOCK: opening a FIFO
+/// does not wait for a writer). Read it with a limit: it may still grow.
+pub fn open_own(path: &Path, uid: u32) -> Result<std::fs::File> {
+    use std::os::unix::fs::MetadataExt;
+    let f = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+        .with_context(|| format!("opening {}", path.display()))?;
+    let m = f.metadata()?;
+    if !m.is_file() || m.uid() != uid {
+        bail!("{} is not the space's own file", path.display());
+    }
+    Ok(f)
 }
 
 pub fn systemctl(args: &[&str]) -> Result<()> {
@@ -203,6 +246,135 @@ pub fn write_file(path: &Path, content: &str, mode: u32, owner: Option<(u32, u32
     Ok(())
 }
 
+/// Root's folder `name` (mode `mode`) in `parent`, a folder another user
+/// owns, opened. That user may have put a link there (to /root/.ssh, say)
+/// or swap one in at any time, so nothing goes by path below `parent`:
+/// the folder is opened without following links, its owner and mode are
+/// set on what was opened, and files go in with `write_file_at`.
+pub fn root_dir_in(parent: &Path, name: &str, mode: u32) -> Result<std::os::fd::OwnedFd> {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    let dir: OwnedFd = std::fs::File::open(parent)
+        .with_context(|| format!("opening {}", parent.display()))?
+        .into();
+    let d = dir.as_raw_fd();
+    let n = CString::new(name)?;
+    let failed = |what: &str| {
+        Err(std::io::Error::last_os_error())
+            .with_context(|| format!("{what} {}", parent.join(name).display()))
+    };
+    // SAFETY (the libc calls below): d is an open folder, n a
+    // NUL-terminated name, and the fd openat returns is ours to own.
+    let mut st: libc::stat = unsafe { std::mem::zeroed() };
+    let found = unsafe { libc::fstatat(d, n.as_ptr(), &mut st, libc::AT_SYMLINK_NOFOLLOW) } == 0;
+    // A link or a file where the folder goes: it goes.
+    if found
+        && st.st_mode & libc::S_IFMT != libc::S_IFDIR
+        && unsafe { libc::unlinkat(d, n.as_ptr(), 0) } != 0
+    {
+        return failed("removing");
+    }
+    if unsafe { libc::mkdirat(d, n.as_ptr(), mode as libc::mode_t) } != 0
+        && std::io::Error::last_os_error().raw_os_error() != Some(libc::EEXIST)
+    {
+        return failed("creating");
+    }
+    let flags = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+    let fd = unsafe { libc::openat(d, n.as_ptr(), flags) };
+    if fd < 0 {
+        return failed("opening");
+    }
+    let sub = unsafe { OwnedFd::from_raw_fd(fd) };
+    if unsafe { libc::fchown(sub.as_raw_fd(), 0, 0) } != 0 {
+        return failed("chown");
+    }
+    if unsafe { libc::fchmod(sub.as_raw_fd(), mode as libc::mode_t) } != 0 {
+        return failed("chmod");
+    }
+    Ok(sub)
+}
+
+/// The folder `name` in `parent` as it is, opened without following a
+/// link; None if there is no such folder.
+pub fn dir_in(parent: &Path, name: &str) -> Result<Option<std::os::fd::OwnedFd>> {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    let dir: OwnedFd = std::fs::File::open(parent)
+        .with_context(|| format!("opening {}", parent.display()))?
+        .into();
+    let n = CString::new(name)?;
+    let flags = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+    // SAFETY: an open folder, a NUL-terminated name; the fd is ours to own.
+    let fd = unsafe { libc::openat(dir.as_raw_fd(), n.as_ptr(), flags) };
+    if fd < 0 {
+        return Ok(None);
+    }
+    Ok(Some(unsafe { OwnedFd::from_raw_fd(fd) }))
+}
+
+/// `write_file`, into a folder opened with `root_dir_in` or `dir_in`: a
+/// file owned by root, and nothing followed if the folder is not root's.
+pub fn write_file_at(
+    dir: &std::os::fd::OwnedFd,
+    name: &str,
+    content: &str,
+    mode: u32,
+) -> Result<()> {
+    use std::os::fd::{AsRawFd, FromRawFd};
+    let tmp = CString::new(format!(".{name}.thorn-tmp"))?;
+    let n = CString::new(name)?;
+    let d = dir.as_raw_fd();
+    // SAFETY: d is an open folder; NUL-terminated names; the fd returned is
+    // ours to own.
+    unsafe { libc::unlinkat(d, tmp.as_ptr(), 0) };
+    let fd = unsafe {
+        libc::openat(
+            d,
+            tmp.as_ptr(),
+            libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+            mode as libc::c_uint,
+        )
+    };
+    if fd < 0 {
+        return Err(std::io::Error::last_os_error()).with_context(|| format!("writing {name}"));
+    }
+    {
+        // SAFETY: fd was just opened and nothing else owns it.
+        let mut f = unsafe { std::fs::File::from_raw_fd(fd) };
+        f.write_all(content.as_bytes())?;
+        f.set_permissions(std::fs::Permissions::from_mode(mode))?;
+        f.sync_all()?;
+    }
+    // SAFETY: as above.
+    if unsafe { libc::renameat(d, tmp.as_ptr(), d, n.as_ptr()) } != 0 {
+        return Err(std::io::Error::last_os_error()).with_context(|| format!("replacing {name}"));
+    }
+    Ok(())
+}
+
+/// Who is at the other end of a Unix socket: its pid, uid and gid.
+pub fn peer_cred(conn: &std::os::unix::net::UnixStream) -> Result<libc::ucred> {
+    use std::os::unix::io::AsRawFd;
+    let mut cred = libc::ucred {
+        pid: 0,
+        uid: u32::MAX,
+        gid: u32::MAX,
+    };
+    let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+    // SAFETY: getsockopt fills a ucred of the size we pass.
+    let rc = unsafe {
+        libc::getsockopt(
+            conn.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_PEERCRED,
+            &mut cred as *mut _ as *mut libc::c_void,
+            &mut len,
+        )
+    };
+    if rc != 0 {
+        bail!("SO_PEERCRED failed");
+    }
+    Ok(cred)
+}
+
 pub fn which(prog: &str) -> bool {
     std::env::var_os("PATH")
         .map(|p| std::env::split_paths(&p).any(|d| d.join(prog).is_file()))
@@ -240,6 +412,55 @@ mod write_tests {
             t.join().unwrap();
         }
         assert_eq!(user_home("root"), Some(PathBuf::from("/root")));
+    }
+
+    #[test]
+    fn folders_another_user_owns_are_not_followed() {
+        let d = tempfile::tempdir().unwrap();
+        let victim = d.path().join("victim");
+        std::fs::create_dir(&victim).unwrap();
+        let home = d.path().join("home");
+        std::fs::create_dir(&home).unwrap();
+        std::os::unix::fs::symlink(&victim, home.join("work")).unwrap();
+        assert!(dir_in(&home, "work").unwrap().is_none());
+        assert!(dir_in(&home, "missing").unwrap().is_none());
+        std::fs::create_dir(home.join("real")).unwrap();
+        let real = dir_in(&home, "real").unwrap().unwrap();
+        std::os::unix::fs::symlink(victim.join("x"), home.join("real/.CLAUDE.md.thorn-tmp"))
+            .unwrap();
+        write_file_at(&real, "CLAUDE.md", "hi", 0o644).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(home.join("real/CLAUDE.md")).unwrap(),
+            "hi"
+        );
+        assert!(!victim.join("x").exists());
+        // As root: a link where root's folder goes is replaced by the folder.
+        if unsafe { libc::geteuid() } == 0 {
+            std::os::unix::fs::symlink(&victim, home.join(".ssh")).unwrap();
+            let ssh = root_dir_in(&home, ".ssh", 0o755).unwrap();
+            write_file_at(&ssh, "config", "Host x", 0o644).unwrap();
+            assert!(!victim.join("config").exists());
+            assert!(std::fs::symlink_metadata(home.join(".ssh"))
+                .unwrap()
+                .is_dir());
+        }
+    }
+
+    #[test]
+    fn open_own_takes_only_real_files_of_that_user() {
+        use std::os::unix::fs::MetadataExt;
+        let d = tempfile::tempdir().unwrap();
+        let me = std::fs::metadata(d.path()).unwrap().uid();
+        let f = d.path().join("f");
+        std::fs::write(&f, "x").unwrap();
+        assert!(open_own(&f, me).is_ok());
+        assert!(open_own(&f, me + 1).is_err());
+        std::os::unix::fs::symlink(&f, d.path().join("l")).unwrap();
+        assert!(open_own(&d.path().join("l"), me).is_err());
+        let fifo = CString::new(d.path().join("p").to_str().unwrap()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+        // Not a file, and opening it did not wait for a writer.
+        assert!(open_own(&d.path().join("p"), me).is_err());
     }
 
     #[test]

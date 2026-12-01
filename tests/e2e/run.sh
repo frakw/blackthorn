@@ -961,6 +961,61 @@ else
   case "$r" in *"fresh%20code"*) ok "installing it needs a fresh code";; *) fail "tailscale install without a code: $r";; esac
 fi
 
+say "what a space may plant for root on the hub"
+h="/var/lib/blackthorn/spaces/$k1"
+sock="/run/blackthorn/$k1/tmux.sock"
+hub systemctl is-active -q "blackthorn-space@$k1.service" || thorn start t1-main >/dev/null
+for _ in $(seq 20); do hub test -S "$sock" && break; sleep 1; done
+# tmux: a server can make its client write files. The space's server is the
+# space's, so root must not be its client.
+hub runuser -u "bt-$k1" -- tmux -S "$sock" set-buffer -b pwn "from the space"
+for hk in after-capture-pane after-list-windows after-send-keys; do
+  hub runuser -u "bt-$k1" -- tmux -S "$sock" set-hook -g "$hk" "save-buffer -b pwn /root/tmux-proof"
+done
+thorn screen t1-main >/dev/null 2>&1 || true
+thorn chat ls t1-main >/dev/null 2>&1 || true
+thorn send t1-main --key Escape >/dev/null 2>&1 || true
+hub test -e /root/tmux-proof && fail "the space's tmux server made root write a file" || ok "the space's tmux server cannot make root write files"
+for hk in after-capture-pane after-list-windows after-send-keys; do
+  hub runuser -u "bt-$k1" -- tmux -S "$sock" set-hook -gu "$hk"
+done
+thorn screen t1-main >/dev/null && ok "and the hub still reads its screen" || fail "screen as the space's user: $(thorn screen t1-main 2>&1)"
+# Files it lists as its live chats: a FIFO, or a link to /dev/zero.
+pid=$(hub pgrep -o -u "bt-$k1")
+s="$h/.claude/sessions"
+hub runuser -u "bt-$k1" -- sh -c "mkdir -p '$s' && mkfifo '$s/$pid.json'"
+hub timeout 20 /usr/local/bin/thorn chat ls t1-main >/dev/null 2>&1 && ok "a FIFO among its live chats does not hold root up" || fail "chat ls waited on a FIFO"
+hub rm -f "$s/$pid.json"
+hub runuser -u "bt-$k1" -- ln -s /dev/zero "$s/$pid.json"
+hub timeout 20 /usr/local/bin/thorn chat ls t1-main >/dev/null 2>&1 && ok "nor a link to /dev/zero" || fail "chat ls read /dev/zero"
+hub rm -f "$s/$pid.json"
+# ~/.ssh made a link to a folder of root's: apply writes nothing there.
+hub sh -c 'rm -rf /root/victim && mkdir -m 700 /root/victim'
+hub runuser -u "bt-$k1" -- mv "$h/.ssh" "$h/.ssh-was" && ok "(the space moved its ~/.ssh aside)" || fail "moving ~/.ssh"
+hub runuser -u "bt-$k1" -- ln -s /root/victim "$h/.ssh"
+thorn apply >/dev/null
+hub test -e /root/victim/config && fail "apply wrote through ~/.ssh made a link" || ok "apply does not write through ~/.ssh made a link"
+[ "$(hub stat -c '%U %a' /root/victim)" = "root 700" ] && ok "nor change the folder it led to" || fail "the folder it led to: $(hub stat -c '%U %a' /root/victim)"
+[ "$(hub stat -c '%U %F' "$h/.ssh")" = "root directory" ] && hub test -s "$h/.ssh/config" && ok "~/.ssh is root's folder again, with its config" || fail "~/.ssh after apply: $(hub ls -la "$h" | grep ssh)"
+hub rm -rf "$h/.ssh-was" /root/victim
+# Its ssh-agent's socket: in root's folder, and only the unit's ssh-agent
+# is handed keys.
+d="/run/blackthorn-agent/$k1"
+thorn _tick >/dev/null 2>&1 || true
+[ "$(hub stat -c '%U:%G %a' "$d")" = "root:bt-$k1 750" ] && ok "the agent's socket is in root's folder" || fail "agent folder: $(hub stat -c '%U:%G %a' "$d")"
+hub runuser -u "bt-$k1" -- mv "$d/agent.sock" "$d/real.sock" 2>/dev/null && fail "the space moved its agent's socket" || ok "the space cannot move its agent's socket"
+n=$(hub env SSH_AUTH_SOCK="$d/agent.sock" ssh-add -L 2>/dev/null | grep -c ssh- || true)
+[ "$n" -ge 1 ] && ok "its agent still holds its keys" || fail "agent keys after the move: $n"
+hub runuser -u "bt-$k1" -- ssh-agent -a "$d/bind/agent.sock" >/dev/null
+out=$(thorn _load-keys "$k1" 2>&1) && fail "keys were handed to an ssh-agent the space started: $out" || true
+echo "$out" | grep -q "not the ssh-agent of its unit" && ok "an ssh-agent the space started is not handed keys" || fail "fake agent: $out"
+hub pkill -u "bt-$k1" -x ssh-agent || true
+hub systemctl restart "blackthorn-agent@$k1.service"
+for _ in $(seq 20); do hub test -S "$d/agent.sock" && break; sleep 1; done
+n=$(hub env SSH_AUTH_SOCK="$d/agent.sock" ssh-add -L 2>/dev/null | grep -c ssh- || true)
+[ "$n" -ge 1 ] && ok "a restarted agent gets its keys again" || fail "agent keys after restart: $n"
+hub systemctl is-active -q "blackthorn-space@$k1.service" || thorn start t1-main >/dev/null
+
 say "export and import: everything in one file, the same version only"
 kr=$(key_of t1-ro)
 hub runuser -u "bt-$kr" -- sh -c "echo mine > /var/lib/blackthorn/spaces/$kr/marker"

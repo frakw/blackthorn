@@ -185,8 +185,12 @@ pub fn attach(name: &str, agent: Option<&str>) -> Result<()> {
         );
     }
     println!("attaching to {name}; leave with Ctrl-b then d (the space keeps running)");
-    let err = Command::new("tmux")
-        .arg("-S")
+    // As the space's user, on a terminal of its own (--pty): the server is
+    // the space's, and a tmux server can make its client write files, and
+    // could push keys into the terminal it is given (TIOCSTI) for root's
+    // shell to read once you detach.
+    let err = Command::new("runuser")
+        .args(["-u", &paths::unix_user(&s.key), "--pty", "--", "tmux", "-S"])
         .arg(&sock)
         .args(["attach", "-t", "main"])
         .exec();

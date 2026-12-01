@@ -141,6 +141,41 @@ pub fn flags(cmd: &str, input: &[u8]) -> Vec<String> {
     if inline {
         f.push("a long program inline".into());
     }
+    // Characters that hide or reorder what is shown: what you read is not
+    // what runs.
+    let hidden = |c: char| {
+        (c.is_control() && c != '\n' && c != '\t')
+            || matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}')
+    };
+    if cmd.chars().any(hidden) || std::str::from_utf8(input).is_ok_and(|i| i.chars().any(hidden)) {
+        f.push(
+            "has characters that hide or reorder text, so what runs is not what you read".into(),
+        );
+    }
+    // The command stays as asked, but files it runs do not: the space may
+    // change them after you approve.
+    let runs_files = [
+        "./",
+        "~/",
+        "$home",
+        "${home}",
+        "/srv/",
+        "/tmp/",
+        "/var/tmp/",
+        "/home/",
+        "/dev/shm/",
+    ]
+    .iter()
+    .any(|p| c.contains(p))
+        || c.split(|ch: char| ch.is_whitespace() || ch == ';' || ch == '&' || ch == '|')
+            .any(|w| {
+                [".sh", ".py", ".pl", ".rb", ".js"]
+                    .iter()
+                    .any(|e| w.ends_with(e))
+            });
+    if runs_files {
+        f.push("runs files the space can still change after you approve it".into());
+    }
     for (word, why) in [
         ("rm -rf", "removes files"),
         ("mkfs", "formats a disk"),
@@ -502,6 +537,15 @@ mod tests {
         assert!(flags("cat", &[0xff, 0xfe])
             .iter()
             .any(|x| x.contains("not text")));
+        let changeable = |c: &str| flags(c, b"").iter().any(|x| x.contains("can still change"));
+        assert!(changeable("./install.sh"));
+        assert!(changeable("bash setup.sh --yes"));
+        assert!(changeable("python3 /srv/app/fix.py"));
+        assert!(!changeable("apt-get install -y nginx"));
+        let hiding = |c: &str| flags(c, b"").iter().any(|x| x.contains("hide or reorder"));
+        assert!(hiding("echo safe \u{202e}hs.lave"));
+        assert!(hiding("echo ok\rrm -rf /"));
+        assert!(!hiding("systemctl restart nginx"));
     }
 
     #[test]

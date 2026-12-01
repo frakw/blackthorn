@@ -113,12 +113,14 @@ PartOf=blackthorn-space@%i.service
 Type=simple
 User=bt-%i
 Group=bt-%i
-RuntimeDirectory=blackthorn-agent/%i
+RuntimeDirectory=blackthorn-agent/%i/bind
 RuntimeDirectoryMode=0700
 # ssh-agent marks itself non-dumpable, so the space user cannot read keys
 # out of its memory. Keys are added by root below and never touch the
-# space user's files.
-ExecStart=/usr/bin/ssh-agent -D -a /run/blackthorn-agent/%i/agent.sock
+# space user's files. Root moves the socket from bind/ (the space user's)
+# to /run/blackthorn-agent/%i (root's) and checks it is this ssh-agent's
+# before handing it keys.
+ExecStart=/usr/bin/ssh-agent -D -a /run/blackthorn-agent/%i/bind/agent.sock
 # Stopped (SIGTERM), ssh-agent -D exits with 2: a clean stop, not a failure.
 SuccessExitStatus=2
 ExecStartPost=+/usr/local/bin/thorn _load-keys %i
@@ -271,6 +273,12 @@ mod tests {
         assert!(api().contains("RuntimeDirectory=blackthorn-api"));
         assert!(paths::API_SOCKET.starts_with(paths::API_DIR));
         assert!(web().contains(&format!("User={}", paths::WEB_USER)));
-        assert!(agent().contains(&paths::agent_socket("%i").display().to_string()));
+        assert!(agent().contains(&format!(
+            "-a {}\n",
+            paths::agent_bind_socket("%i").display()
+        )));
+        assert!(
+            paths::agent_bind_socket("%i").starts_with(paths::agent_socket("%i").parent().unwrap())
+        );
     }
 }

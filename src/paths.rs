@@ -101,10 +101,22 @@ pub fn login_socket(key: &str) -> PathBuf {
         .join("tmux.sock")
 }
 
-/// Runtime directory of the agent unit (RuntimeDirectory=blackthorn-agent/%i).
+/// An agent's ssh-agent socket, in a folder of root's (the space's group
+/// may enter it), so the space cannot put another socket in its place for
+/// root to hand keys to. See keys::check_socket.
 pub fn agent_socket(key: &str) -> PathBuf {
     PathBuf::from("/run/blackthorn-agent")
         .join(key)
+        .join("agent.sock")
+}
+
+/// Where ssh-agent makes it, as the space's user: a folder that user owns
+/// (the agent unit's RuntimeDirectory=blackthorn-agent/%i/bind). Root moves
+/// it to `agent_socket`.
+pub fn agent_bind_socket(key: &str) -> PathBuf {
+    PathBuf::from("/run/blackthorn-agent")
+        .join(key)
+        .join("bind")
         .join("agent.sock")
 }
 

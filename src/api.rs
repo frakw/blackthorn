@@ -27,6 +27,7 @@ const MAX_FAILURES: u32 = 5;
 const LOCKOUT: u64 = 15 * 60;
 /// Files for chats come this way too (in base64).
 const MAX_REQUEST: u64 = 16 << 20;
+const NOT_LOGGED_IN: &str = "not logged in";
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Request {
@@ -555,6 +556,12 @@ impl Op {
         )
     }
 
+    /// What the journal keeps: changes and logins. Reads (pages polling
+    /// screens, feeds and lists) only when they fail.
+    fn worth_logging(&self) -> bool {
+        self.changes_state() || matches!(self, Op::Login { .. } | Op::PasskeyLogin { .. })
+    }
+
     /// Typing into a chat needs this browser's chat unlock.
     fn needs_chat_unlock(&self) -> bool {
         matches!(
@@ -811,7 +818,7 @@ pub fn serve() -> Result<()> {
 fn handle(conn: UnixStream, server: &Mutex<Server>) -> Result<()> {
     // Only the web user (and root) may talk to us; the socket mode already
     // says so, and the peer credentials double-check it.
-    let peer = peer_uid(&conn)?;
+    let peer = sys::peer_cred(&conn)?.uid;
     let web_uid = sys::lookup_user(paths::WEB_USER).map(|u| u.uid);
     if peer != 0 && Some(peer) != web_uid {
         bail!("refusing uid {peer}");
@@ -821,12 +828,15 @@ fn handle(conn: UnixStream, server: &Mutex<Server>) -> Result<()> {
     BufReader::new((&conn).take_limit(MAX_REQUEST)).read_line(&mut line)?;
     let resp = match serde_json::from_str::<Request>(&line) {
         Ok(req) => {
-            let op = req.op.name();
+            let (op, worth) = (req.op.name(), req.op.worth_logging());
             let client = req.client;
             let r = dispatch(req, server);
             let who = r.1.as_deref().unwrap_or("-");
             match &r.0 {
-                Ok(_) => eprintln!("api: {who} from {} {op}: ok", show(client)),
+                Ok(_) if worth => eprintln!("api: {who} from {} {op}: ok", show(client)),
+                Ok(_) => {}
+                // A page opened before logging in asks who is there.
+                Err(e) if !worth && e.to_string() == NOT_LOGGED_IN => {}
                 Err(e) => eprintln!(
                     "api: {who} from {} {op}: {}",
                     show(client),
@@ -865,30 +875,6 @@ trait TakeLimit: std::io::Read + Sized {
     }
 }
 impl<R: std::io::Read> TakeLimit for R {}
-
-fn peer_uid(conn: &UnixStream) -> Result<u32> {
-    use std::os::unix::io::AsRawFd;
-    let mut cred = libc::ucred {
-        pid: 0,
-        uid: u32::MAX,
-        gid: 0,
-    };
-    let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
-    // SAFETY: getsockopt fills a ucred of the size we pass.
-    let rc = unsafe {
-        libc::getsockopt(
-            conn.as_raw_fd(),
-            libc::SOL_SOCKET,
-            libc::SO_PEERCRED,
-            &mut cred as *mut _ as *mut libc::c_void,
-            &mut len,
-        )
-    };
-    if rc != 0 {
-        bail!("SO_PEERCRED failed");
-    }
-    Ok(cred.uid)
-}
 
 type Out = (Result<serde_json::Value>, Option<String>);
 
@@ -933,10 +919,10 @@ fn dispatch(req: Request, server: &Mutex<Server>) -> Out {
         let mut s = server.lock().expect("lock");
         s.expire(now);
         let Some(tok) = req.token.as_deref() else {
-            return (Err(anyhow::anyhow!("not logged in")), None);
+            return (Err(anyhow::anyhow!(NOT_LOGGED_IN)), None);
         };
         let Some(sess) = s.sessions.get_mut(&token_key(tok)) else {
-            return (Err(anyhow::anyhow!("not logged in")), None);
+            return (Err(anyhow::anyhow!(NOT_LOGGED_IN)), None);
         };
         if req.op.changes_state()
             && !req

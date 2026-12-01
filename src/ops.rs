@@ -1758,11 +1758,14 @@ pub fn space_screen(name: &str, agent: Option<&str>) -> Result<String> {
     if !sock.exists() {
         bail!("space {name} is not running");
     }
-    capture(&sock)
+    capture(&s.key, &sock)
 }
 
-fn capture(sock: &Path) -> Result<String> {
-    sys::output(
+/// The text on a tmux pane of the space with this key (its own server, or
+/// its sign-in's). As the space's user: see sys::command_as.
+fn capture(key: &str, sock: &Path) -> Result<String> {
+    sys::output_as(
+        &paths::unix_user(key),
         "tmux",
         &[
             "-S",
@@ -1794,27 +1797,42 @@ pub fn space_send(
     if !sock.exists() {
         bail!("space {name} is not running");
     }
-    send_keys(&sock, text, key, enter)
+    send_keys(&s.key, &sock, text, key, enter)
 }
 
-fn send_keys(sock: &Path, text: Option<&str>, key: Option<&str>, enter: bool) -> Result<()> {
+fn send_keys(
+    space: &str,
+    sock: &Path,
+    text: Option<&str>,
+    key: Option<&str>,
+    enter: bool,
+) -> Result<()> {
+    let user = paths::unix_user(space);
     let sock = sock.to_str().context("socket path")?;
     if let Some(t) = text {
         if t.len() > 4096 || t.chars().any(|c| c.is_control()) {
             bail!("text must be one line without control characters");
         }
         if !t.is_empty() {
-            sys::run("tmux", &["-S", sock, "send-keys", "-t", "main", "-l", t])?;
+            sys::run_as(
+                &user,
+                "tmux",
+                &["-S", sock, "send-keys", "-t", "main", "-l", t],
+            )?;
         }
     }
     if let Some(k) = key {
         if !SPECIAL_KEYS.contains(&k) {
             bail!("key {k:?} is not one of {}", SPECIAL_KEYS.join(", "));
         }
-        sys::run("tmux", &["-S", sock, "send-keys", "-t", "main", k])?;
+        sys::run_as(&user, "tmux", &["-S", sock, "send-keys", "-t", "main", k])?;
     }
     if enter {
-        sys::run("tmux", &["-S", sock, "send-keys", "-t", "main", "Enter"])?;
+        sys::run_as(
+            &user,
+            "tmux",
+            &["-S", sock, "send-keys", "-t", "main", "Enter"],
+        )?;
     }
     Ok(())
 }
@@ -1924,15 +1942,17 @@ pub fn chat_title(transcript: &str) -> Option<String> {
 
 /// A transcript's text; of a big one only the start (its first message)
 /// and the end (its latest name), which is where titles are.
-fn head_and_tail(path: &Path, len: u64) -> String {
+fn head_and_tail(path: &Path, len: u64, uid: u32) -> String {
     use std::io::{Read, Seek, SeekFrom};
     const PART: u64 = 1 << 20;
-    let Ok(mut f) = std::fs::File::open(path) else {
+    // The space's own file (listed as one, but it may have been swapped
+    // since), read no further than its listed length allows.
+    let Ok(mut f) = sys::open_own(path, uid) else {
         return String::new();
     };
     let mut buf = Vec::new();
     if len <= 4 * PART {
-        let _ = f.read_to_end(&mut buf);
+        let _ = (&mut f).take(4 * PART).read_to_end(&mut buf);
     } else {
         let _ = (&mut f).take(PART).read_to_end(&mut buf);
         buf.push(b'\n');
@@ -1990,6 +2010,7 @@ pub fn chat_list(name: &str) -> Result<Vec<Chat>> {
     let s = state.space(name)?;
     let r = claude_of(name, s)?;
     let main = main_conversation(s);
+    let uid = space_uid(&r.key)?;
     let windows = chat_windows(&r.key);
     let active = sys::unit_state(&paths::space_unit(&r.key)) == "active";
     let live = if active {
@@ -2007,7 +2028,7 @@ pub fn chat_list(name: &str) -> Result<Vec<Chat>> {
                 .duration_since(UNIX_EPOCH)
                 .ok()?
                 .as_secs();
-            let text = head_and_tail(&p, meta.len());
+            let text = head_and_tail(&p, meta.len(), uid);
             let main = main == Some(id.as_str());
             let window = windows.iter().any(|w| id.starts_with(w.as_str()));
             let running = active
@@ -2063,6 +2084,8 @@ fn recently_used(path: &Path) -> bool {
 /// its live processes (~/.claude/sessions/<pid>.json). None: no such list
 /// (an older Claude Code).
 fn live_chats(key: &str) -> Option<Vec<String>> {
+    use std::io::Read;
+    let uid = space_uid(key).ok()?;
     let dir = paths::space_home(key).join(".claude").join("sessions");
     let entries = std::fs::read_dir(dir).ok()?;
     let mut ids = Vec::new();
@@ -2078,10 +2101,12 @@ fn live_chats(key: &str) -> Option<Vec<String>> {
         if pid <= 1 || !Path::new(&format!("/proc/{pid}")).exists() {
             continue;
         }
-        if let Some(id) = std::fs::read_to_string(e.path())
-            .ok()
-            .and_then(|t| session_of(&t))
-        {
+        // The space writes these: a link to /dev/zero or a FIFO must not
+        // make root read forever.
+        let mut text = String::new();
+        let read = sys::open_own(&e.path(), uid)
+            .and_then(|f| Ok(f.take(64 * 1024).read_to_string(&mut text)?));
+        if let Some(id) = read.ok().and_then(|_| session_of(&text)) {
             ids.push(id);
         }
     }
@@ -2206,7 +2231,11 @@ fn close_window(key: &str, id: &str) -> Result<bool> {
     // Ctrl-C twice is how Claude Code is quit by hand; it then saves the
     // chat. The window goes when it exits.
     for _ in 0..2 {
-        let _ = sys::run("tmux", &["-S", sock, "send-keys", "-t", &target, "C-c"]);
+        let _ = sys::run_as(
+            &paths::unix_user(key),
+            "tmux",
+            &["-S", sock, "send-keys", "-t", &target, "C-c"],
+        );
         std::thread::sleep(Duration::from_millis(300));
     }
     for _ in 0..40 {
@@ -2215,7 +2244,11 @@ fn close_window(key: &str, id: &str) -> Result<bool> {
         }
         std::thread::sleep(Duration::from_millis(250));
     }
-    sys::run("tmux", &["-S", sock, "kill-window", "-t", &target])?;
+    sys::run_as(
+        &paths::unix_user(key),
+        "tmux",
+        &["-S", sock, "kill-window", "-t", &target],
+    )?;
     Ok(true)
 }
 
@@ -2225,7 +2258,8 @@ pub(crate) fn chat_windows(key: &str) -> Vec<String> {
     let Some(sock) = sock.to_str().filter(|_| sock.exists()) else {
         return Vec::new();
     };
-    sys::output(
+    sys::output_as(
+        &paths::unix_user(key),
         "tmux",
         &["-S", sock, "list-windows", "-F", "#{window_name}"],
     )
@@ -2304,7 +2338,7 @@ fn open_window(
     args.push("--remote-control");
     args.extend(prefix.iter().map(String::as_str));
     args.extend(l.args.iter().map(String::as_str));
-    sys::run("tmux", &args)?;
+    sys::run_as(&r.user(), "tmux", &args)?;
     Ok(ChatOpened {
         id,
         restarted: false,
@@ -2855,12 +2889,12 @@ pub fn login_start(name: &str, agent: Option<&str>) -> Result<LoginStarted> {
     }
     for _ in 0..60 {
         std::thread::sleep(Duration::from_millis(500));
-        let screen = capture(&sock).unwrap_or_default();
+        let screen = capture(&s.key, &sock).unwrap_or_default();
         if let Some(url) = find_login_url(&screen) {
             return Ok(LoginStarted { url, code: None });
         }
     }
-    let screen = capture(&sock).unwrap_or_default();
+    let screen = capture(&s.key, &sock).unwrap_or_default();
     login_cancel(&s.key);
     bail!("claude did not print a sign-in link:\n{}", screen.trim())
 }
@@ -2904,12 +2938,12 @@ fn codex_login_start(cfg: &Config, s: &Run) -> Result<LoginStarted> {
     let sock = login_session(s, &cfg.codex_bin, &["login", "--device-auth"])?;
     for _ in 0..60 {
         std::thread::sleep(Duration::from_millis(500));
-        let screen = capture(&sock).unwrap_or_default();
+        let screen = capture(&s.key, &sock).unwrap_or_default();
         if let Some(started) = find_device_code(&screen) {
             return Ok(started);
         }
     }
-    let screen = capture(&sock).unwrap_or_default();
+    let screen = capture(&s.key, &sock).unwrap_or_default();
     login_cancel(&s.key);
     bail!(
         "codex did not print a sign-in page and code (is device code sign-in turned on for \
@@ -3021,7 +3055,7 @@ pub fn login_finish(name: &str, agent: Option<&str>, code: &str) -> Result<()> {
         if code.is_empty() || code.len() > 512 || !code.chars().all(|c| c.is_ascii_graphic()) {
             bail!("that does not look like a sign-in code");
         }
-        send_keys(&sock, Some(code), None, true)?;
+        send_keys(&s.key, &sock, Some(code), None, true)?;
     }
     for _ in 0..60 {
         std::thread::sleep(Duration::from_millis(500));
@@ -3031,7 +3065,7 @@ pub fn login_finish(name: &str, agent: Option<&str>, code: &str) -> Result<()> {
             return Ok(());
         }
     }
-    let screen = capture(&sock).unwrap_or_default();
+    let screen = capture(&s.key, &sock).unwrap_or_default();
     bail!(
         "sign-in did not complete; {} says:\n{}",
         s.agent,
@@ -3043,11 +3077,9 @@ pub fn login_finish(name: &str, agent: Option<&str>, code: &str) -> Result<()> {
 pub fn login_cancel(key: &str) {
     let sock = paths::login_socket(key);
     if sock.exists() {
-        let _ = Command::new("tmux")
-            .arg("-S")
-            .arg(&sock)
-            .arg("kill-server")
-            .output();
+        if let Ok(mut c) = sys::command_as(&paths::unix_user(key), "tmux") {
+            let _ = c.arg("-S").arg(&sock).arg("kill-server").output();
+        }
     }
     if let Some(dir) = sock.parent() {
         let _ = std::fs::remove_dir_all(dir);

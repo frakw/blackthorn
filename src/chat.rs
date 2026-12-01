@@ -8,6 +8,7 @@
 
 use crate::ops::{chat_running, chat_windows, claude_of, find_chat, main_conversation};
 use crate::state::{Run, Space};
+use crate::sys::open_own;
 use crate::{ctx, paths, sys};
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -259,22 +260,6 @@ fn earlier(f: &mut std::fs::File, before: u64, key: &str, id: &str) -> Result<Fe
     })
 }
 
-/// Opens a file of the space's for reading: a real file it owns, not a
-/// link it planted.
-fn open_own(path: &Path, uid: u32) -> Result<std::fs::File> {
-    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
-    let f = std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)
-        .with_context(|| format!("opening {}", path.display()))?;
-    let m = f.metadata()?;
-    if !m.is_file() || m.uid() != uid {
-        bail!("{} is not the space's own file", path.display());
-    }
-    Ok(f)
-}
-
 fn clip(s: &str, max: usize) -> String {
     if s.len() <= max {
         return s.to_string();
@@ -513,12 +498,13 @@ fn target(s: &Space, r: &Run, id: &str) -> Option<String> {
         .map(|w| format!("chat-{w}"))
 }
 
+/// tmux on the space's server, as the space's user (see sys::command_as).
 fn tmux(r: &Run, args: &[&str]) -> Result<String> {
     let sock = paths::tmux_socket(&r.key);
     let sock = sock.to_str().context("socket path")?;
     let mut all = vec!["-S", sock];
     all.extend_from_slice(args);
-    sys::output("tmux", &all)
+    sys::output_as(&r.user(), "tmux", &all)
 }
 
 fn screen(s: &Space, r: &Run, id: &str, path: &Path) -> Screen {
@@ -661,7 +647,7 @@ pub fn send(name: &str, id: &str, text: &str, by: &str) -> Result<()> {
     let sock = paths::tmux_socket(&r.key);
     let sock = sock.to_str().context("socket path")?;
     let buffer = format!("bt-chat-{t}");
-    let mut child = Command::new("tmux")
+    let mut child = sys::command_as(&r.user(), "tmux")?
         .args(["-S", sock, "load-buffer", "-b", &buffer, "-"])
         .stdin(Stdio::piped())
         .spawn()
