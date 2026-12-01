@@ -40,15 +40,22 @@ pub fn output(prog: &str, args: &[&str]) -> Result<String> {
 
 /// A command that runs as `user` (with its own group alone), not root: for
 /// talking to what that user runs. A space's tmux server, say, can make its
-/// client write files (save-buffer from a hook); as root, anywhere.
+/// client write files (save-buffer from a hook); as root, anywhere. It may
+/// also never let its client finish, so the command is ended after
+/// AS_USER_SECS.
 pub fn command_as(user: &str, prog: &str) -> Result<Command> {
     use std::os::unix::process::CommandExt;
     let ids = lookup_user(user).with_context(|| format!("user {user} is missing"))?;
-    let mut c = Command::new(prog);
+    let mut c = Command::new("timeout");
     // Running as root, std drops the supplementary groups before setuid.
-    c.uid(ids.uid).gid(ids.gid).current_dir("/");
+    c.args(["-k", "2", AS_USER_SECS, prog])
+        .uid(ids.uid)
+        .gid(ids.gid)
+        .current_dir("/");
     Ok(c)
 }
+
+const AS_USER_SECS: &str = "20";
 
 /// `output`, as `user`.
 pub fn output_as(user: &str, prog: &str, args: &[&str]) -> Result<String> {

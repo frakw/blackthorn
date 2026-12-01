@@ -17,7 +17,7 @@ use crate::{ctx, paths, sys};
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
@@ -523,12 +523,34 @@ pub fn call(key: &str, req: Value, wait: Duration) -> Result<Value> {
     let mut line = req.to_string();
     line.push('\n');
     stream.write_all(line.as_bytes())?;
-    let mut reply = String::new();
-    BufReader::new(stream.take(MAX_REPLY))
-        .read_line(&mut reply)
-        .context("no answer from the space's Codex bridge")?;
+    // The bridge runs as the space's user: it gets `wait` for its whole
+    // answer, not for each byte of it.
+    let deadline = std::time::Instant::now() + wait;
+    let mut reply = Vec::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            bail!("no answer from the space's Codex bridge in time");
+        }
+        stream.set_read_timeout(Some(left))?;
+        let n = stream
+            .read(&mut buf)
+            .context("no answer from the space's Codex bridge")?;
+        if n == 0 {
+            break;
+        }
+        reply.extend_from_slice(&buf[..n]);
+        if reply.contains(&b'\n') {
+            break;
+        }
+        if reply.len() as u64 > MAX_REPLY {
+            bail!("the space's Codex bridge answered too much");
+        }
+    }
+    let line = reply.split(|b| *b == b'\n').next().unwrap_or_default();
     let v: Value =
-        serde_json::from_str(&reply).context("an answer from the bridge that is not JSON")?;
+        serde_json::from_slice(line).context("an answer from the bridge that is not JSON")?;
     if let Some(e) = v["error"].as_str() {
         bail!("{e}");
     }
