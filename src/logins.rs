@@ -528,8 +528,9 @@ if [ "$full" = 1 ]; then
       owner=$(stat -c %U "$d" 2>/dev/null || echo "?")
       if [ "$owner" = "$u" ]; then :
       elif [ "$owner" = UNKNOWN ] || ! id "$owner" >/dev/null 2>&1; then
-        chown -R "$u:$u" "$d"
-        echo "bt: $d was left by a removed space; it is $u's now"
+        # Not handed over by itself: a space renamed to the name of one
+        # removed (by someone who may only manage it) would get its files.
+        echo "bt: $d was left by a removed space; not given to $u (to give it, as root here: chown -R $u:$u $d)"
       else
         echo "bt: $d belongs to $owner; not given to $u"
       fi
@@ -559,11 +560,15 @@ if [ "$full" = 1 ]; then
     echo "bt: rootless docker: ready"
   else
     systemctl start "user@$uid.service" 2>/dev/null || true
-    if runuser -u "$u" -- env XDG_RUNTIME_DIR="/run/user/$uid" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" "$tool" install >"/tmp/bt-rootless-$k.log" 2>&1; then
+    # A file of its own (not a name in /tmp the space's login could have
+    # put a link at first).
+    log=$(mktemp)
+    if runuser -u "$u" -- env XDG_RUNTIME_DIR="/run/user/$uid" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" "$tool" install >"$log" 2>&1; then
       echo "bt: rootless docker: ready"
     else
-      echo "bt: rootless docker: failed ($(tail -n 1 "/tmp/bt-rootless-$k.log"))"
+      echo "bt: rootless docker: failed ($(tail -n 1 "$log"))"
     fi
+    rm -f "$log"
   fi
 fi
 echo "bt: done"

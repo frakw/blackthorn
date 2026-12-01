@@ -407,12 +407,16 @@ fn handle(host: &str, line: &str) -> Result<()> {
         Some("DONE") => {
             let id = f.next().unwrap_or("");
             let rc: Option<i32> = f.next().and_then(|x| x.parse().ok());
+            // Only the machine an ask is on may say how it went.
             let a = change(|s| {
-                s.asks.iter_mut().find(|x| x.id == id).map(|x| {
-                    x.state = "done".into();
-                    x.rc = rc;
-                    x.clone()
-                })
+                s.asks
+                    .iter_mut()
+                    .find(|x| x.id == id && x.host == host)
+                    .map(|x| {
+                        x.state = "done".into();
+                        x.rc = rc;
+                        x.clone()
+                    })
             })?;
             if let Some(a) = a {
                 let _ = crate::activity::record(
@@ -432,7 +436,11 @@ fn handle(host: &str, line: &str) -> Result<()> {
         Some("EXPIRED") => {
             let id = f.next().unwrap_or("");
             change(|s| {
-                if let Some(x) = s.asks.iter_mut().find(|x| x.id == id && x.waiting()) {
+                if let Some(x) = s
+                    .asks
+                    .iter_mut()
+                    .find(|x| x.id == id && x.host == host && x.waiting())
+                {
                     x.state = "expired".into();
                     x.decided = now();
                 }
