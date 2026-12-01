@@ -761,8 +761,8 @@ fn page_with(c: &Ctx, title: &str, body: &str, flash: &Flash, head: &str) -> Str
          <header class=\"top\"><div class=\"bar\"><a class=\"brand\" href=\"/\">{LOGO}blackthorn</a>\
          <span class=\"version\" title=\"blackthorn version\">v{VERSION}</span></div>{nav}</header>\
          <main>{fl}{body}</main></body></html>",
+        esc(title),
         if c.passkey { " data-passkey=\"1\"" } else { "" },
-        esc(title)
     )
 }
 
