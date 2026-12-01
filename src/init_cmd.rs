@@ -72,10 +72,18 @@ pub fn init(opts: InitOpts) -> Result<()> {
         sys::write_file(
             Path::new(paths::CONFIG_FILE),
             &Config::default_text(&listen),
-            0o644,
+            0o600,
             None,
         )?;
         println!("wrote {}", paths::CONFIG_FILE);
+    }
+    // Root's alone (before v0.22 anyone on the hub, spaces too, could read
+    // it: your devices' addresses, among other things).
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let p = Path::new(paths::CONFIG_FILE);
+        sys::chown(p, 0, 0)?;
+        std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o600))?;
     }
     let cfg = Config::load(Path::new(paths::CONFIG_FILE))?;
     // The certificate authority machines will trust (v0.18).

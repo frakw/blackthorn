@@ -175,7 +175,7 @@ pub fn https(how: Https) -> Result<()> {
     let new_text = doc.to_string();
     let parsed: crate::config::Config =
         toml::from_str(&new_text).context("the change would break config.toml")?;
-    sys::write_file(Path::new(paths::CONFIG_FILE), &new_text, 0o644, None)?;
+    sys::write_file(Path::new(paths::CONFIG_FILE), &new_text, 0o600, None)?;
     let _ = sys::systemctl(&["try-restart", units::WEB]);
     match name {
         None => println!(

@@ -3694,7 +3694,7 @@ pub fn config_set(
             paths::CONFIG_FILE
         );
     }
-    sys::write_file(Path::new(paths::CONFIG_FILE), &new_text, 0o644, None)?;
+    sys::write_file(Path::new(paths::CONFIG_FILE), &new_text, 0o600, None)?;
     apply::firewall_rules(&cfg, &ctx.state, ctx.now, true)?;
     apply::everything(&cfg, &ctx.state, ctx.now)?;
     if cfg.web.listen != ctx.cfg.web.listen {
