@@ -189,9 +189,11 @@ LockPersonality=yes
 # settings are not the space's to read.
 InaccessiblePaths=-/run/tailscale
 # Other users' processes (other spaces', root's, yours) and their command
-# lines are not the space's to see; nor is a /dev/shm shared with them.
+# lines are not the space's to see; nor is a /dev/shm shared with them
+# (PrivateDevices keeps the hub's /dev/shm: it gets a tmpfs of its own).
 ProtectProc=invisible
 PrivateDevices=yes
+TemporaryFileSystem=/dev/shm:mode=1777,nosuid,nodev,size=25%
 # Out of memory, the hub ends a space before anything of its own.
 OOMScoreAdjust=500
 
@@ -302,6 +304,7 @@ mod tests {
         for line in [
             "ProtectProc=invisible",
             "PrivateDevices=yes",
+            "TemporaryFileSystem=/dev/shm:mode=1777,nosuid,nodev,size=25%",
             "OOMScoreAdjust=500",
         ] {
             assert!(space().contains(&format!("{line}\n")), "{line}");
