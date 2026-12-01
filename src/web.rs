@@ -2922,8 +2922,8 @@ fn activity_card(c: &Ctx, s: &SpaceView) -> String {
     format!(
         "<section class=\"card\" id=\"activity\"><h2>Activity</h2><p class=\"hint\">The commands its chats ran, \
          newest first, copied every minute into a log on the hub that the space cannot change (all of it: \
-         <code>sudo thorn log {}</code>). Machines with a read-only login also keep their own record: \
-         <code>journalctl -t blackthorn</code> there.</p>{}</section>",
+         <code>sudo thorn log {}</code>). Machines with logins of each space's own also keep their own record, \
+         which only root there reads: <code>/var/log/blackthorn/commands.log</code>.</p>{}</section>",
         esc(&s.name),
         if rows.is_empty() {
             "<p>Nothing yet.</p>".to_string()
@@ -3716,7 +3716,7 @@ fn logins_card(c: &Ctx, h: &HostView) -> String {
             &format!(
                 "<p class=\"hint\">blackthorn logs in to {} as <b>{}</b> (root, or sudo without a password) and: \
                  installs sudo if missing, has sshd read the spaces' key lines from <code>/etc/ssh/blackthorn</code> \
-                 (only root writes there), installs the logger that writes every command to the system log, and \
+                 (only root writes there), installs the logger that records every command where only root reads it, and \
                  checks for rootless Docker. Then it makes each space's logins. Linux only. Or run it yourself as \
                  root there: <code>sudo thorn host setup {} --print</code>.</p>{}",
                 esc(&h.name),
@@ -3748,7 +3748,7 @@ fn logins_card(c: &Ctx, h: &HostView) -> String {
                  <code>/srv/&lt;space&gt;</code> and its own containers (root, when given, through sudo), and \
                  <b>bt-&lt;id&gt;-ro</b>, which reads logs and container status. blackthorn itself logs in as \
                  <b>{}</b>; no space gets that login.</p><p class=\"hint\">Set up {}. Rootless Docker: {}. \
-                 Every command the spaces run here is in its system log: <code>journalctl -t blackthorn</code>.</p>",
+                 Every command the spaces run here is recorded in <code>/var/log/blackthorn/commands.log</code>, which only root reads.</p>",
                 esc(&h.user),
                 when_utc(t),
                 if h.rootless_docker {

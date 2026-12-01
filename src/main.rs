@@ -720,8 +720,8 @@ enum HostCmd {
     /// Set a Linux machine up for logins of each space's own: bt-<id>, an
     /// ordinary user with /srv/<space> and its own containers (root, when
     /// given, through sudo), and bt-<id>-ro, which reads logs and runs
-    /// read-only Docker commands; every command they run goes to the
-    /// machine's system log. Done through blackthorn's login there (root,
+    /// read-only Docker commands; every command they run is recorded in
+    /// /var/log/blackthorn there, which only root reads. Done through blackthorn's login there (root,
     /// or sudo without a password); or --print the script to run there as
     /// root (it also lets blackthorn's key log in as root), then run this
     /// again with --verify. Machines reached as root are set up by

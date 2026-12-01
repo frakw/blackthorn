@@ -616,6 +616,26 @@ thorn access t1-dev read-only | grep -q "now logs in to t1 as read-only" && ok "
 [ "$(hub runuser -u "bt-$kd" -- ssh t1 id -un 2>/dev/null)" = "bt-$kd-ro" ] && ok "ssh t1 is now bt-$kd-ro" || fail "ro login: $(hub runuser -u "bt-$kd" -- ssh t1 id -un 2>&1)"
 hub runuser -u "bt-$kd" -- ssh t1 'ls /srv/t1-dev' >/dev/null 2>&1 && ok "read-only reads its folder" || fail "ro read /srv"
 if hub runuser -u "bt-$kd" -- ssh t1 'touch /srv/t1-dev/y' 2>/dev/null; then fail "read-only wrote to its folder"; else ok "but does not write it"; fi
+# What the spaces ran on t1 is recorded where only root reads it, and each
+# space sees its own only.
+rec=$(docker exec "$P-t1" cat /var/log/blackthorn/commands.log 2>&1)
+echo "$rec" | grep -q " bt-$k1 from [^ ]*: touch /srv/t1-main/x" && ok "t1 recorded what t1-main ran, under its login" || fail "commands.log: $rec"
+[ "$(docker exec "$P-t1" stat -c '%U %a' /var/log/blackthorn)" = "root 700" ] && ok "in a folder only root reads" || fail "log folder: $(docker exec "$P-t1" stat -c '%U %a' /var/log/blackthorn)"
+if hub runuser -u "bt-$k1" -- ssh t1 'cat /var/log/blackthorn/commands.log' >/dev/null 2>&1; then fail "a space read t1's record"; else ok "which a space cannot read"; fi
+docker exec "$P-t1" sh -c 'journalctl -t blackthorn --no-pager 2>/dev/null; cat /var/log/syslog /var/log/auth.log /var/log/messages 2>/dev/null' | grep -q "touch /srv/t1-main/x" && fail "the command is in t1's system log" || ok "nor is it in t1's system log"
+mine=$(hub runuser -u "bt-$k1" -- ssh t1 'sudo -n /usr/local/libexec/blackthorn-record --mine' 2>&1)
+echo "$mine" | grep -q "touch /srv/t1-main/x" && ok "t1-main lists its own commands there" || fail "--mine: $mine"
+echo "$mine" | grep -q " bt-$kd" && fail "t1-main sees t1-dev's commands: $mine" || ok "and not another space's"
+mine=$(hub runuser -u "bt-$kd" -- ssh t1 'sudo -n /usr/local/libexec/blackthorn-record --mine' 2>&1)
+echo "$mine" | grep -q "sudo -n id -u" && ok "t1-dev lists what it ran as its user login, from its read-only one" || fail "--mine of t1-dev: $mine"
+echo "$mine" | grep -q "touch /srv/t1-main/x" && fail "t1-dev sees t1-main's commands" || ok "and not t1-main's"
+slog=$(docker exec "$P-t1" cat /var/log/blackthorn/sudo.log 2>&1)
+echo "$slog" | grep -q "bt-$kd : .*COMMAND=.*id -u" && ok "what t1-dev ran with sudo is in sudo.log" || fail "sudo.log: $slog"
+if printf 'from 1.1.1.1: forged\n' | hub runuser -u "bt-$k1" -- ssh t1 'SUDO_USER=bt-other sudo -n /usr/local/libexec/blackthorn-record' 2>/dev/null; then
+  docker exec "$P-t1" grep -q " bt-other from 1.1.1.1: forged" /var/log/blackthorn/commands.log && fail "a space recorded a line under another name" || ok "a space records only under its own name"
+else
+  ok "a space records only under its own name"
+fi
 [ "$(hub systemctl is-active "blackthorn-space@$kd.service")" = active ] && ok "the space kept running through all that" || fail "t1-dev stopped"
 
 thorn new t1 --name t1-ro --access read-only --root no >/dev/null

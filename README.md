@@ -33,7 +33,7 @@ anything important.
 5. **See everything.** A web UI with a live map of machines and spaces,
    or the same from the command line. Every command a space runs
    is recorded on the hub, and on machines set up for logins of each
-   space's own, in their own system log too.
+   space's own, on the machine too, where only its root reads.
 
 ## How it works
 
@@ -181,8 +181,9 @@ from the first only when you say so (`--take`, or the checkbox on the
 web). Spaces with a user login there cannot touch each other's files, so
 root is the one way two spaces could change the same thing. Other chats of
 the same space can still be at work on a machine at once: each space's
-instructions tell its agent to look at what ran there lately
-(`journalctl -t blackthorn`) before changing the machine itself.
+instructions tell its agent to look at what its own space ran there lately
+(`sudo -n /usr/local/libexec/blackthorn-record --mine`) before changing
+the machine itself. What other spaces ran is not theirs to see.
 
 ## Web UI
 
@@ -212,7 +213,8 @@ The web UI is the everyday way to run blackthorn, on a laptop or a phone:
 - **Notifications** (on the Settings page): pushed to your phone through
   [ntfy](https://ntfy.sh) (ntfy.sh or your own server) when a managed
   machine tries to connect to the hub, a space fails or must sign in again,
-  a block or root time ends, or a new release is out.
+  a block or root time ends, the hub's disk is getting full (under 10%
+  free, and again under 3%), or a new release is out.
 - **Account**: rename it, change your password, or move to a new
   authenticator app; see where it is logged in (browser, system, address,
   last used) and end any of those logins.
@@ -426,8 +428,11 @@ logins of its own there. blackthorn logs in as the machine's own login
   take blackthorn's certificates (see *SSH certificates* below), both
   where only root writes, so no space can change its own lines;
 - puts a logger in front of every blackthorn key (`command=` in the key
-  line), so every command is in the machine's system log, under the
-  space's own user: `journalctl -t blackthorn`;
+  line), so every command is recorded, under the space's own user, in
+  `/var/log/blackthorn/commands.log`, which only root reads. Not in the
+  system log: every space's login reads that, and spaces must not see
+  what other spaces run. What spaces run with sudo goes to
+  `/var/log/blackthorn/sudo.log` for the same reason;
 - installs sudo if missing, and checks for rootless Docker (Debian and
   Ubuntu with Docker's packages for now).
 
@@ -451,7 +456,7 @@ Then each space gets, with keys of its own (`from="<hub>",restrict`):
   connections are cut, with what they ran as root); its chats go on. With
   a time, the machine also takes root back by itself, even if the hub
   cannot reach it then. What root did meanwhile (packages, configuration,
-  timers) stays: the system log has every command.
+  timers) stays: `/var/log/blackthorn` has every command.
 
 **Root on approval** is the careful way to give root: the space logs in
 as its user, and may use sudo for one program alone, `blackthorn-ask`. It

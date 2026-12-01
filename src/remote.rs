@@ -5,9 +5,10 @@
 //! `thorn host readonly NAME` gives a machine a second login that may only
 //! look: an unprivileged user (default "blackthorn") in the groups that read
 //! logs, with sudo for a short list of read-only Docker commands. Both of
-//! blackthorn's keys there get a forced command that writes every command to
-//! the machine's system log before running it, where a space cannot erase
-//! it (the read-only user cannot; the admin login is root and could).
+//! blackthorn's keys there get a forced command that records every command
+//! before running it, in a file only root reads or writes
+//! (`/var/log/blackthorn/commands.log`): a space can neither erase what it
+//! ran nor read what other spaces ran (the admin login is root and could).
 
 use crate::state::Host;
 use anyhow::{Context, Result};
@@ -15,15 +16,21 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
-/// The forced command: logs, then runs what was asked. SSH puts the
+/// The forced command: records, then runs what was asked. SSH puts the
 /// requested command in SSH_ORIGINAL_COMMAND; sftp arrives as the subsystem's
-/// program; no command is an interactive shell.
+/// program; no command is an interactive shell. Not in the system log: every
+/// space's login reads that (for the logs of the machine's services).
 pub const LOGGER: &str = r#"#!/bin/sh
-# Installed by blackthorn (thorn host readonly). Every SSH session with a
-# blackthorn key runs this first: it records the command in the system log
-# (tag "blackthorn": journalctl -t blackthorn), then runs it.
+# Installed by blackthorn (thorn host setup). Every SSH session with a
+# blackthorn key runs this first: it records the command, with who ran it,
+# in /var/log/blackthorn/commands.log (root's alone), then runs it.
 c=${SSH_ORIGINAL_COMMAND:-}
-logger -t blackthorn -p auth.notice -- "$(id -un) from ${SSH_CLIENT%% *}: ${c:-(interactive shell)}" 2>/dev/null || true
+line="from ${SSH_CLIENT%% *}: ${c:-(interactive shell)}"
+if [ "$(id -u)" = 0 ]; then
+  printf '%s\n' "$line" | /usr/local/libexec/blackthorn-record
+else
+  printf '%s\n' "$line" | sudo -n /usr/local/libexec/blackthorn-record
+fi 2>/dev/null || logger -t blackthorn -p auth.notice -- "$(id -un): a command could not be recorded" 2>/dev/null || true
 # A user's own services and rootless Docker (thorn host setup).
 r="/run/user/$(id -u)"
 [ -d "$r" ] && export XDG_RUNTIME_DIR="$r"
@@ -39,6 +46,44 @@ case $c in
 esac
 exec "${SHELL:-/bin/sh}" -c "$c"
 "#;
+
+/// What the forced command runs (through sudo, for any login) to record a
+/// command: the text on standard input; who ran it is sudo's word
+/// (SUDO_USER), not the text's. Four files of up to 16 MB. With `--mine`:
+/// the last commands of the caller's space (both its logins), so its chats
+/// see what each other ran there, and no other space's.
+pub const RECORD: &str = r#"#!/bin/sh
+# Installed by blackthorn (thorn host setup). Records a command run with one
+# of blackthorn's keys in /var/log/blackthorn/commands.log, which only root
+# reads: spaces do not see what other spaces ran. Any login may run it
+# through sudo; the text comes on standard input, and who ran it is sudo's
+# word, not the text's.
+#   sudo -n /usr/local/libexec/blackthorn-record --mine
+# lists the last 100 commands of your own space here.
+set -u
+umask 077
+[ "$(id -u)" = 0 ] || exit 1
+who=${SUDO_USER:-$(id -un)}
+d=/var/log/blackthorn
+f=$d/commands.log
+mkdir -p "$d" && chmod 700 "$d" || exit 1
+if [ "${1:-}" = --mine ]; then
+  me=${who%-ro}
+  cat "$f.1" "$f" 2>/dev/null | awk -v a="$me" -v b="$me-ro" '$2 == a || $2 == b' | tail -n 100
+  exit 0
+fi
+text=$(head -c 2048 | tr '[:cntrl:]' ' ')
+if [ -f "$f" ] && [ "$(wc -c <"$f")" -gt 16000000 ]; then
+  mv -f "$f.2" "$f.3" 2>/dev/null
+  mv -f "$f.1" "$f.2" 2>/dev/null
+  mv -f "$f" "$f.1"
+fi
+printf '%s %s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$who" "$text" >>"$f"
+"#;
+
+/// Where a machine keeps what blackthorn's logins ran, root's alone:
+/// commands.log (each SSH command) and sudo.log (what spaces ran with sudo).
+pub const LOG_DIR: &str = "/var/log/blackthorn";
 
 /// The Docker commands the read-only login may run with sudo. Each only
 /// reads. Left out on purpose, because they amount to root or reveal

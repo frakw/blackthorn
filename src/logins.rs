@@ -6,7 +6,8 @@
 //! a user with sudo without a password. The spaces never get that login.
 //! Their keys live where they cannot change them, in /etc/ssh/blackthorn
 //! (sshd's AuthorizedKeysFile), each with blackthorn's logger as forced
-//! command, so the machine's system log names the space of every command.
+//! command, so the machine records every command with its space, where
+//! only root reads (`remote::RECORD`).
 //!
 //! Work that fails because the machine cannot be reached is kept in the
 //! machine's `pending` list and retried every minute by the tick.
@@ -37,8 +38,9 @@ pub const ASK: &str = "/usr/local/bin/blackthorn-ask";
 pub const ASK_SPOOL: &str = "/var/lib/blackthorn-ask";
 
 /// The version of the setup a machine gets; machines with an older one are
-/// set up again (2: blackthorn-ask; 4: no docker top for read-only logins).
-pub const SETUP_VERSION: u32 = 4;
+/// set up again (2: blackthorn-ask; 4: no docker top for read-only logins;
+/// 5: commands recorded where only root reads them, not the system log).
+pub const SETUP_VERSION: u32 = 5;
 
 /// blackthorn-ask. Every removal names the spool's full path, so an empty
 /// id cannot widen it.
@@ -265,8 +267,15 @@ manage_line={manage_line}
 add_root={add_root}
 [ "$(uname -s)" = Linux ] || {{ echo "only Linux machines get logins of each space's own for now" >&2; exit 1; }}
 
-# 1. The logger every blackthorn key runs first.
-mkdir -p /usr/local/libexec
+# 1. The logger every blackthorn key runs first, and where it records:
+# root's alone (every space's login reads the system log).
+mkdir -p /usr/local/libexec {log_dir}
+chown root:root {log_dir}
+chmod 700 {log_dir}
+cat >{record}.tmp <<'BLACKTHORN_RECORD'
+{record_text}BLACKTHORN_RECORD
+chmod 755 {record}.tmp
+mv -f {record}.tmp {record}
 cat >{logger}.tmp <<'BLACKTHORN_LOGGER'
 {logger_text}BLACKTHORN_LOGGER
 chmod 755 {logger}.tmp
@@ -300,6 +309,10 @@ sudoers blackthorn <<EOF
 # the spaces' read-only logins.
 Cmnd_Alias BLACKTHORN_READ = {docker}
 Cmnd_Alias BLACKTHORN_RREAD = {rdocker_cmds}
+# Every login records its commands, where only root reads them.
+Cmnd_Alias BLACKTHORN_RECORD = {record} "", {record} --mine
+Defaults!BLACKTHORN_RECORD !requiretty, !syslog, !use_pty
+ALL ALL=(root) NOPASSWD: BLACKTHORN_RECORD
 {legacy_rule}EOF
 echo "bt: sudo rules"
 
@@ -422,6 +435,9 @@ echo "bt: done"
         add_root = if s.add_root { 1 } else { 0 },
         logger = paths::REMOTE_LOGGER,
         logger_text = remote::LOGGER,
+        record = paths::REMOTE_RECORD,
+        record_text = remote::RECORD,
+        log_dir = remote::LOG_DIR,
         rdocker = RDOCKER,
         rdocker_text = RDOCKER_TEXT,
         ask = ASK,
@@ -538,13 +554,20 @@ if [ "$full" = 1 ]; then
   fi
   if sd loginctl; then loginctl enable-linger "$u" 2>/dev/null || true; fi
   rule="$ro ALL=($u) NOPASSWD: BLACKTHORN_RREAD"
+  ulog="Defaults:$u logfile={log_dir}/sudo.log, loglinelen=0, !syslog"
 else
   rule=""
+  ulog=""
 fi
+mkdir -p {log_dir}
+chmod 700 {log_dir}
 sudoers "bt-$k-ro" <<EOF
 # Installed by blackthorn: what the read-only login of space $k may run
-# with sudo. Only reading.
+# with sudo. Only reading. What the space's logins run with sudo goes to
+# {log_dir}/sudo.log, not the system log other spaces read.
 Defaults:$ro !requiretty, !lecture
+Defaults:$ro logfile={log_dir}/sudo.log, loglinelen=0, !syslog
+$ulog
 $ro ALL=(root) NOPASSWD: BLACKTHORN_READ
 $rule
 EOF
@@ -581,6 +604,7 @@ echo "bt: done"
         ca = if a.ca { 1 } else { 0 },
         keys = paths::REMOTE_KEYS_DIR,
         principals = crate::ca::REMOTE_PRINCIPALS,
+        log_dir = remote::LOG_DIR,
     ))
 }
 
@@ -1411,6 +1435,16 @@ mod tests {
         );
         assert!(s.contains("blackthorn ALL=(root) NOPASSWD: BLACKTHORN_READ"));
         assert!(s.contains(
+            "Cmnd_Alias BLACKTHORN_RECORD = /usr/local/libexec/blackthorn-record \"\", \
+             /usr/local/libexec/blackthorn-record --mine\n"
+        ));
+        assert!(s.contains("ALL ALL=(root) NOPASSWD: BLACKTHORN_RECORD\n"));
+        assert!(
+            s.find("BLACKTHORN_RECORD\n").unwrap() < s.find("BLACKTHORN_LOGGER\n").unwrap(),
+            "the logger runs once in the setup, and needs what records"
+        );
+        assert!(s.contains("chmod 700 /var/log/blackthorn\n"));
+        assert!(s.contains(
             "AuthorizedKeysFile .ssh/authorized_keys .ssh/authorized_keys2 /etc/ssh/blackthorn/%u"
         ));
         assert!(s.contains("echo \"bt: done\""));
@@ -1440,6 +1474,12 @@ mod tests {
         assert!(a.contains("k='a1b2c3d4'"));
         assert!(a.contains("srv='fig-claude'"));
         assert!(a.contains("$ro ALL=(root) NOPASSWD: BLACKTHORN_READ"));
+        assert!(a.contains(
+            "Defaults:$ro logfile=/var/log/blackthorn/sudo.log, loglinelen=0, !syslog\n"
+        ));
+        assert!(a.contains(
+            "ulog=\"Defaults:$u logfile=/var/log/blackthorn/sudo.log, loglinelen=0, !syslog\"\n"
+        ));
         assert!(a.contains("chmod 2750 \"$d\""));
         assert!(!a.contains("NOPASSWD: ALL"), "no root here");
         let r = root_script("a1b2c3d4", Some(3600), false).unwrap();

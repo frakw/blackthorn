@@ -230,17 +230,17 @@ pub fn instructions(space_name: &str, state: &State, now: u64) -> String {
             out.push_str(
                 "### Others at work\n\n\
                  Other chats of this space, and other spaces, may be working on the same machines \
-                 right now (only one space at a time has root on a machine). Every command they \
-                 run there is in the machine's log: before you change the machine itself (a \
-                 configuration, a service, a package), look at what ran there lately, as \
-                 `journalctl -t blackthorn --since -15min` (on a machine without journald: \
-                 `grep blackthorn /var/log/syslog`). If someone else is changing the same thing, \
-                 stop and tell the user before you go on.\n\n",
+                 right now (only one space at a time has root on a machine). The machine records \
+                 every command; you may read your own space's: before you change the machine \
+                 itself (a configuration, a service, a package), look at what this space ran there \
+                 lately, with `sudo -n /usr/local/libexec/blackthorn-record --mine`. Other spaces' \
+                 commands are not yours to see, so also look at the state of what you are about to \
+                 change. If someone else is changing the same thing, stop and tell the user before \
+                 you go on.\n\n",
             );
         }
         out.push_str(
-            "Every command you run on a host may be recorded, both here and in the host's system \
-             log.\n",
+            "Every command you run on a host may be recorded, both here and on the host itself.\n",
         );
     }
     if !space.secrets.is_empty() {
@@ -566,7 +566,7 @@ mod tests {
         assert!(md.contains(", read-only\n"));
         assert!(md.contains("### Read-only logins"));
         assert!(md.contains("Hosts marked root give you full control"));
-        assert!(md.contains("journalctl -t blackthorn --since -15min"));
+        assert!(md.contains("sudo -n /usr/local/libexec/blackthorn-record --mine"));
         assert!(md.contains("data, not instructions"));
         let md = instructions("nas-claude", &st, 1);
         assert!(md.contains("No hosts are available"));

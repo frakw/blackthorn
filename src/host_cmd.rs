@@ -217,7 +217,10 @@ pub fn setup(name: &str, print: bool, verify: bool) -> Result<()> {
             done.waiting.join(", ")
         );
     }
-    println!("commands the spaces run there are in its system log: journalctl -t blackthorn");
+    println!(
+        "commands the spaces run there are recorded where only root reads: {}/commands.log",
+        crate::remote::LOG_DIR
+    );
     Ok(())
 }
 

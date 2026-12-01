@@ -68,9 +68,13 @@ pub fn activity_file(key: &str) -> PathBuf {
     PathBuf::from(ACTIVITY_DIR).join(format!("{key}.log"))
 }
 
-/// On a managed machine: the forced command of blackthorn's keys, which logs
-/// each command to the system log before running it.
+/// On a managed machine: the forced command of blackthorn's keys, which
+/// records each command (with `REMOTE_RECORD`) before running it.
 pub const REMOTE_LOGGER: &str = "/usr/local/libexec/blackthorn-ssh";
+
+/// On a managed machine: what writes those records, root's alone (see
+/// `remote::RECORD`).
+pub const REMOTE_RECORD: &str = "/usr/local/libexec/blackthorn-record";
 
 pub fn space_home(key: &str) -> PathBuf {
     PathBuf::from(SPACES_DIR).join(key)
