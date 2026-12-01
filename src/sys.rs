@@ -404,6 +404,33 @@ pub fn disk_space(path: &Path) -> Option<(u64, u64)> {
     Some((avail.saturating_mul(unit), blocks.saturating_mul(unit)))
 }
 
+/// Characters that hide or reorder what is shown: controls (but newlines
+/// and tabs), zero-width ones and bidirectional overrides.
+pub fn hides_text(c: char) -> bool {
+    (c.is_control() && c != '\n' && c != '\t')
+        || matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}')
+}
+
+/// Text a space wrote (its chats, their titles, its screen), made safe to
+/// print on root's terminal: what `hides_text` shows as an escape
+/// (`\u{1b}`), so the text cannot move the cursor, erase lines (of the
+/// record it is in), set the title or the clipboard, or look other than it
+/// is.
+pub fn for_terminal(s: &str) -> std::borrow::Cow<'_, str> {
+    if !s.chars().any(hides_text) {
+        return std::borrow::Cow::Borrowed(s);
+    }
+    let mut out = String::with_capacity(s.len() + 16);
+    for c in s.chars() {
+        if hides_text(c) {
+            out.extend(c.escape_unicode());
+        } else {
+            out.push(c);
+        }
+    }
+    std::borrow::Cow::Owned(out)
+}
+
 pub fn hostname() -> String {
     std::fs::read_to_string("/etc/hostname")
         .map(|s| s.trim().to_string())
@@ -500,5 +527,22 @@ mod write_tests {
             .unwrap()
             .file_type()
             .is_symlink());
+    }
+}
+
+#[cfg(test)]
+mod terminal_tests {
+    use super::for_terminal;
+
+    #[test]
+    fn a_space_cannot_steer_roots_terminal() {
+        assert_eq!(for_terminal("ls -l\n\tdone"), "ls -l\n\tdone");
+        let t = for_terminal("rm -rf /srv/x\x1b[1A\x1b[2K\rls\u{202e}cba\x1b]52;c;ZWNobw==\x07");
+        assert!(!t.chars().any(super::hides_text), "{t}");
+        assert_eq!(
+            t,
+            "rm -rf /srv/x\\u{1b}[1A\\u{1b}[2K\\u{d}ls\\u{202e}cba\\u{1b}]52;c;ZWNobw==\\u{7}"
+        );
+        assert_eq!(for_terminal("\u{9b}31m"), "\\u{9b}31m", "C1 controls too");
     }
 }

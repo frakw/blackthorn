@@ -198,7 +198,7 @@ pub fn attach(name: &str, agent: Option<&str>) -> Result<()> {
 }
 
 pub fn screen(name: &str, agent: Option<&str>) -> Result<()> {
-    print!("{}", ops::space_screen(name, agent)?);
+    print!("{}", sys::for_terminal(&ops::space_screen(name, agent)?));
     Ok(())
 }
 
@@ -361,7 +361,7 @@ pub fn chat_ls(space: &str) -> Result<()> {
             "{}  {:>8} ago  {}{}",
             &c.id[..8],
             ago(now.saturating_sub(c.modified)),
-            c.title,
+            sys::for_terminal(&c.title),
             if c.main {
                 "  (the space's conversation)"
             } else if c.window {
@@ -391,21 +391,23 @@ pub fn log(space: &str, n: usize) -> Result<()> {
         println!("no commands recorded for {space} yet");
         return Ok(());
     }
+    // The chats wrote these: nothing in them may steer the terminal.
+    let t = |s: &str| sys::for_terminal(s).into_owned();
     for e in v.iter().rev() {
         let when = ops::rfc3339(e.t);
+        let chat = t(&e.chat);
         if !e.msg.is_empty() {
             println!(
-                "{when}  {}  {} sent: {}",
-                e.chat,
-                e.by,
-                e.msg.replace('\n', "\n    ")
+                "{when}  {chat}  {} sent: {}",
+                t(&e.by),
+                t(&e.msg).replace('\n', "\n    ")
             );
         } else if !e.by.is_empty() {
-            println!("{when}  {}  {}: {}", e.chat, e.by, e.note);
+            println!("{when}  {chat}  {}: {}", t(&e.by), t(&e.note));
         } else if e.note.is_empty() {
-            println!("{when}  {}  {}", e.chat, e.cmd.replace('\n', "\n    "));
+            println!("{when}  {chat}  {}", t(&e.cmd).replace('\n', "\n    "));
         } else {
-            println!("{when}  {}  NOTE: {}", e.chat, e.note);
+            println!("{when}  {chat}  NOTE: {}", t(&e.note));
         }
     }
     Ok(())
@@ -629,7 +631,7 @@ pub fn codex_chats(space: &str) -> Result<()> {
             "{}  {:>8} ago  {}{}",
             c.id,
             ago(now.saturating_sub(c.updated)),
-            c.title,
+            sys::for_terminal(&c.title),
             if state.is_empty() {
                 String::new()
             } else {
@@ -643,13 +645,22 @@ pub fn codex_chats(space: &str) -> Result<()> {
 pub fn codex_show(space: &str, chat: &str, turns: u32) -> Result<()> {
     let id = codex_chat(space, chat)?;
     let f = crate::codex::feed(space, &id, 0, turns)?;
-    println!("# {}", f.title);
+    // Codex and the space wrote all of it: printed once it is safe for the
+    // terminal.
+    use std::fmt::Write as _;
+    let mut out = String::new();
+    macro_rules! p {
+        ($($a:tt)*) => {{
+            let _ = writeln!(out, $($a)*);
+        }};
+    }
+    p!("# {}", f.title);
     if f.more {
-        println!("(earlier turns left out: --turns N for more)");
+        p!("(earlier turns left out: --turns N for more)");
     }
     for it in &f.items {
         match it.kind.as_str() {
-            "user" => println!(
+            "user" => p!(
                 "\n> {}{}{}",
                 it.text.replace('\n', "\n> "),
                 if it.files.is_empty() {
@@ -662,26 +673,29 @@ pub fn codex_show(space: &str, chat: &str, turns: u32) -> Result<()> {
                     .map(|b| format!("\n  (sent by {b})"))
                     .unwrap_or_default()
             ),
-            "agent" | "plan" => println!("\n{}", it.text),
+            "agent" | "plan" => p!("\n{}", it.text),
             "command" => {
                 let exit = it.exit.map(|e| format!(" (exit {e})")).unwrap_or_default();
-                println!("\n$ {}{exit}", it.text);
+                p!("\n$ {}{exit}", it.text);
             }
-            "files" => println!("\nchanged files:\n{}", it.text),
+            "files" => p!("\nchanged files:\n{}", it.text),
             "reasoning" => {}
-            _ => println!("\n[{}] {}", it.kind, it.text),
+            _ => p!("\n[{}] {}", it.kind, it.text),
         }
     }
     for a in &f.asks {
-        println!(
+        p!(
             "\nCodex asks ({}), number {}:\n{}\n{}",
-            a.kind, a.key, a.text, a.detail
+            a.kind,
+            a.key,
+            a.text,
+            a.detail
         );
         for q in &a.questions {
             let opts: Vec<&str> = q.options.iter().map(|(l, _)| l.as_str()).collect();
-            println!("  {}: {} [{}]", q.id, q.question, opts.join(" / "));
+            p!("  {}: {} [{}]", q.id, q.question, opts.join(" / "));
         }
-        println!(
+        p!(
             "answer: sudo thorn codex answer {space} {} {} accept|session|decline|cancel",
             &id[..8],
             a.key
@@ -689,11 +703,12 @@ pub fn codex_show(space: &str, chat: &str, turns: u32) -> Result<()> {
     }
     let state = crate::codex::state_label(&f.state);
     if !state.is_empty() {
-        println!("\n({state})");
+        p!("\n({state})");
     }
     if !f.notice.is_empty() {
-        println!("\n{}", f.notice);
+        p!("\n{}", f.notice);
     }
+    print!("{}", sys::for_terminal(&out));
     Ok(())
 }
 

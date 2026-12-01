@@ -143,10 +143,7 @@ pub fn flags(cmd: &str, input: &[u8]) -> Vec<String> {
     }
     // Characters that hide or reorder what is shown: what you read is not
     // what runs.
-    let hidden = |c: char| {
-        (c.is_control() && c != '\n' && c != '\t')
-            || matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}')
-    };
+    let hidden = crate::sys::hides_text;
     if cmd.chars().any(hidden) || std::str::from_utf8(input).is_ok_and(|i| i.chars().any(hidden)) {
         f.push(
             "has characters that hide or reorder text, so what runs is not what you read".into(),
