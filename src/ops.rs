@@ -1862,8 +1862,13 @@ pub struct Chat {
 
 /// Transcripts: ~/.claude/projects/<dir>/<uuid>.jsonl, real files and
 /// directories only (the space user owns these; root never follows a link
-/// it may have planted).
+/// it may have planted), and the space's own: if ~/.claude were a link to
+/// another space's, that space's chats are not this one's.
 pub(crate) fn chat_files(key: &str) -> Vec<(String, PathBuf)> {
+    use std::os::unix::fs::MetadataExt;
+    let Ok(uid) = space_uid(key) else {
+        return Vec::new();
+    };
     let projects = paths::space_home(key).join(".claude/projects");
     let Ok(dirs) = std::fs::read_dir(projects) else {
         return Vec::new();
@@ -1879,6 +1884,7 @@ pub(crate) fn chat_files(key: &str) -> Vec<(String, PathBuf)> {
         for f in files.flatten() {
             let p = f.path();
             if !f.file_type().is_ok_and(|t| t.is_file())
+                || !f.metadata().is_ok_and(|m| m.uid() == uid)
                 || !p.extension().is_some_and(|e| e == "jsonl")
             {
                 continue;

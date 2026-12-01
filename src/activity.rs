@@ -103,6 +103,9 @@ fn copy_all(state: &State) -> Result<()> {
     {
         let space_name = space_name.to_string();
         let codex = r.agent == CODEX;
+        let Ok(uid) = crate::ops::space_uid(&r.key) else {
+            continue;
+        };
         let files = if codex {
             codex_files(&r.key)
         } else {
@@ -112,7 +115,7 @@ fn copy_all(state: &State) -> Result<()> {
         for (id, path) in files {
             let key = path.display().to_string();
             let from = seen.offsets.get(&key).copied().unwrap_or(0);
-            match read_from(&path, from) {
+            match read_from(&path, from, uid) {
                 Ok((text, to, shrank)) => {
                     let chat = id[..8.min(id.len())].to_string();
                     if shrank {
@@ -164,16 +167,9 @@ fn copy_all(state: &State) -> Result<()> {
 
 /// The complete lines after `from`, the offset after them, and whether the
 /// file got shorter than `from` (then it is read from the start).
-fn read_from(path: &Path, from: u64) -> Result<(String, u64, bool)> {
-    use std::os::unix::fs::OpenOptionsExt;
-    let mut f = std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)?;
+fn read_from(path: &Path, from: u64, uid: u32) -> Result<(String, u64, bool)> {
+    let mut f = crate::sys::open_own(path, uid)?;
     let meta = f.metadata()?;
-    if !meta.is_file() {
-        anyhow::bail!("not a file");
-    }
     let len = meta.len();
     let (start, shrank) = if len < from { (0, true) } else { (from, false) };
     if len == start {
@@ -239,9 +235,11 @@ pub fn commands(text: &str, chat: &str) -> Vec<Entry> {
 /// ~/.codex/sessions/YYYY/MM/DD/rollout-<time>-<thread id>.jsonl, with the
 /// thread id. Compressed ones (.jsonl.zst, made of old sessions) are not
 /// read: they were read while they were written. Symbolic links are not
-/// followed.
+/// followed, and only the space's own files are listed: if ~/.codex were a
+/// link to another space's, that space's files are not this one's.
 pub fn codex_files(key: &str) -> Vec<(String, std::path::PathBuf)> {
-    fn walk(dir: &Path, depth: u32, out: &mut Vec<(String, std::path::PathBuf)>) {
+    use std::os::unix::fs::MetadataExt;
+    fn walk(dir: &Path, depth: u32, uid: u32, out: &mut Vec<(String, std::path::PathBuf)>) {
         let Ok(entries) = std::fs::read_dir(dir) else {
             return;
         };
@@ -249,8 +247,8 @@ pub fn codex_files(key: &str) -> Vec<(String, std::path::PathBuf)> {
             let Ok(t) = e.file_type() else { continue };
             let p = e.path();
             if t.is_dir() && depth < 3 {
-                walk(&p, depth + 1, out);
-            } else if t.is_file() {
+                walk(&p, depth + 1, uid, out);
+            } else if t.is_file() && e.metadata().is_ok_and(|m| m.uid() == uid) {
                 if let Some(id) = p
                     .file_name()
                     .and_then(|n| n.to_str())
@@ -261,8 +259,16 @@ pub fn codex_files(key: &str) -> Vec<(String, std::path::PathBuf)> {
             }
         }
     }
+    let Ok(uid) = crate::ops::space_uid(key) else {
+        return Vec::new();
+    };
     let mut out = Vec::new();
-    walk(&paths::space_home(key).join(".codex/sessions"), 0, &mut out);
+    walk(
+        &paths::space_home(key).join(".codex/sessions"),
+        0,
+        uid,
+        &mut out,
+    );
     out
 }
 
@@ -500,17 +506,25 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("t.jsonl");
         std::fs::write(&p, "one\ntwo\npart").unwrap();
-        let (text, to, shrank) = read_from(&p, 0).unwrap();
+        let me = {
+            use std::os::unix::fs::MetadataExt;
+            std::fs::metadata(&p).unwrap().uid()
+        };
+        assert!(
+            read_from(&p, 0, me + 1).is_err(),
+            "only the space's own files"
+        );
+        let (text, to, shrank) = read_from(&p, 0, me).unwrap();
         assert_eq!((text.as_str(), to, shrank), ("one\ntwo\n", 8, false));
         std::fs::write(&p, "one\ntwo\npartial\n").unwrap();
-        let (text, to, _) = read_from(&p, 8).unwrap();
+        let (text, to, _) = read_from(&p, 8, me).unwrap();
         assert_eq!((text.as_str(), to), ("partial\n", 16));
         std::fs::write(&p, "new\n").unwrap();
-        let (text, to, shrank) = read_from(&p, 16).unwrap();
+        let (text, to, shrank) = read_from(&p, 16, me).unwrap();
         assert_eq!((text.as_str(), to, shrank), ("new\n", 4, true));
         let link = dir.path().join("link.jsonl");
         std::os::unix::fs::symlink(&p, &link).unwrap();
-        assert!(read_from(&link, 0).is_err(), "links are not followed");
+        assert!(read_from(&link, 0, me).is_err(), "links are not followed");
     }
 
     #[test]

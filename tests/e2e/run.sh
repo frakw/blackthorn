@@ -997,6 +997,21 @@ hub rm -f "$s/$pid.json"
 hub runuser -u "bt-$k1" -- ln -s /dev/zero "$s/$pid.json"
 hub timeout 20 /usr/local/bin/thorn chat ls t1-main >/dev/null 2>&1 && ok "nor a link to /dev/zero" || fail "chat ls read /dev/zero"
 hub rm -f "$s/$pid.json"
+# ~/.claude/projects made a link to another space's: not this space's chats.
+ko=$(key_of t1-ro)
+d2="/var/lib/blackthorn/spaces/$ko/.claude/projects/-x"
+hubi runuser -u "bt-$ko" -- sh -c "mkdir -p '$d2' && cat > '$d2/7c3e2f1a-1111-4222-8333-444455556666.jsonl'" <<'JSONL'
+{"type":"user","message":{"role":"user","content":"the other space plans"}}
+{"type":"assistant","timestamp":"2026-11-20T08:01:05.120Z","message":{"content":[{"type":"tool_use","id":"o1","name":"Bash","input":{"command":"echo other-space-cmd"}}]}}
+JSONL
+hub runuser -u "bt-$k1" -- mv "$h/.claude/projects" "$h/.claude/projects-was"
+hub runuser -u "bt-$k1" -- ln -s "/var/lib/blackthorn/spaces/$ko/.claude/projects" "$h/.claude/projects"
+thorn chat ls t1-main | grep -q "7c3e2f1a\|other space plans" && fail "another space's chats listed as this one's: $(thorn chat ls t1-main)" || ok "another space's chats are not listed through a link"
+thorn _tick >/dev/null 2>&1 || true
+thorn log t1-main 2>/dev/null | grep -q "other-space-cmd" && fail "another space's commands in this one's log" || ok "nor read into its log"
+hub rm "$h/.claude/projects"
+hub runuser -u "bt-$k1" -- mv "$h/.claude/projects-was" "$h/.claude/projects"
+hub rm -rf "$d2"
 # ~/.ssh made a link to a folder of root's: apply writes nothing there.
 hub sh -c 'rm -rf /root/victim && mkdir -m 700 /root/victim'
 hub runuser -u "bt-$k1" -- mv "$h/.ssh" "$h/.ssh-was" && ok "(the space moved its ~/.ssh aside)" || fail "moving ~/.ssh"
