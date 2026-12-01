@@ -201,6 +201,29 @@ pub enum Op {
         name: String,
         id: String,
     },
+    /// Remote Control of a Codex space: on, connected, and its name in the
+    /// Codex app.
+    CodexRemote {
+        name: String,
+    },
+    /// Turns it on or off (the space restarts).
+    CodexRemoteSet {
+        name: String,
+        on: bool,
+    },
+    /// A code to pair a device's Codex app with the space.
+    CodexPair {
+        name: String,
+        code: String,
+    },
+    /// The devices paired with it.
+    CodexDevices {
+        name: String,
+    },
+    CodexUnpair {
+        name: String,
+        device: String,
+    },
     SpaceNew {
         space: NewSpace,
     },
@@ -544,6 +567,8 @@ impl Op {
                 | Op::CodexChats { .. }
                 | Op::CodexFeed { .. }
                 | Op::CodexModels { .. }
+                | Op::CodexRemote { .. }
+                | Op::CodexDevices { .. }
                 | Op::SpaceScreen { .. }
                 | Op::HostPubkey { .. }
                 | Op::ConfigShow
@@ -597,6 +622,7 @@ impl Op {
             | Op::ConfigSet { code, .. }
             | Op::Update { code, .. }
             | Op::CodexInstall { code }
+            | Op::CodexPair { code, .. }
             | Op::CaRecovery { code, .. }
             | Op::HostDropKey { code, .. }
             | Op::SecretSet { code, .. }
@@ -1081,6 +1107,7 @@ fn need(op: &Op) -> Need {
         | Op::CodexChats { name }
         | Op::CodexFeed { name, .. }
         | Op::CodexModels { name }
+        | Op::CodexRemote { name }
         | Op::Activity { name, .. } => one(name, View),
         Op::ChatSend { name, .. }
         | Op::ChatKey { name, .. }
@@ -1113,6 +1140,10 @@ fn need(op: &Op) -> Need {
         | Op::AgentRm { name, .. }
         | Op::SpaceRoot { name, .. }
         | Op::SpaceRemote { name, .. }
+        | Op::CodexRemoteSet { name, .. }
+        | Op::CodexPair { name, .. }
+        | Op::CodexDevices { name }
+        | Op::CodexUnpair { name, .. }
         | Op::ChatRm { name, .. }
         | Op::CodexArchive { name, .. }
         | Op::SpaceShare { name, .. } => one(name, Manage),
@@ -1662,6 +1693,11 @@ fn run_op(
         )?),
         Op::CodexRename { name, id, title } => json(crate::codex::rename(&name, &id, &title)?),
         Op::CodexArchive { name, id } => json(crate::codex::archive(&name, &id)?),
+        Op::CodexRemote { name } => json(crate::codex::remote(&name)?),
+        Op::CodexRemoteSet { name, on } => json(ops::space_set_codex_remote(&name, on, user)?),
+        Op::CodexPair { name, .. } => json(crate::codex::pair(&name, user)?),
+        Op::CodexDevices { name } => json(crate::codex::devices(&name)?),
+        Op::CodexUnpair { name, device } => json(crate::codex::unpair(&name, &device, user)?),
         Op::ChatSend { name, id, text } => json(crate::chat::send(&name, &id, &text, user)?),
         Op::ChatKey { name, id, key } => json(crate::chat::key(&name, &id, &key, user)?),
         Op::ChatUpload {
@@ -2432,6 +2468,20 @@ pub fn all_op_names() -> Vec<String> {
             name: s(),
             on: true,
         },
+        Op::CodexRemote { name: s() },
+        Op::CodexRemoteSet {
+            name: s(),
+            on: true,
+        },
+        Op::CodexPair {
+            name: s(),
+            code: s(),
+        },
+        Op::CodexDevices { name: s() },
+        Op::CodexUnpair {
+            name: s(),
+            device: s(),
+        },
         Op::UpdateCheck { refresh: false },
         Op::Update { code: s() },
         Op::LoginApiKey {
@@ -2594,6 +2644,11 @@ pub fn all_op_names() -> Vec<String> {
             | Op::CodexAnswer { .. }
             | Op::CodexRename { .. }
             | Op::CodexArchive { .. }
+            | Op::CodexRemote { .. }
+            | Op::CodexRemoteSet { .. }
+            | Op::CodexPair { .. }
+            | Op::CodexDevices { .. }
+            | Op::CodexUnpair { .. }
             | Op::Account
             | Op::AccountPassword { .. }
             | Op::AccountTotpBegin { .. }

@@ -949,6 +949,25 @@ thorn log t1-codex | grep -q "ssh t1 uptime" && ok "Codex's commands are recorde
 web_get /space/t1-codex | grep -q "ssh t1 uptime" && ok "and shown under Activity" || fail "codex activity card"
 thorn rm t1-cx2 --purge >/dev/null
 
+say "codex remote control"
+thorn codex remote t1-codex | grep -q "Remote Control off" && ok "Remote Control is off at first" || fail "codex remote: $(thorn codex remote t1-codex 2>&1)"
+web_get /space/t1-codex | grep -q 'Turn Remote Control on' && ok "the space page offers to turn it on" || fail "codex app card"
+thorn codex remote t1-codex on | grep -q "Remote Control on" && ok "thorn codex remote on" || fail "codex remote on"
+for _ in $(seq 30); do thorn codex remote t1-codex 2>/dev/null | grep -q connected && break; sleep 1; done
+thorn codex remote t1-codex | grep -q "connected; the Codex app lists it as fake-hub" && ok "Codex connects to the relay after its restart" || fail "codex remote status: $(thorn codex remote t1-codex 2>&1)"
+thorn codex pair t1-codex | grep -q "Pairing code: ABCD-EFGH" && ok "thorn codex pair gives a code" || fail "codex pair: $(thorn codex pair t1-codex 2>&1)"
+thorn codex devices t1-codex | grep -q "^client-1  Test phone (iOS 26.1)  seen" && ok "and lists the device paired" || fail "codex devices: $(thorn codex devices t1-codex 2>&1)"
+page=$(web_get /space/t1-codex)
+echo "$page" | grep -q "Test phone" && echo "$page" | grep -q "Pair a device" && ok "the space page lists it, and pairs more" || fail "codex app card on"
+r=$(web_post /space/t1-codex/codex-pair --data-urlencode "csrf=$C" --data-urlencode "code=000000")
+case "$r" in *"ABCD-EFGH"*) fail "a code was given without the authenticator";; *) ok "a pairing code needs the authenticator";; esac
+thorn codex unpair t1-codex client-1 | grep -q "removed client-1" && ok "thorn codex unpair" || fail "codex unpair"
+thorn codex devices t1-codex | grep -q "no devices paired" && ok "and it is gone" || fail "devices after unpair: $(thorn codex devices t1-codex 2>&1)"
+thorn log t1-codex | grep -q "pair a device with the Codex app" && ok "pairing is in the space's log" || fail "pair log"
+thorn codex remote t1-codex off | grep -q "Remote Control off" && ok "thorn codex remote off" || fail "codex remote off"
+for _ in $(seq 30); do thorn codex chats t1-codex >/dev/null 2>&1 && break; sleep 1; done
+thorn codex remote t1-codex | grep -q "Remote Control off" && ok "and Codex runs without it" || fail "codex remote after off: $(thorn codex remote t1-codex 2>&1)"
+
 say "spaces of several agents"
 # The key of a space's agent: its [[spaces.NAME.agents]] table with agent = AGENT.
 run_key() { hub python3 -c 'import sys, tomllib

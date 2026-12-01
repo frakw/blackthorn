@@ -24,6 +24,7 @@ def load():
 
 
 threads = load()
+remote = {"clients": []}  # Remote Control: the devices paired
 pending = {}  # our request id -> (thread, turn)
 next_id = [1000]
 
@@ -121,7 +122,23 @@ def handle(m):
         return
     r = None
     if method == "initialize":
+        with open(ARGS, "a") as f:
+            f.write("initialize experimentalApi=%s\n" % (p.get("capabilities") or {}).get("experimentalApi", False))
         r = {"userAgent": "fake", "codexHome": os.path.join(HOME, ".codex")}
+    elif method == "remoteControl/enable":
+        r = {"status": "connected", "serverName": "fake-hub", "installationId": "i-1", "environmentId": "env_fake"}
+        out({"method": "remoteControl/status/changed", "params": r})
+    elif method == "remoteControl/pairing/start":
+        # The device that would enter the code, paired at once.
+        remote["clients"] = [{"clientId": "client-1", "displayName": "Test phone", "platform": "iOS",
+                              "osVersion": "26.1", "lastSeenAt": int(time.time() * 1000)}]
+        r = {"pairingCode": "123", "manualPairingCode": "ABCD-EFGH", "environmentId": "env_fake",
+             "expiresAt": int(time.time()) + 600}
+    elif method == "remoteControl/client/list":
+        r = {"data": remote["clients"], "nextCursor": None}
+    elif method == "remoteControl/client/revoke":
+        remote["clients"] = [c for c in remote["clients"] if c["clientId"] != p.get("clientId")]
+        r = {}
     elif method == "thread/start":
         with open(ARGS, "a") as f:
             f.write("thread/start approvalPolicy=%s sandbox=%s\n" % (p.get("approvalPolicy"), p.get("sandbox")))

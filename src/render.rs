@@ -316,6 +316,9 @@ pub struct Launch {
     /// Off: Claude runs as one local conversation, without Remote Control.
     #[serde(default = "crate::render::yes")]
     pub remote_control: bool,
+    /// Codex: reachable from the Codex app (Remote Control).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub codex_remote: bool,
     pub conversation: String,
     pub capacity: u32,
     pub args: Vec<String>,
@@ -378,6 +381,7 @@ pub fn launch(name: &str, space: &Space, run: &Run, cfg: &Config) -> Launch {
         bin,
         rc_name: space.rc_name.clone(),
         remote_control: space.remote_control,
+        codex_remote: space.codex_remote && kind == LaunchKind::Codex,
         conversation: space.conversation.clone(),
         capacity: cfg.capacity,
         args,

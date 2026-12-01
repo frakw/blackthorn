@@ -573,6 +573,21 @@ enum CodexCmd {
     },
     /// Archive a chat: Codex keeps it, out of the list.
     Archive { space: String, chat: String },
+    /// Remote Control: the space's Codex in the Codex app on your phone or
+    /// computer (Settings > Connections), through OpenAI's relay. With no
+    /// on or off: how it stands.
+    Remote {
+        space: String,
+        #[arg(value_parser = ["on", "off"])]
+        state: Option<String>,
+    },
+    /// A short-lived code to pair a device: in the Codex app, Settings >
+    /// Connections > Control other devices, Add.
+    Pair { space: String },
+    /// The devices paired with the space.
+    Devices { space: String },
+    /// Remove a paired device (its id, from `devices`).
+    Unpair { space: String, device: String },
 }
 
 /// What goes with a message to Codex besides its text.
@@ -1189,6 +1204,10 @@ fn run(cli: Cli) -> Result<()> {
             } => s::codex_answer(&space, &chat, ask, &decision, &answers),
             CodexCmd::Rename { space, chat, name } => s::codex_rename(&space, &chat, &name),
             CodexCmd::Archive { space, chat } => s::codex_archive(&space, &chat),
+            CodexCmd::Remote { space, state } => s::codex_remote(&space, state.as_deref()),
+            CodexCmd::Pair { space } => s::codex_pair(&space),
+            CodexCmd::Devices { space } => s::codex_devices(&space),
+            CodexCmd::Unpair { space, device } => s::codex_unpair(&space, &device),
         },
         Cmd::Tailscale(t) => match t {
             TailscaleCmd::Status => config_cmd::tailscale_status(),

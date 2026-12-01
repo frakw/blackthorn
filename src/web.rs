@@ -1775,6 +1775,9 @@ fn space_page(c: &Ctx, name: &str, flash: &Flash) -> Reply {
             rename_dialog(c, &format!("/space/{n}/rc-name"), "in the Claude app", "rc_name", &s.rc_name, "", "")
         ));
     }
+    if s.has(crate::config::CODEX) {
+        b.push_str(&codex_remote_card(c, s));
+    }
     b.push_str(&agents_card(c, s, &o.agents));
     b.push_str(&sharing_card(c, s, lvl));
     b.push_str(&format!(
@@ -3232,6 +3235,59 @@ fn space_post(c: &Ctx, name: &str, action: &str, form: &HashMap<String, String>)
                 }),
             )
         }
+        "codex-remote" => {
+            let on = f(form, "on") == "on";
+            back(
+                &format!("{here}#codex-app"),
+                get::<bool>(
+                    c,
+                    Op::CodexRemoteSet {
+                        name: name.into(),
+                        on,
+                    },
+                )
+                .map(|restarted| {
+                    format!(
+                        "Remote Control {}{}",
+                        if on { "on" } else { "off" },
+                        if restarted { "; Codex restarted" } else { "" }
+                    )
+                }),
+            )
+        }
+        "codex-pair" => back(
+            &format!("{here}#codex-app"),
+            get::<crate::codex::Pairing>(
+                c,
+                Op::CodexPair {
+                    name: name.into(),
+                    code: f(form, "code").into(),
+                },
+            )
+            .map(|p| {
+                let left = p.expires - i64::try_from(crate::state::now()).unwrap_or(0);
+                format!(
+                    "Pairing code {}: in the Codex app, Settings › Connections › Control other devices › Add{}",
+                    p.code,
+                    if left > 0 {
+                        format!(", within {} minutes", (left + 59) / 60)
+                    } else {
+                        String::new()
+                    }
+                )
+            }),
+        ),
+        "codex-unpair" => back(
+            &format!("{here}#codex-app"),
+            get::<()>(
+                c,
+                Op::CodexUnpair {
+                    name: name.into(),
+                    device: f(form, "device").into(),
+                },
+            )
+            .map(|_| "device removed: it can no longer reach this space".to_string()),
+        ),
         "rc-name" => back(
             &here,
             get::<bool>(
@@ -5201,6 +5257,128 @@ fn codex_chats_card(c: &Ctx, s: &SpaceView) -> String {
          for your answer.</p>{start}{rows}</section>",
         if s.has(crate::config::CLAUDE) { "codex-chats" } else { "chats" },
         if s.agents.len() > 1 { "Codex chats" } else { "Chats" },
+    )
+}
+
+/// Remote Control for a Codex space: on or off, a pairing code for a
+/// device, and the devices paired.
+fn codex_remote_card(c: &Ctx, s: &SpaceView) -> String {
+    let n = esc(&s.name);
+    let head = "<section class=\"card\" id=\"codex-app\"><h2>Codex app</h2>";
+    if !s.codex_remote {
+        return format!(
+            "{head}<p>Off: Codex's chats are reached from this hub only.</p><p class=\"hint\">Turned on, the \
+             Codex app on your phone or computer (signed in to the ChatGPT account this space uses) can start and \
+             continue its chats too, once paired with a code from here. It goes through OpenAI's relay: the hub \
+             connects out, nothing connects in.</p><div class=\"buttons\"><form method=\"post\" \
+             action=\"/space/{n}/codex-remote\" class=\"inline\" data-confirm=\"Turn on Remote Control? Codex \
+             restarts, and what it is doing stops.\">{}<input type=\"hidden\" name=\"on\" value=\"on\">\
+             <button class=\"primary\">Turn Remote Control on</button></form></div></section>",
+            csrf(c)
+        );
+    }
+    let r = get::<crate::codex::Remote>(
+        c,
+        Op::CodexRemote {
+            name: s.name.clone(),
+        },
+    );
+    let (status, connected) = match &r {
+        Ok(r) if r.status == "connected" => (
+            format!(
+                "On: connected. The Codex app lists it as <b>{}</b>, its chats in <code>{}</code>.",
+                esc(&r.name),
+                esc(&s.rc_name)
+            ),
+            true,
+        ),
+        Ok(r) if r.status == "errored" => (
+            "On, but Codex could not reach OpenAI's relay; it tries again by itself. Check that the \
+             space is signed in with ChatGPT (Remote Control does not work with an API key)."
+                .to_string(),
+            false,
+        ),
+        Ok(r) if !r.on => (
+            "On, once Codex restarts.".to_string(),
+            false,
+        ),
+        Ok(_) => ("On: connecting…".to_string(), false),
+        Err(_) => ("On, while Codex runs (it is not running now).".to_string(), false),
+    };
+    let devices = if connected {
+        match get::<Vec<crate::codex::Device>>(
+            c,
+            Op::CodexDevices {
+                name: s.name.clone(),
+            },
+        ) {
+            Ok(list) if list.is_empty() => {
+                "<p class=\"hint\">No device paired yet.</p>".to_string()
+            }
+            Ok(list) => {
+                let now = crate::state::now();
+                let rows: String = list
+                    .iter()
+                    .map(|d| {
+                        format!(
+                            "<li><b>{}</b> <span class=\"hint\">{}{}</span><div class=\"buttons\">{}</div></li>",
+                            esc(&d.name),
+                            if d.what.is_empty() {
+                                String::new()
+                            } else {
+                                format!("{} · ", esc(&d.what))
+                            },
+                            if d.seen == 0 {
+                                "not seen yet".to_string()
+                            } else {
+                                format!("seen {}", ago(now.saturating_sub(d.seen)))
+                            },
+                            button(
+                                c,
+                                &format!("/space/{}/codex-unpair", s.name),
+                                "Remove",
+                                "danger",
+                                &format!(
+                                    "<input type=\"hidden\" name=\"device\" value=\"{}\">",
+                                    esc(&d.id)
+                                ),
+                            )
+                        )
+                    })
+                    .collect();
+                format!("<ul class=\"list\">{rows}</ul>")
+            }
+            Err(e) => format!(
+                "<p class=\"hint\">The paired devices could not be read: {}</p>",
+                esc(&e)
+            ),
+        }
+    } else {
+        String::new()
+    };
+    let pair = if connected {
+        pop_dialog(
+            c,
+            &format!("/space/{n}/codex-pair"),
+            "Pair a device",
+            "primary",
+            "Pair a device",
+            &format!(
+                "<p>A code for the Codex app: <b>Settings › Connections › Control other devices › Add</b>. \
+                 It works for a few minutes, for the ChatGPT account this space uses.</p>{}",
+                code_field()
+            ),
+            "Get a code",
+        )
+    } else {
+        String::new()
+    };
+    format!(
+        "{head}<p>{status}</p>{devices}<div class=\"buttons\">{pair}<form method=\"post\" \
+         action=\"/space/{n}/codex-remote\" class=\"inline\" data-confirm=\"Turn off Remote Control? Codex \
+         restarts, and the Codex app can no longer reach it.\">{}<input type=\"hidden\" name=\"on\" \
+         value=\"off\"><button>Turn Remote Control off</button></form></div></section>",
+        csrf(c)
     )
 }
 

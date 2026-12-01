@@ -68,6 +68,9 @@ pub struct SpaceView {
     /// Claude: reachable through Remote Control.
     #[serde(default = "crate::render::yes")]
     pub remote_control: bool,
+    /// Codex: reachable from the Codex app.
+    #[serde(default)]
+    pub codex_remote: bool,
     pub rc_name: String,
     /// Its agents together: "running" when each runs, else how the first
     /// that does not stands ("stopped", "failed", "needs login", ...).
@@ -338,6 +341,7 @@ pub fn overview(with_version: bool) -> Result<Overview> {
                 agents,
                 mode: s.mode,
                 remote_control: s.remote_control,
+                codex_remote: s.codex_remote,
                 rc_name: s.rc_name.clone(),
                 state: state_str,
                 memory_mb,
@@ -2420,6 +2424,44 @@ pub fn space_set_remote(name: &str, on: bool) -> Result<bool> {
     s.remote_control = on;
     ctx.commit()?;
     drop(ctx);
+    if sys::unit_state(&unit) == "active" {
+        sys::systemctl(&["restart", &unit])?;
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+/// Turns Remote Control on or off for a Codex space: the Codex app on
+/// paired devices reaches it through OpenAI's relay. Returns whether the
+/// space was restarted for it.
+pub fn space_set_codex_remote(name: &str, on: bool, by: &str) -> Result<bool> {
+    let mut ctx = Ctx::open()?;
+    let s = ctx
+        .state
+        .spaces
+        .get_mut(name)
+        .with_context(|| format!("no space named {name:?} (thorn ls lists them)"))?;
+    let Some(r) = s.run(crate::config::CODEX) else {
+        bail!("space {name} runs no Codex");
+    };
+    let (unit, key) = (paths::space_unit(&r.key), s.key.clone());
+    if s.codex_remote == on {
+        return Ok(false);
+    }
+    s.codex_remote = on;
+    ctx.commit()?;
+    drop(ctx);
+    crate::activity::record(
+        &key,
+        "",
+        by,
+        "",
+        if on {
+            "turned on Remote Control for the Codex app"
+        } else {
+            "turned off Remote Control for the Codex app"
+        },
+    )?;
     if sys::unit_state(&unit) == "active" {
         sys::systemctl(&["restart", &unit])?;
         return Ok(true);

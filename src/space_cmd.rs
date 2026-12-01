@@ -838,6 +838,100 @@ pub fn codex_rename(space: &str, chat: &str, name: &str) -> Result<()> {
     Ok(())
 }
 
+/// Who acted, for the space's log: the admin behind sudo.
+fn hub_by() -> String {
+    format!(
+        "hub:{}",
+        std::env::var("SUDO_USER").unwrap_or_else(|_| "root".into())
+    )
+}
+
+/// thorn codex remote SPACE [on|off]
+pub fn codex_remote(space: &str, state: Option<&str>) -> Result<()> {
+    let by = hub_by();
+    match state {
+        Some(s) => {
+            let on = s == "on";
+            let restarted = ops::space_set_codex_remote(space, on, &by)?;
+            println!(
+                "{space}: Remote Control {}{}",
+                if on { "on" } else { "off" },
+                if restarted { " (restarted)" } else { "" }
+            );
+            if on {
+                println!("Pair a device with: sudo thorn codex pair {space}");
+            }
+        }
+        None => {
+            let r = crate::codex::remote(space)?;
+            if !r.on {
+                println!("{space}: Remote Control off (sudo thorn codex remote {space} on)");
+            } else {
+                println!(
+                    "{space}: Remote Control {}; the Codex app lists it as {}",
+                    r.status,
+                    if r.name.is_empty() {
+                        "?"
+                    } else {
+                        r.name.as_str()
+                    }
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+/// thorn codex pair SPACE
+pub fn codex_pair(space: &str) -> Result<()> {
+    let p = crate::codex::pair(space, &hub_by())?;
+    let left = p.expires - i64::try_from(crate::state::now()).unwrap_or(0);
+    println!("Pairing code: {}", p.code);
+    println!(
+        "In the Codex app: Settings > Connections > Control other devices, Add, and enter it{}.",
+        if left > 0 {
+            format!(" within {} minutes", (left + 59) / 60)
+        } else {
+            String::new()
+        }
+    );
+    Ok(())
+}
+
+/// thorn codex devices SPACE
+pub fn codex_devices(space: &str) -> Result<()> {
+    let list = crate::codex::devices(space)?;
+    if list.is_empty() {
+        println!("no devices paired with {space}");
+    }
+    let now = crate::state::now();
+    for d in list {
+        println!(
+            "{}  {}{}  {}",
+            d.id,
+            crate::sys::for_terminal(&d.name),
+            if d.what.is_empty() {
+                String::new()
+            } else {
+                format!(" ({})", crate::sys::for_terminal(&d.what))
+            },
+            if d.seen == 0 {
+                "never seen".to_string()
+            } else {
+                format!("seen {}", ago(now.saturating_sub(d.seen)))
+            }
+        );
+    }
+    Ok(())
+}
+
+/// thorn codex unpair SPACE DEVICE
+pub fn codex_unpair(space: &str, device: &str) -> Result<()> {
+    crate::codex::unpair(space, device, &hub_by())?;
+    println!("removed {device}: it can no longer reach {space}");
+    Ok(())
+}
+
 pub fn codex_archive(space: &str, chat: &str) -> Result<()> {
     let id = codex_chat(space, chat)?;
     crate::codex::archive(space, &id)?;

@@ -394,6 +394,11 @@ pub struct Space {
     /// (the web UI or `thorn attach`).
     #[serde(default = "yes", skip_serializing_if = "is_true")]
     pub remote_control: bool,
+    /// Codex only: also reachable from the Codex app (Settings >
+    /// Connections > Control other devices) on devices paired with a code
+    /// from the hub, through OpenAI's relay. Off unless turned on.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub codex_remote: bool,
     /// Name shown in Remote Control on your phone or laptop. The Claude app
     /// names the environment after the work folder, so it is also the
     /// name of each agent's work folder.
@@ -594,6 +599,7 @@ impl Space {
             agents: vec![Run::new(agent, key, rc_name)],
             mode: Mode::Server,
             remote_control: true,
+            codex_remote: false,
             rc_name: rc_name.to_string(),
             conversation: String::new(),
             created,

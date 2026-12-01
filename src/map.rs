@@ -1046,6 +1046,7 @@ mod tests {
             }],
             mode: Mode::Server,
             remote_control: n != "fig-aider",
+            codex_remote: false,
             rc_name: n.into(),
             state: st.into(),
             memory_mb: Some(300),

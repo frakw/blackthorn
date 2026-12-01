@@ -66,6 +66,9 @@ struct State {
     loaded: HashSet<String>,
     /// The models Codex offers, as last read, and when.
     models: Option<(std::time::Instant, Vec<codex::Model>)>,
+    /// Remote Control as Codex last said: its status, the name the Codex
+    /// app shows, and the environment paired devices reach.
+    remote: Value,
 }
 
 impl State {
@@ -87,6 +90,8 @@ struct Bridge {
     state: Mutex<State>,
     workdir: String,
     model: Option<String>,
+    /// The space has Remote Control on (the Codex app).
+    remote: bool,
 }
 
 impl Bridge {
@@ -217,6 +222,7 @@ pub fn run(key: &str) -> Result<()> {
         state: Mutex::new(State::default()),
         workdir,
         model,
+        remote: launch.codex_remote,
     });
     let stdout = child.stdout.take().context("codex stdout")?;
     let stderr = child.stderr.take().context("codex stderr")?;
@@ -230,12 +236,33 @@ pub fn run(key: &str) -> Result<()> {
         });
     }
     let version = env!("CARGO_PKG_VERSION");
-    bridge.call(
-        "initialize",
-        json!({"clientInfo": {"name": "blackthorn", "title": "blackthorn", "version": version}}),
-        Duration::from_secs(60),
-    )?;
+    let mut init =
+        json!({"clientInfo": {"name": "blackthorn", "title": "blackthorn", "version": version}});
+    if bridge.remote {
+        // Remote Control's requests are experimental in Codex's protocol.
+        init["capabilities"] = json!({"experimentalApi": true});
+    }
+    bridge.call("initialize", init, Duration::from_secs(60))?;
     bridge.write(&json!({"method": "initialized"}))?;
+    if bridge.remote {
+        // Ephemeral: on while this bridge runs; the space's setting on the
+        // hub decides the next start.
+        match bridge.call(
+            "remoteControl/enable",
+            json!({"ephemeral": true}),
+            Duration::from_secs(30),
+        ) {
+            Ok(r) => {
+                log(&format!(
+                    "Remote Control: {} as {} in the Codex app",
+                    r["status"].as_str().unwrap_or("?"),
+                    r["serverName"].as_str().unwrap_or("?")
+                ));
+                bridge.state.lock().expect("lock").remote = r;
+            }
+            Err(e) => log(&format!("Remote Control did not start: {e:#}")),
+        }
+    }
 
     let sock = paths::codex_socket(key);
     let _ = std::fs::remove_file(&sock);
@@ -360,6 +387,16 @@ fn append(items: &mut [Value], id: &str, field: &str, delta: &str, max: usize) {
 
 /// News from Codex.
 fn notice(b: &Bridge, method: &str, p: &Value) {
+    if method == "remoteControl/status/changed" {
+        let mut st = b.state.lock().expect("lock");
+        let was = st.remote["status"].as_str().unwrap_or("").to_string();
+        let now = p["status"].as_str().unwrap_or("");
+        if was != now {
+            log(&format!("Remote Control: {now}"));
+        }
+        st.remote = p.clone();
+        return;
+    }
     let thread = p["threadId"]
         .as_str()
         .or_else(|| p["thread"]["id"].as_str())
@@ -599,6 +636,7 @@ fn handle(b: &Bridge, req: &Value) -> Result<Value> {
         "feed" => Ok(serde_json::to_value(feed(b, req)?)?),
         "models" => Ok(serde_json::to_value(models(b)?)?),
         "version" => Ok(json!({"version": env!("CARGO_PKG_VERSION")})),
+        "remote" => remote(b, req),
         "new" => {
             let with = with_of(req);
             let input = text_input(b, req, &with)?;
@@ -698,6 +736,64 @@ fn handle(b: &Bridge, req: &Value) -> Result<Value> {
             Ok(json!({}))
         }
         op => bail!("unknown request {op:?}"),
+    }
+}
+
+/// Remote Control: how it stands, a pairing code for a new device, the
+/// devices paired, or one of them removed.
+fn remote(b: &Bridge, req: &Value) -> Result<Value> {
+    let what = req["what"].as_str().unwrap_or("status");
+    let st = b.state.lock().expect("lock").remote.clone();
+    if what == "status" {
+        return Ok(json!({
+            "on": b.remote,
+            "status": st["status"].as_str().unwrap_or(if b.remote { "connecting" } else { "disabled" }),
+            "name": st["serverName"].as_str().unwrap_or(""),
+        }));
+    }
+    if !b.remote {
+        bail!("Remote Control is off for this space");
+    }
+    let env = st["environmentId"].as_str().unwrap_or("").to_string();
+    if env.is_empty() || st["status"].as_str() != Some("connected") {
+        bail!(
+            "Codex is not connected to the Codex app yet ({})",
+            st["status"].as_str().unwrap_or("starting")
+        );
+    }
+    match what {
+        "pair" => {
+            let r = b.call(
+                "remoteControl/pairing/start",
+                json!({"manualCode": true}),
+                QUICK,
+            )?;
+            Ok(json!({
+                "code": r["manualPairingCode"].as_str().unwrap_or(""),
+                "expires": r["expiresAt"].as_i64().unwrap_or(0),
+            }))
+        }
+        "devices" => {
+            let r = b.call(
+                "remoteControl/client/list",
+                json!({"environmentId": env, "limit": 50, "order": "desc"}),
+                QUICK,
+            )?;
+            Ok(r["data"].clone())
+        }
+        "unpair" => {
+            let client = req["client"].as_str().unwrap_or("");
+            if client.is_empty() {
+                bail!("which device?");
+            }
+            b.call(
+                "remoteControl/client/revoke",
+                json!({"environmentId": env, "clientId": client}),
+                QUICK,
+            )?;
+            Ok(json!({}))
+        }
+        w => bail!("unknown remote request {w:?}"),
     }
 }
 
