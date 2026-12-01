@@ -724,9 +724,15 @@ fn with_note(with: &With) -> String {
 }
 
 /// Starts a chat with its first message; its id.
-pub fn new(name: &str, text: &str, with: &With, by: &str) -> Result<String> {
+/// Starts a chat with its first message; `title`, if not empty, names it
+/// (else Codex does).
+pub fn new(name: &str, text: &str, with: &With, title: &str, by: &str) -> Result<String> {
     check_with(with)?;
     let text = check_text(text, with)?;
+    let title = title.trim();
+    if !title.is_empty() {
+        check_title(title)?;
+    }
     let s = space(name)?;
     let v = call(
         &s.run.key,
@@ -736,7 +742,21 @@ pub fn new(name: &str, text: &str, with: &With, by: &str) -> Result<String> {
     let id = v["id"].as_str().unwrap_or("").to_string();
     check_id(&id)?;
     crate::activity::record(&s.key, &id, by, text, &with_note(with))?;
+    if !title.is_empty() {
+        // The chat is there either way: a name that did not take is no
+        // reason to lose it.
+        if let Err(e) = rename(name, &id, title) {
+            eprintln!("{name}: naming chat {id}: {e:#}");
+        }
+    }
     Ok(id)
+}
+
+fn check_title(title: &str) -> Result<()> {
+    if title.is_empty() || title.chars().count() > 100 || title.chars().any(char::is_control) {
+        bail!("a chat name is 1 to 100 characters, on one line");
+    }
+    Ok(())
 }
 
 /// Sends a message: a new turn, or (while Codex works) more for the turn
@@ -824,9 +844,7 @@ pub fn answer(
 pub fn rename(name: &str, id: &str, title: &str) -> Result<()> {
     check_id(id)?;
     let title = title.trim();
-    if title.is_empty() || title.chars().count() > 100 || title.chars().any(char::is_control) {
-        bail!("a chat name is 1 to 100 characters, on one line");
-    }
+    check_title(title)?;
     let s = space(name)?;
     call(
         &s.run.key,

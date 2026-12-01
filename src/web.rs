@@ -853,6 +853,29 @@ fn pop_dialog(
     )
 }
 
+/// The fields of a new chat, the same for Claude and Codex: its name, then
+/// its first message. Codex starts a chat with one; Claude's is optional,
+/// and offered only where this browser may type into chats.
+fn new_chat_fields(agent: &str, message: bool) -> String {
+    let codex = agent == crate::config::CODEX;
+    let who = if codex { "Codex" } else { "Claude" };
+    let mut out = format!(
+        "<label>Name <input name=\"title\" maxlength=\"100\" autocomplete=\"off\" \
+         placeholder=\"optional: {who} names it otherwise\"></label>"
+    );
+    if message {
+        out.push_str(&format!(
+            "<label>Message <textarea name=\"text\" rows=\"3\"{}></textarea></label>",
+            if codex {
+                " required placeholder=\"What should Codex do?\""
+            } else {
+                " placeholder=\"optional: what Claude should do first\""
+            }
+        ));
+    }
+    out
+}
+
 /// Text with a Copy button (the button appears only with the script).
 fn copyable(id: &str, text: &str) -> String {
     format!(
@@ -1958,11 +1981,11 @@ fn chats_card(c: &Ctx, s: &SpaceView) -> String {
         "primary",
         "New chat",
         &format!(
-            "<p class=\"hint\">{}</p><label>Name <input name=\"title\" maxlength=\"100\" autocomplete=\"off\" \
-             placeholder=\"optional: Claude names it otherwise\" autofocus></label>\
-             <p class=\"hint\">It is called by the start of its id and this name (<code>9cf982e0 name</code>), \
-             here and in the Claude app. To rename it later, type <code>/rename NAME</code> in the chat.</p>",
-            esc(&confirm)
+            "<p class=\"hint\">{}</p>{}\
+             <p class=\"hint\">The Claude app shows it by the start of its id and this name \
+             (<code>9cf982e0 name</code>). To rename it later, type <code>/rename NAME</code> in the chat.</p>",
+            esc(&confirm),
+            new_chat_fields(crate::config::CLAUDE, c.chat),
         ),
         "Start chat",
     )
@@ -3271,6 +3294,27 @@ fn space_post(c: &Ctx, name: &str, action: &str, form: &HashMap<String, String>)
             match r {
                 // On to the chat's own page.
                 Ok(o) => {
+                    let text = f(form, "text").trim();
+                    if action == "chat-new" && !text.is_empty() {
+                        let sent = get::<serde_json::Value>(
+                            c,
+                            Op::ChatSend {
+                                name: name.into(),
+                                id: o.id.clone(),
+                                text: text.into(),
+                            },
+                        );
+                        let to = format!("{here}/chat/{}", url_encode(&o.id));
+                        return back(
+                            &to,
+                            match sent {
+                                Ok(_) => Ok("new chat started with your message".into()),
+                                Err(e) => Err(format!(
+                                    "the chat started, but the message was not sent ({e}): send it here"
+                                )),
+                            },
+                        );
+                    }
                     let what = if action == "chat-new" { "new chat started" } else { "back in that chat" };
                     let more = if o.window {
                         "; it shows in the Claude app too"
@@ -4950,22 +4994,22 @@ fn chats_page(c: &Ctx, flash: &Flash) -> Reply {
     if !claude_opts.is_empty() {
         b.push_str(&format!(
             "<details class=\"card add\"{}><summary>+ New Claude chat</summary><form method=\"post\" action=\"/chats\" class=\"stack\">{}\
-             <div class=\"fields\"><label>Space <select name=\"space\" required>{claude_opts}</select></label>\
-             <label>Name <input name=\"title\" maxlength=\"80\" placeholder=\"what it is for\"></label></div>\
+             <label>Space <select name=\"space\" required>{claude_opts}</select></label>{}\
              <div><button class=\"primary\">Start chat</button></div></form></details>",
             if rows.is_empty() { " open" } else { "" },
-            csrf(c)
+            csrf(c),
+            new_chat_fields(crate::config::CLAUDE, c.chat),
         ));
     }
     if !codex_opts.is_empty() {
         b.push_str(&format!(
             "<details class=\"card add\"{}><summary>+ New Codex chat</summary><form method=\"post\" action=\"/chats\" class=\"stack\">{}\
              <input type=\"hidden\" name=\"agent\" value=\"codex\">\
-             <label>Space <select name=\"space\" required>{codex_opts}</select></label>\
-             <label>Message <textarea name=\"text\" rows=\"2\" required placeholder=\"What should Codex do?\"></textarea></label>\
+             <label>Space <select name=\"space\" required>{codex_opts}</select></label>{}\
              <div><button class=\"primary\">Start chat</button></div></form></details>",
             if rows.is_empty() { " open" } else { "" },
-            csrf(c)
+            csrf(c),
+            new_chat_fields(crate::config::CODEX, true),
         ));
     }
     b.push_str(&errors);
@@ -5074,21 +5118,34 @@ fn codex_chats_card(c: &Ctx, s: &SpaceView) -> String {
             },
         )
         .unwrap_or_default();
-        format!(
-            "<form method=\"post\" action=\"/space/{n}/codex-new\" class=\"stack codex-new\">{}\
-             <label>New chat <textarea name=\"text\" rows=\"2\" required placeholder=\"What should Codex do?\"></textarea></label>\
-             {}<div><button class=\"primary\">Start chat</button></div>\
-             <p class=\"hint\">Add files and pictures in the chat, once it has started.</p></form>",
-            csrf(c),
-            if models.is_empty() {
-                String::new()
-            } else {
-                codex_model_picker(&models, "", "", false)
-            }
+        pop_dialog(
+            c,
+            &format!("/space/{n}/codex-new"),
+            "+ New chat",
+            "primary",
+            "New chat",
+            &format!(
+                "{}{}<p class=\"hint\">Add files and pictures in the chat, once it has started.</p>",
+                new_chat_fields(crate::config::CODEX, true),
+                if models.is_empty() {
+                    String::new()
+                } else {
+                    codex_model_picker(&models, "", "", false)
+                }
+            ),
+            "Start chat",
         )
     };
+    // The button beside the heading, as for Claude; the unlock form, which
+    // comes first, below it.
+    let (button, start) = if start.starts_with("<details") {
+        (start, String::new())
+    } else {
+        (String::new(), start)
+    };
     format!(
-        "<section class=\"card\" id=\"{}\"><h2>{}</h2><p class=\"hint\">Each chat is a conversation of its own. \
+        "<section class=\"card\" id=\"{}\"><div class=\"page-head\"><h2>{}</h2>{button}</div>\
+         <p class=\"hint\">Each chat is a conversation of its own. \
          Codex runs commands in the space without asking for most; when it does ask, the chat shows what and waits \
          for your answer.</p>{start}{rows}</section>",
         if s.has(crate::config::CLAUDE) { "codex-chats" } else { "chats" },
@@ -5754,6 +5811,7 @@ fn codex_new(c: &Ctx, name: &str, form: &HashMap<String, String>) -> Reply {
             name: name.into(),
             text: f(form, "text").into(),
             with: codex_with(form),
+            title: f(form, "title").trim().into(),
         },
     ) {
         Ok(id) if crate::codex::id_ok(&id) => {
@@ -5770,6 +5828,27 @@ fn codex_new(c: &Ctx, name: &str, form: &HashMap<String, String>) -> Reply {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_page_has_its_title_and_a_plain_body() {
+        let mut c = Ctx {
+            token: None,
+            client: None,
+            csrf: String::new(),
+            user: "me".into(),
+            path: "/hosts".into(),
+            passkey: false,
+            session: String::new(),
+            chat: false,
+            admin: true,
+        };
+        let p = page(&c, "Machines", "<h1>x</h1>", &Flash::default());
+        assert!(p.contains("<title>Machines · blackthorn</title>"), "{p}");
+        assert!(p.contains("<body><header"), "{p}");
+        c.passkey = true;
+        let p = page(&c, "Machines", "", &Flash::default());
+        assert!(p.contains("<body data-passkey=\"1\"><header"), "{p}");
+    }
 
     #[test]
     fn model_names() {

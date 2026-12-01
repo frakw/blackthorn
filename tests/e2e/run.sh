@@ -332,6 +332,15 @@ feed=$(web_get "/space/t1-claude/chat/$nid/feed")
 echo "$feed" | grep -q 'check the &quot;disks&quot; &amp; more' && ok "it reached the chat, as typed" || fail "feed: $feed"
 echo "$feed" | grep -q '<strong>heard</strong>' && ok "and Claude's answer reads as Markdown" || fail "answer in feed: $feed"
 thorn chat send t1-claude "${nid%%-*}" ask | grep -q sent && ok "thorn chat send" || fail "thorn chat send"
+# A new chat with its name and first message, as for Codex.
+r=$(web_post /space/t1-claude/chat-new --data-urlencode "csrf=$C" --data-urlencode "title=named web" --data-urlencode "text=first words here")
+case "$r" in *"/chat/"*"started%20with%20your%20message"*) ok "a new chat can start with a first message";; *) fail "chat-new with text: $r";; esac
+fid=$(echo "$r" | sed 's#.*/chat/\([0-9a-f-]*\).*#\1#')
+sleep 2
+web_get "/space/t1-claude/chat/$fid/feed" | grep -q "first words here" && ok "which reaches the chat" || fail "first message: $(web_get "/space/t1-claude/chat/$fid/feed")"
+thorn chat ls t1-claude | grep -q "  named web\|first words here" && ok "listed by its name, without its id's start" || fail "named chat in ls: $(thorn chat ls t1-claude)"
+thorn chat new t1-claude --name "cli named" --message "cli words" | grep -q "sent the first message" && ok "thorn chat new --message" || fail "chat new --message"
+web_get /chats | grep -q 'name="text"' && ok "the Chats page asks for a first message for Claude too" || fail "chats page message field"
 sleep 2
 feed=$(web_get "/space/t1-claude/chat/$nid/feed")
 echo "$feed" | grep -q '"state":"asking"' && ok "a question is seen" || fail "asking: $feed"
@@ -917,6 +926,10 @@ for _ in $(seq 10); do thorn codex show t1-codex "$cid" | grep -q "\[note\] stop
 thorn codex show t1-codex "$cid" | grep -q "\[note\] stopped" && ok "and the chat says it stopped" || fail "codex stopped: $(thorn codex show t1-codex "$cid" 2>&1)"
 thorn codex rename t1-codex "$cid" "Greeting" >/dev/null
 thorn codex chats t1-codex | grep "$cid" | grep -q "Greeting" && ok "chats can be renamed" || fail "codex rename: $(thorn codex chats t1-codex)"
+out=$(thorn codex new t1-codex "say hello" --name "named at start" 2>&1)
+nc=$(echo "$out" | sed -n 's/^started chat //p')
+thorn codex chats t1-codex | grep "$nc" | grep -q "named at start" && ok "a Codex chat can be named as it starts" || fail "codex new --name: $out / $(thorn codex chats t1-codex)"
+web_get /chats | grep -o 'New Codex chat</summary>.\{0,700\}' | grep -q 'name="title"' && ok "and the Chats page asks Codex chats for a name too" || fail "chats page codex name field"
 web_get /chats | grep -q "/space/t1-codex/codex/$cid2" && ok "the Chats page lists Codex chats" || fail "codex on chats page"
 thorn codex archive t1-codex "$cid" >/dev/null
 thorn codex chats t1-codex | grep -q "$cid" && fail "an archived chat is still listed" || ok "an archived chat leaves the list"

@@ -155,6 +155,9 @@ pub enum Op {
         /// Files added, and the model and effort chosen.
         #[serde(default)]
         with: crate::codex::With,
+        /// Its name (empty: Codex names it).
+        #[serde(default)]
+        title: String,
     },
     /// Sends a message to a Codex chat (needs the chat unlock).
     CodexSend {
@@ -1620,7 +1623,12 @@ fn run_op(
             f.level = st.space(&name)?.level(user, admin);
             json(f)
         }
-        Op::CodexNew { name, text, with } => json(crate::codex::new(&name, &text, &with, user)?),
+        Op::CodexNew {
+            name,
+            text,
+            with,
+            title,
+        } => json(crate::codex::new(&name, &text, &with, &title, user)?),
         Op::CodexSend {
             name,
             id,
@@ -2459,6 +2467,7 @@ pub fn all_op_names() -> Vec<String> {
             name: s(),
             text: s(),
             with: Default::default(),
+            title: s(),
         },
         Op::CodexSend {
             name: s(),

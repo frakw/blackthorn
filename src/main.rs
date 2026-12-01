@@ -503,6 +503,10 @@ enum ChatCmd {
         /// start and the name: `9cf982e0 NAME`.
         #[arg(long)]
         name: Option<String>,
+        /// Its first message, typed in once Claude is ready (a chat in a
+        /// window of its own, on a Remote Control space).
+        #[arg(long)]
+        message: Option<String>,
     },
     /// Go back to an earlier chat, the same way.
     Open { space: String, id: String },
@@ -530,6 +534,9 @@ enum CodexCmd {
     New {
         space: String,
         text: String,
+        /// Its name (default: Codex names it).
+        #[arg(long)]
+        name: Option<String>,
         #[command(flatten)]
         with: CodexWith,
     },
@@ -1003,7 +1010,11 @@ fn run(cli: Cli) -> Result<()> {
             ChatCmd::Rm { space, id } => s::chat_rm(&space, &id),
             ChatCmd::Stop { space, id } => s::chat_stop(&space, &id),
             ChatCmd::Send { space, id, text } => s::chat_send(&space, &id, &text),
-            ChatCmd::New { space, name } => s::chat_open(&space, None, name.as_deref()),
+            ChatCmd::New {
+                space,
+                name,
+                message,
+            } => s::chat_new(&space, name.as_deref(), message.as_deref()),
             ChatCmd::Open { space, id } => s::chat_open(&space, Some(&id), None),
         },
         Cmd::Export {
@@ -1143,9 +1154,19 @@ fn run(cli: Cli) -> Result<()> {
             CodexCmd::Install => config_cmd::codex_install(),
             CodexCmd::Chats { space } => s::codex_chats(&space),
             CodexCmd::Show { space, chat, turns } => s::codex_show(&space, &chat, turns),
-            CodexCmd::New { space, text, with } => {
-                s::codex_new(&space, &text, &with.files, with.model, with.effort)
-            }
+            CodexCmd::New {
+                space,
+                text,
+                name,
+                with,
+            } => s::codex_new(
+                &space,
+                &text,
+                name.as_deref(),
+                &with.files,
+                with.model,
+                with.effort,
+            ),
             CodexCmd::Send {
                 space,
                 chat,

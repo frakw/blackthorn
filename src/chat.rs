@@ -199,7 +199,9 @@ pub fn feed(name: &str, id: &str, from: Option<u64>, before: Option<u64>) -> Res
     let screen = screen(s, r, &id, &path);
     // The name is near the end; read again with each start over.
     let title = if reset {
-        crate::ops::chat_title(&String::from_utf8_lossy(text)).unwrap_or_default()
+        crate::ops::chat_title(&String::from_utf8_lossy(text))
+            .map(|t| crate::ops::shown_title(&id, t))
+            .unwrap_or_default()
     } else {
         String::new()
     };
@@ -607,6 +609,30 @@ pub fn read_screen(text: &str) -> Screen {
     }
 }
 
+/// Waits up to `limit` for Claude Code to show its input line in window
+/// `t`; whether it did.
+fn wait_for_input(r: &Run, t: &str, limit: std::time::Duration) -> bool {
+    let until = std::time::Instant::now() + limit;
+    loop {
+        if tmux(r, &["capture-pane", "-p", "-J", "-t", t]).is_ok_and(|text| has_input_line(&text)) {
+            return true;
+        }
+        if std::time::Instant::now() >= until {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    }
+}
+
+/// Whether Claude Code's screen shows its input line ("> ", "❯ ", in its
+/// box or not).
+pub fn has_input_line(text: &str) -> bool {
+    text.lines().any(|l| {
+        let t = l.trim_start().trim_start_matches(['│', '|']).trim_start();
+        t.starts_with('>') || t.starts_with('❯')
+    })
+}
+
 /// The running chat's tmux window, or why there is none.
 fn typing_target(name: &str, id: &str) -> Result<(Space, Run, String, std::path::PathBuf)> {
     sys::require_root()?;
@@ -640,6 +666,11 @@ pub fn send(name: &str, id: &str, text: &str, by: &str) -> Result<()> {
         bail!("the message holds control characters");
     }
     let (s, r, t, path) = typing_target(name, id)?;
+    // A chat just started takes a few seconds to show its input line, and
+    // what is typed before that is lost.
+    if !wait_for_input(&r, &t, std::time::Duration::from_secs(45)) {
+        bail!("Claude has not started in this chat yet; send it again in a moment");
+    }
     let now = screen(&s, &r, id_of(&path), &path);
     if now.state == "asking" {
         bail!("Claude is asking a question; answer it first");

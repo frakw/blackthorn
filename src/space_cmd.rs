@@ -456,6 +456,11 @@ pub fn chat_open(space: &str, id: Option<&str>, title: Option<&str>) -> Result<(
     } else {
         "new chat"
     };
+    chat_opened(space, what, &o);
+    Ok(())
+}
+
+fn chat_opened(space: &str, what: &str, o: &ops::ChatOpened) {
     if o.window {
         println!(
             "{space}: {what} {} in a window of its own; it shows in the Claude app \
@@ -466,6 +471,21 @@ pub fn chat_open(space: &str, id: Option<&str>, title: Option<&str>) -> Result<(
         println!("{space}: {what} {} (restarted into it)", &o.id[..8]);
     } else {
         println!("{space}: {what} {}; it starts with the space", &o.id[..8]);
+    }
+}
+
+/// A new chat, named and with a first message if given.
+pub fn chat_new(space: &str, name: Option<&str>, message: Option<&str>) -> Result<()> {
+    let o = ops::chat_open(space, None, name)?;
+    chat_opened(space, "new chat", &o);
+    if let Some(m) = message.filter(|m| !m.trim().is_empty()) {
+        crate::chat::send(space, &o.id, m, &by_cli()).with_context(|| {
+            format!(
+                "the chat started, but the message was not sent: sudo thorn chat send {space} {} TEXT",
+                &o.id[..8]
+            )
+        })?;
+        println!("sent the first message");
     }
     Ok(())
 }
@@ -740,12 +760,13 @@ fn codex_with(
 pub fn codex_new(
     space: &str,
     text: &str,
+    name: Option<&str>,
     files: &[std::path::PathBuf],
     model: Option<String>,
     effort: Option<String>,
 ) -> Result<()> {
     let with = codex_with(space, files, model, effort)?;
-    let id = crate::codex::new(space, text, &with, &by_cli())?;
+    let id = crate::codex::new(space, text, &with, name.unwrap_or(""), &by_cli())?;
     println!("started chat {id}");
     Ok(())
 }

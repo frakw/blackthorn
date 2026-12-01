@@ -2036,7 +2036,9 @@ pub fn chat_list(name: &str) -> Result<Vec<Chat>> {
                         None => recently_used(&p),
                     });
             Some(Chat {
-                title: chat_title(&text).unwrap_or_else(|| "(no messages yet)".into()),
+                title: chat_title(&text)
+                    .map(|t| shown_title(&id, t))
+                    .unwrap_or_else(|| "(no messages yet)".into()),
                 main,
                 window,
                 running,
@@ -2150,6 +2152,16 @@ fn check_chat_name(title: &str) -> Result<&str> {
 /// start, so it can be told apart in the Claude app, and the name.
 fn claude_name(id: &str, title: &str) -> String {
     format!("{} {title}", &id[..8])
+}
+
+/// A chat's name as the hub shows it: without the id's start that
+/// `claude_name` put before it for the Claude app (the hub shows the id
+/// apart), so Claude and Codex chats read alike.
+pub fn shown_title(id: &str, title: String) -> String {
+    match id.get(..8).and_then(|p| title.strip_prefix(p)) {
+        Some(rest) if rest.starts_with(' ') && !rest.trim().is_empty() => rest.trim().to_string(),
+        _ => title,
+    }
 }
 
 /// Deletes a chat's transcript (and its subagent files) from the hub.
@@ -4013,6 +4025,18 @@ mod tests {
         );
         assert!(check_chat_name(" \n").is_err());
         assert_eq!(check_chat_name(" web check ").unwrap(), "web check");
+    }
+
+    #[test]
+    fn the_hub_shows_a_name_without_the_ids_start() {
+        let id = "79d6062b-e6fb-43c1-81a7-ed350c24416c";
+        assert_eq!(
+            shown_title(id, "79d6062b travel-record".into()),
+            "travel-record"
+        );
+        assert_eq!(shown_title(id, "travel-record".into()), "travel-record");
+        assert_eq!(shown_title(id, "79d6062b".into()), "79d6062b");
+        assert_eq!(shown_title(id, "79d6062bx y".into()), "79d6062bx y");
     }
 
     #[test]
