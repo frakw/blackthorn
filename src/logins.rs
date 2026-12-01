@@ -37,8 +37,8 @@ pub const ASK: &str = "/usr/local/bin/blackthorn-ask";
 pub const ASK_SPOOL: &str = "/var/lib/blackthorn-ask";
 
 /// The version of the setup a machine gets; machines with an older one are
-/// set up again (2: blackthorn-ask).
-pub const SETUP_VERSION: u32 = 3;
+/// set up again (2: blackthorn-ask; 4: no docker top for read-only logins).
+pub const SETUP_VERSION: u32 = 4;
 
 /// blackthorn-ask. Every removal names the spool's full path, so an empty
 /// id cannot widen it.

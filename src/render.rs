@@ -169,7 +169,7 @@ pub fn instructions(space_name: &str, state: &State, now: u64) -> String {
                  read files and logs it can read (it is in the `adm` and `systemd-journal` groups, \
                  so `journalctl` and `systemctl status` work without sudo), and run these with \
                  `sudo -n`: `docker ps`, `docker logs`, `docker stats --no-stream`, `docker images`, \
-                 `docker system df`, `docker top`. Nothing else works with sudo, by design.{rdocker}\n\n\
+                 `docker system df`. Nothing else works with sudo, by design.{rdocker}\n\n\
                  If the task needs a change on such a host (editing a file, restarting a service, \
                  installing a package, `docker exec`), do not look for a way around it: say exactly \
                  what you would change and why, and ask the user to give this space more there (its \

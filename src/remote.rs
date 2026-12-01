@@ -43,7 +43,8 @@ exec "${SHELL:-/bin/sh}" -c "$c"
 /// The Docker commands the read-only login may run with sudo. Each only
 /// reads. Left out on purpose, because they amount to root or reveal
 /// secrets: exec, run, cp, inspect (environment variables hold passwords),
-/// compose, and the docker group itself.
+/// top (it hands its words to ps on the host: `top C auxe` lists the
+/// environment too), compose, and the docker group itself.
 pub const DOCKER_READ: &[&str] = &[
     "ps",
     "ps *",
@@ -54,7 +55,6 @@ pub const DOCKER_READ: &[&str] = &[
     "images *",
     "system df",
     "system df *",
-    "top *",
 ];
 
 /// Root on the hub logging in to a machine with one of its keys, outside
