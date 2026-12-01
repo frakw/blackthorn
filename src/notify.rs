@@ -121,22 +121,7 @@ pub fn send(n: &Notify, title: &str, body: &str, tags: &str) -> Result<()> {
     if !n.on() {
         bail!("notifications are off");
     }
-    // Given on standard input so the topic and token never show in `ps`.
-    let mut cfg = format!(
-        "url = {}\nheader = {}\ndata-binary = {}\n",
-        quote(&n.url),
-        quote(&format!("Title: {}", one_line(title))),
-        quote(body),
-    );
-    if !tags.is_empty() {
-        cfg.push_str(&format!("header = {}\n", quote(&format!("Tags: {tags}"))));
-    }
-    if !n.token.is_empty() {
-        cfg.push_str(&format!(
-            "header = {}\n",
-            quote(&format!("Authorization: Bearer {}", n.token))
-        ));
-    }
+    let cfg = curl_config(n, title, body, tags);
     let mut child = Command::new("curl")
         .args([
             "-sS",
@@ -173,6 +158,29 @@ fn one_line(s: &str) -> String {
     s.chars()
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect()
+}
+
+/// What curl is given on standard input (so the topic and token never show
+/// in `ps`). The body goes as data-raw: as data-binary, a body starting
+/// with @ (a command a space asks root for, say) names a file for curl,
+/// root here, to read and send.
+fn curl_config(n: &Notify, title: &str, body: &str, tags: &str) -> String {
+    let mut cfg = format!(
+        "url = {}\nheader = {}\ndata-raw = {}\n",
+        quote(&n.url),
+        quote(&format!("Title: {}", one_line(title))),
+        quote(body),
+    );
+    if !tags.is_empty() {
+        cfg.push_str(&format!("header = {}\n", quote(&format!("Tags: {tags}"))));
+    }
+    if !n.token.is_empty() {
+        cfg.push_str(&format!(
+            "header = {}\n",
+            quote(&format!("Authorization: Bearer {}", n.token))
+        ));
+    }
+    cfg
 }
 
 /// A string in curl's config syntax.
@@ -450,6 +458,20 @@ pub fn cmd_test() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_body_never_names_a_file_for_curl() {
+        let n = Notify {
+            url: "https://ntfy.sh/x".into(),
+            ..Default::default()
+        };
+        let c = curl_config(&n, "t", "@/etc/shadow\n\nApprove it", "");
+        assert!(
+            c.contains("data-raw = \"@/etc/shadow\\n\\nApprove it\""),
+            "{c}"
+        );
+        assert!(!c.contains("data-binary") && !c.contains("\ndata ="), "{c}");
+    }
 
     #[test]
     fn urls() {
