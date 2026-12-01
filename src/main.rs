@@ -1470,6 +1470,11 @@ mod tests {
             ("codex_answer", &["codex", "answer"]),
             ("codex_rename", &["codex", "rename"]),
             ("codex_archive", &["codex", "archive"]),
+            ("codex_remote", &["codex", "remote"]),
+            ("codex_remote_set", &["codex", "remote"]),
+            ("codex_pair", &["codex", "pair"]),
+            ("codex_devices", &["codex", "devices"]),
+            ("codex_unpair", &["codex", "unpair"]),
             ("agent_add", &["agent", "add"]),
             ("agent_rm", &["agent", "rm"]),
         ];
