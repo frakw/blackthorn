@@ -1170,7 +1170,7 @@ fn check_password_and_code(
 ) -> Result<()> {
     let keys = [format!("user:{user}"), format!("ip:{}", show(client))];
     {
-        let s = server.lock().expect("lock");
+        let mut s = server.lock().expect("lock");
         for k in &keys {
             if let Some((n, until)) = s.failures.get(k) {
                 if *n >= MAX_FAILURES && now < *until {
@@ -1181,18 +1181,20 @@ fn check_password_and_code(
                 }
             }
         }
-    }
-    let ok = check_login(user, password, code, now);
-    let mut s = server.lock().expect("lock");
-    if ok.is_err() {
-        for k in keys {
-            let e = s.failures.entry(k).or_insert((0, 0));
+        // Counted as a failure before it is checked, and forgiven if it
+        // was right: tries sent all at once count too.
+        for k in &keys {
+            let e = s.failures.entry(k.clone()).or_insert((0, 0));
             if now >= e.1 && e.0 >= MAX_FAILURES {
                 *e = (0, 0);
             }
             e.0 += 1;
             e.1 = now + LOCKOUT;
         }
+    }
+    let ok = check_login(user, password, code, now);
+    let mut s = server.lock().expect("lock");
+    if ok.is_err() {
         // The same answer whatever was wrong.
         bail!("wrong account, password or code");
     }
@@ -1374,7 +1376,7 @@ fn passkey_login(
 ) -> Out {
     let ip_key = format!("ip:{}", show(req.client));
     {
-        let s = server.lock().expect("lock");
+        let mut s = server.lock().expect("lock");
         if let Some((n, until)) = s.failures.get(&ip_key) {
             if *n >= MAX_FAILURES && now < *until {
                 let mins = (until - now).div_ceil(60);
@@ -1386,6 +1388,13 @@ fn passkey_login(
                 );
             }
         }
+        // Counted before it is checked (see check_password_and_code).
+        let f = s.failures.entry(ip_key.clone()).or_insert((0, 0));
+        if now >= f.1 && f.0 >= MAX_FAILURES {
+            *f = (0, 0);
+        }
+        f.0 += 1;
+        f.1 = now + LOCKOUT;
     }
     let r = (|| -> Result<String> {
         let ch = take_challenge(server, answer, "login", None, now)?;
@@ -1395,6 +1404,7 @@ fn passkey_login(
             origins: &origins,
         };
         let path = Path::new(paths::WEB_USERS_FILE);
+        let _lock = Users::lock(path)?;
         let mut users = Users::load(path)?;
         let id = answer.id.trim_end_matches('=');
         let (name, u) = users
@@ -1418,21 +1428,39 @@ fn passkey_login(
                 Some(user),
             )
         }
-        Err(e) => {
-            let f = s.failures.entry(ip_key).or_insert((0, 0));
-            if now >= f.1 && f.0 >= MAX_FAILURES {
-                *f = (0, 0);
-            }
-            f.0 += 1;
-            f.1 = now + LOCKOUT;
-            (Err(e), None)
-        }
+        Err(e) => (Err(e), None),
     }
 }
 
 /// A fresh TOTP code, or a passkey answer (JSON), for an operation that
 /// can do harm.
 fn check_step_up(server: &Mutex<Server>, user: &str, code: &str, now: u64) -> Result<()> {
+    // Counted like logins: a login (a stolen cookie, say) must not be able
+    // to guess its way to a code.
+    let key = format!("step:{user}");
+    {
+        let mut s = server.lock().expect("lock");
+        let e = s.failures.entry(key.clone()).or_insert((0, 0));
+        if e.0 >= MAX_FAILURES && now < e.1 {
+            bail!(
+                "too many wrong codes; try again in {} minutes",
+                (e.1 - now).div_ceil(60)
+            );
+        }
+        if now >= e.1 {
+            *e = (0, 0);
+        }
+        e.0 += 1;
+        e.1 = now + LOCKOUT;
+    }
+    let r = step_up_answer(server, user, code, now);
+    if r.is_ok() {
+        server.lock().expect("lock").failures.remove(&key);
+    }
+    r
+}
+
+fn step_up_answer(server: &Mutex<Server>, user: &str, code: &str, now: u64) -> Result<()> {
     if !code.trim_start().starts_with('{') {
         return check_code(user, code, now);
     }
@@ -1444,6 +1472,7 @@ fn check_step_up(server: &Mutex<Server>, user: &str, code: &str, now: u64) -> Re
         origins: &origins,
     };
     let path = Path::new(paths::WEB_USERS_FILE);
+    let _lock = Users::lock(path)?;
     let mut users = Users::load(path)?;
     let u = users.users.get_mut(user).context("account removed")?;
     let id = answer.id.trim_end_matches('=');
@@ -1459,6 +1488,7 @@ fn check_step_up(server: &Mutex<Server>, user: &str, code: &str, now: u64) -> Re
 /// Password, then a TOTP code or one unused recovery code.
 fn check_login(user: &str, password: &str, code: &str, now: u64) -> Result<()> {
     let path = Path::new(paths::WEB_USERS_FILE);
+    let _lock = Users::lock(path)?;
     let mut users = Users::load(path)?;
     let Some(u) = users.users.get_mut(user) else {
         // Spend the same time as a real check, so timing does not tell
@@ -1495,6 +1525,7 @@ fn check_login(user: &str, password: &str, code: &str, now: u64) -> Result<()> {
 /// A fresh TOTP code for an operation that can do harm.
 fn check_code(user: &str, code: &str, now: u64) -> Result<()> {
     let path = Path::new(paths::WEB_USERS_FILE);
+    let _lock = Users::lock(path)?;
     let mut users = Users::load(path)?;
     let u = users.users.get_mut(user).context("account removed")?;
     match webauth::verify_totp(&u.totp_secret, code, now, u.last_step) {
@@ -1945,6 +1976,7 @@ fn run_op(
             };
             let pk = crate::webauthn::register(&answer, &ch, &site, name, now)?;
             let path = Path::new(paths::WEB_USERS_FILE);
+            let _lock = Users::lock(path)?;
             let mut users = Users::load(path)?;
             if users
                 .users
@@ -1963,6 +1995,7 @@ fn run_op(
         }
         Op::PasskeyRm { id, .. } => {
             let path = Path::new(paths::WEB_USERS_FILE);
+            let _lock = Users::lock(path)?;
             let mut users = Users::load(path)?;
             let u = users.users.get_mut(user).context("account removed")?;
             let before = u.passkeys.len();
@@ -2020,6 +2053,7 @@ fn run_op(
         }
         Op::AccountPassword { current, new, .. } => {
             let path = Path::new(paths::WEB_USERS_FILE);
+            let _lock = Users::lock(path)?;
             let mut users = Users::load(path)?;
             let u = users.users.get_mut(user).context("account removed")?;
             if !webauth::verify_password(&current, &u.password) {
@@ -2058,6 +2092,7 @@ fn run_op(
             };
             let codes = webauth::new_recovery_codes();
             let path = Path::new(paths::WEB_USERS_FILE);
+            let _lock = Users::lock(path)?;
             let mut users = Users::load(path)?;
             let u = users.users.get_mut(user).context("account removed")?;
             u.totp_secret = secret;
@@ -2577,6 +2612,23 @@ pub fn call(req: &Request) -> Result<Response> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wrong_step_up_codes_lock_the_account_for_a_while() {
+        let server = Mutex::new(Server::default());
+        let now = 1_800_000_000;
+        for _ in 0..MAX_FAILURES {
+            let e = check_step_up(&server, "nobody", "123456", now).unwrap_err();
+            assert!(!e.to_string().contains("too many"), "{e}");
+        }
+        let e = check_step_up(&server, "nobody", "123456", now + 60).unwrap_err();
+        assert!(e.to_string().contains("too many wrong codes"), "{e}");
+        // Another account is not held up; the lock ends.
+        let e = check_step_up(&server, "other", "123456", now).unwrap_err();
+        assert!(!e.to_string().contains("too many"), "{e}");
+        let e = check_step_up(&server, "nobody", "123456", now + LOCKOUT + 61).unwrap_err();
+        assert!(!e.to_string().contains("too many"), "{e}");
+    }
 
     #[test]
     fn ops_classified() {

@@ -71,6 +71,7 @@ pub fn user_ls() -> Result<()> {
 /// Removes a passkey (a lost phone or key), by its id or name.
 pub fn user_passkey_rm(name: &str, which: &str) -> Result<()> {
     sys::require_root()?;
+    let _lock = Users::lock(users_path())?;
     let mut users = Users::load(users_path())?;
     let u = users
         .users
@@ -243,6 +244,7 @@ pub fn user_add(name: &str, totp_secret: Option<String>, admin: bool) -> Result<
 /// Makes an account a hub admin, or not.
 pub fn user_admin(name: &str, on: bool) -> Result<()> {
     sys::require_root()?;
+    let _lock = Users::lock(users_path())?;
     let mut users = Users::load(users_path())?;
     let u = users
         .users
@@ -274,14 +276,19 @@ fn add_account(
 ) -> Result<()> {
     sys::require_root()?;
     crate::state::validate_name("account", name)?;
+    if Users::load(users_path())?.users.contains_key(name) {
+        bail!("there is already an account named {name}");
+    }
+    // Asked before the accounts are locked: logins wait on that lock.
+    let password = input.new_password()?;
+    let (secret, recovery, step) = enroll_totp(name, totp_secret, input)?;
+    let _lock = Users::lock(users_path())?;
     let mut users = Users::load(users_path())?;
     if users.users.contains_key(name) {
         bail!("there is already an account named {name}");
     }
     // The first account runs the hub.
     let admin = admin || users.users.is_empty();
-    let password = input.new_password()?;
-    let (secret, recovery, step) = enroll_totp(name, totp_secret, input)?;
     users.users.insert(
         name.to_string(),
         User {
@@ -305,6 +312,7 @@ fn add_account(
 
 pub fn user_rm(name: &str) -> Result<()> {
     sys::require_root()?;
+    let _lock = Users::lock(users_path())?;
     let mut users = Users::load(users_path())?;
     if users.users.remove(name).is_none() {
         bail!("no account named {name}");
@@ -322,6 +330,7 @@ pub fn user_rm(name: &str) -> Result<()> {
 /// Renames an account; its password, authenticator and recovery codes stay.
 pub fn rename_account(old: &str, new: &str) -> Result<()> {
     crate::state::validate_name("account", new)?;
+    let _lock = Users::lock(users_path())?;
     let mut users = Users::load(users_path())?;
     if users.users.contains_key(new) {
         bail!("there is already an account named {new}");
@@ -348,12 +357,18 @@ pub fn user_rename(old: &str, new: &str) -> Result<()> {
 
 pub fn user_passwd(name: &str) -> Result<()> {
     sys::require_root()?;
+    if !Users::load(users_path())?.users.contains_key(name) {
+        bail!("no account named {name}");
+    }
+    // Asked before the accounts are locked: logins wait on that lock.
+    let password = webauth::hash_password(&Input::new().new_password()?)?;
+    let _lock = Users::lock(users_path())?;
     let mut users = Users::load(users_path())?;
     let u = users
         .users
         .get_mut(name)
         .with_context(|| format!("no account named {name}"))?;
-    u.password = webauth::hash_password(&Input::new().new_password()?)?;
+    u.password = password;
     users.save(users_path())?;
     let _ = sys::systemctl(&["try-restart", units::API]);
     println!("password changed for {name}; existing logins ended");
@@ -362,13 +377,18 @@ pub fn user_passwd(name: &str) -> Result<()> {
 
 pub fn user_totp_reset(name: &str) -> Result<()> {
     sys::require_root()?;
-    let mut users = Users::load(users_path())?;
-    if !users.users.contains_key(name) {
+    if !Users::load(users_path())?.users.contains_key(name) {
         bail!("no account named {name}");
     }
+    // Asked before the accounts are locked: logins wait on that lock.
     let mut input = Input::new();
     let (secret, recovery, step) = enroll_totp(name, None, &mut input)?;
-    let u = users.users.get_mut(name).expect("checked");
+    let _lock = Users::lock(users_path())?;
+    let mut users = Users::load(users_path())?;
+    let u = users
+        .users
+        .get_mut(name)
+        .with_context(|| format!("no account named {name}"))?;
     u.totp_secret = secret;
     u.recovery = hash_codes(&recovery)?;
     u.last_step = step;

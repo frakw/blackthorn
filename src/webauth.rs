@@ -48,7 +48,33 @@ fn yes() -> bool {
     true
 }
 
+/// Held while the accounts are read, changed and written back: logins and
+/// changes come on threads of their own (and from the command line), and
+/// without it a TOTP or recovery code could count twice, and one change
+/// could undo another (a new password, say).
+pub struct UsersLock(#[allow(dead_code)] std::fs::File);
+
 impl Users {
+    /// Waits for, and takes, the lock on the accounts at `path`.
+    pub fn lock(path: &Path) -> Result<UsersLock> {
+        use std::os::fd::AsRawFd;
+        use std::os::unix::fs::OpenOptionsExt;
+        let at = path.with_extension("lock");
+        let f = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .mode(0o600)
+            .open(&at)
+            .with_context(|| format!("opening {}", at.display()))?;
+        // SAFETY: flock on a file we just opened.
+        if unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX) } != 0 {
+            return Err(std::io::Error::last_os_error())
+                .with_context(|| format!("locking {}", at.display()));
+        }
+        Ok(UsersLock(f))
+    }
+
     pub fn load(path: &Path) -> Result<Users> {
         match std::fs::read_to_string(path) {
             Ok(t) => toml::from_str(&t).with_context(|| format!("reading {}", path.display())),
@@ -353,6 +379,44 @@ pub fn describe_agent(ua: &str) -> (String, String, String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Changes from many threads at once are all kept (each one a TOTP step
+    /// taken, say): none reads what another is about to replace.
+    #[test]
+    fn changes_to_the_accounts_are_not_lost() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("web-users.toml");
+        let mut u = Users::default();
+        u.users.insert(
+            "a".into(),
+            User {
+                password: String::new(),
+                totp_secret: String::new(),
+                recovery: Vec::new(),
+                last_step: 0,
+                passkeys: Vec::new(),
+                admin: true,
+            },
+        );
+        u.save(&path).unwrap();
+        let threads: Vec<_> = (0..8)
+            .map(|_| {
+                let path = path.clone();
+                std::thread::spawn(move || {
+                    for _ in 0..25 {
+                        let _lock = Users::lock(&path).unwrap();
+                        let mut u = Users::load(&path).unwrap();
+                        u.users.get_mut("a").unwrap().last_step += 1;
+                        u.save(&path).unwrap();
+                    }
+                })
+            })
+            .collect();
+        for t in threads {
+            t.join().unwrap();
+        }
+        assert_eq!(Users::load(&path).unwrap().users["a"].last_step, 200);
+    }
 
     #[test]
     fn base32_round_trip_and_rfc_vector() {
