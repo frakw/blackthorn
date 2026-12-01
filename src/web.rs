@@ -1180,7 +1180,7 @@ fn space_controls(c: &Ctx, s: &SpaceView) -> String {
         format!(
             "<form method=\"post\" action=\"/space/{n}/root-off\" class=\"inline\" data-confirm=\"Take root back from {}? \
              What it runs as root now is cut off.\">{}<input type=\"hidden\" name=\"host\" value=\"*\">\
-             <button>Revoke root</button></form>",
+             <button>Take root back</button></form>",
             esc(&s.name),
             csrf(c)
         )
@@ -2743,7 +2743,7 @@ fn machines_card(c: &Ctx, s: &SpaceView, o: &Overview, can_manage: bool) -> Stri
         if m.root.is_some() {
             actions.push_str(&format!(
                 "<form method=\"post\" action=\"/space/{n}/root-off\" class=\"inline\" data-confirm=\"Take root on {} \
-                 back now? What it runs as root there is cut off.\">{}{hidden}<button class=\"danger\">Revoke root</button></form>",
+                 back now? What it runs as root there is cut off.\">{}{hidden}<button class=\"danger\">Take root back</button></form>",
                 esc(&m.host),
                 csrf(c)
             ));

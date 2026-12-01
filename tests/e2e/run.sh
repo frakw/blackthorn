@@ -739,7 +739,7 @@ thorn root t1-dev --for 1m | grep -q "has root on t1 until" && ok "thorn root --
 out=$(thorn root t1-ro --for 1h 2>&1) && fail "two spaces with root on t1: $out" || ok "one space at a time has root on a machine"
 echo "$out" | grep -q "t1-dev has root on t1" && ok "it says who has it" || fail "root holder: $out"
 [ "$(hub runuser -u "bt-$kd" -- ssh t1 id -un 2>/dev/null)" = "bt-$kd" ] && ok "root goes through its user login" || fail "root login"
-web_get /space/t1-dev | grep -q "Revoke root" && ok "the space page offers to revoke root" || fail "no revoke button"
+web_get /space/t1-dev | grep -q "Take root back</button>" && ok "the space page offers to take root back" || fail "no revoke button"
 web_get /host/t1 | grep -q "logins of its own" && ok "the machine page lists the spaces' logins" || fail "host page logins"
 web_get /map.svg | grep -q 'class="wire ro"' && ok "the map draws read-only logins" || fail "map ro wire"
 web_get /map.svg | grep -q 'class="wire admin"' && ok "and root" || fail "map root wire"
