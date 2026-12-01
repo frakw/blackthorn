@@ -3,7 +3,8 @@
 //! Output: every space runs as its own Unix user. Packets from those users
 //! are matched by uid; packets from anyone else (root, you, tailscaled) are
 //! left alone. A space may send only:
-//!   - to loopback,
+//!   - to loopback, but not to the hub's own admin ports (SSH, web UI) at
+//!     any of its addresses,
 //!   - DNS to the configured nameservers,
 //!   - HTTPS anywhere (if enabled; Claude Code needs Anthropic),
 //!   - to the address and SSH port of each of its machines that is not
@@ -100,6 +101,16 @@ pub fn render(plan: &Plan) -> String {
 
     if !plan.spaces.is_empty() {
         out.push_str("\tchain spaces {\n");
+        // The hub's own SSH and web UI, at any of its addresses: not for
+        // spaces (admin_from does not apply to them, and failing logins
+        // there would lock your account).
+        if !plan.inbound.admin_ports.is_empty() {
+            let _ = writeln!(
+                out,
+                "\t\tfib daddr type local tcp dport {} counter reject with tcp reset",
+                set(&plan.inbound.admin_ports)
+            );
+        }
         out.push_str("\t\toifname \"lo\" accept\n");
 
         let dns4: Vec<_> = plan.dns.iter().filter(|a| a.is_ipv4()).collect();
@@ -299,7 +310,19 @@ mod tests {
         // No admin list: admin ports are left open.
         let mut p = plan();
         p.inbound.admin_from.clear();
-        assert!(!render(&p).contains("dport { 22"));
+        let r = render(&p);
+        assert!(!r[r.find("chain input").unwrap()..].contains("dport { 22"));
+    }
+
+    #[test]
+    fn spaces_do_not_reach_the_hubs_admin_ports() {
+        let r = render(&plan());
+        let spaces = &r[r.find("chain spaces").unwrap()..r.find("chain input").unwrap()];
+        let reject = spaces
+            .find("fib daddr type local tcp dport { 22, 7180 } counter reject")
+            .expect("admin ports rejected");
+        // Before loopback (and HTTPS) are let through.
+        assert!(reject < spaces.find("oifname \"lo\" accept").unwrap());
     }
 
     #[test]

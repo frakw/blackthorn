@@ -980,6 +980,14 @@ for hk in after-capture-pane after-list-windows after-send-keys; do
   hub runuser -u "bt-$k1" -- tmux -S "$sock" set-hook -gu "$hk"
 done
 thorn screen t1-main >/dev/null && ok "and the hub still reads its screen" || fail "screen as the space's user: $(thorn screen t1-main 2>&1)"
+# The hub's own SSH and web UI, at any of its addresses; Tailscale's local API.
+for a in 127.0.0.1 "$HUB"; do
+  for port in 22 7180; do
+    hub runuser -u "bt-$k1" -- timeout 4 bash -c "exec 3<>/dev/tcp/$a/$port" 2>/dev/null && fail "the space reached the hub's port $port at $a" || true
+  done
+done
+ok "the space reaches neither the hub's SSH nor its web UI"
+hub grep -q '^InaccessiblePaths=-/run/tailscale' /etc/systemd/system/blackthorn-space@.service && ok "nor Tailscale's local API" || fail "space unit: no InaccessiblePaths"
 # Files it lists as its live chats: a FIFO, or a link to /dev/zero.
 pid=$(hub pgrep -o -u "bt-$k1")
 s="$h/.claude/sessions"

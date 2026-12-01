@@ -73,8 +73,8 @@ Each agent of a space is:
   read-only gets no key that logs in as more. Root loads the keys;
   ssh-agent refuses to let the space user read its memory;
 - **nftables rules** matching the space's uid: it may send packets only to
-  loopback, your DNS servers, HTTPS (for Anthropic), and the SSH port of
-  the machines it may reach. Everything else is rejected, including packets
+  loopback (but not the hub's own SSH and web UI), your DNS servers, HTTPS
+  (for Anthropic), and the SSH port of the machines it may reach. Everything else is rejected, including packets
   on connections that were already open, so blocks and taking a machine
   from a space take effect at once.
 

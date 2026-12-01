@@ -163,6 +163,9 @@ ProtectKernelModules=yes
 ProtectControlGroups=yes
 RestrictSUIDSGID=yes
 LockPersonality=yes
+# Tailscale's local API answers any local user: the tailnet's devices and
+# settings are not the space's to read.
+InaccessiblePaths=-/run/tailscale
 
 [Install]
 WantedBy=multi-user.target
