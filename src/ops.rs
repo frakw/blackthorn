@@ -627,18 +627,14 @@ fn recent_chats(key: &str, now: u64) -> usize {
 /// transcript.
 fn last_model(key: &str) -> Option<String> {
     use std::io::{Read, Seek, SeekFrom};
-    use std::os::unix::fs::OpenOptionsExt;
     const TAIL: u64 = 256 * 1024;
     let newest = chat_files(key)
         .into_iter()
         .filter_map(|(_, p)| Some((std::fs::symlink_metadata(&p).ok()?.modified().ok()?, p)))
         .max_by_key(|(m, _)| *m)?
         .1;
-    let mut f = std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(newest)
-        .ok()?;
+    // Checked again as it is opened: the space may have swapped in a FIFO.
+    let mut f = sys::open_own(&newest, space_uid(key).ok()?).ok()?;
     let len = f.metadata().ok()?.len();
     if len > TAIL {
         f.seek(SeekFrom::Start(len - TAIL)).ok()?;
@@ -1446,20 +1442,15 @@ fn move_workdir(s: &Run, dir: &str) -> Result<()> {
 /// starts there without asking.
 fn trust_folder(s: &Run, dir: &Path) -> Result<()> {
     use std::io::Read;
-    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
     let path = paths::space_home(&s.key).join(".claude.json");
     let uid = space_uid(&s.key)?;
     let mut text = String::new();
-    if let Ok(mut f) = std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(&path)
-    {
-        let m = f.metadata()?;
-        if !m.is_file() || m.uid() != uid {
-            bail!("{} is not the space's own file", path.display());
-        }
-        f.read_to_string(&mut text)?;
+    // The space's file: not a link, a FIFO (which would hang this) or
+    // another's, and read only so far.
+    if std::fs::symlink_metadata(&path).is_ok() {
+        sys::open_own(&path, uid)?
+            .take(16 << 20)
+            .read_to_string(&mut text)?;
     }
     let mut v: serde_json::Value =
         serde_json::from_str(&text).unwrap_or_else(|_| serde_json::json!({}));
@@ -2877,8 +2868,10 @@ pub fn login_start(name: &str, agent: Option<&str>) -> Result<LoginStarted> {
     sys::mkdir(dir, 0o700)?;
     sys::chown(dir, ids.uid, ids.gid)?;
     let home = paths::space_home(&s.key);
-    let status = Command::new("runuser")
-        .args(["-u", &user, "--", "env"])
+    // The space may have a tmux server of its own at the socket, which
+    // would never let this finish.
+    let status = Command::new("timeout")
+        .args(["-k", "2", "30", "runuser", "-u", &user, "--", "env"])
         .arg(format!("HOME={}", home.display()))
         .arg("DISABLE_AUTOUPDATER=1")
         .arg("tmux")
@@ -2917,8 +2910,10 @@ fn login_session(s: &Run, bin: &Path, args: &[&str]) -> Result<PathBuf> {
     sys::mkdir(dir, 0o700)?;
     sys::chown(dir, ids.uid, ids.gid)?;
     let home = paths::space_home(&s.key);
-    let status = Command::new("runuser")
-        .args(["-u", &user, "--", "env"])
+    // The space may have a tmux server of its own at the socket, which
+    // would never let this finish.
+    let status = Command::new("timeout")
+        .args(["-k", "2", "30", "runuser", "-u", &user, "--", "env"])
         .arg(format!("HOME={}", home.display()))
         .arg("tmux")
         .arg("-S")
@@ -3008,8 +3003,8 @@ pub fn login_api_key(name: &str, api_key: &str) -> Result<()> {
     login_cancel(&s.key);
     let user = paths::unix_user(&s.key);
     let home = paths::space_home(&s.key);
-    let mut child = Command::new("runuser")
-        .args(["-u", &user, "--", "env"])
+    let mut child = Command::new("timeout")
+        .args(["-k", "2", "60", "runuser", "-u", &user, "--", "env"])
         .arg(format!("HOME={}", home.display()))
         .arg(&cfg.codex_bin)
         .args(["login", "--with-api-key"])
@@ -3084,7 +3079,14 @@ pub fn login_cancel(key: &str) {
     let sock = paths::login_socket(key);
     if sock.exists() {
         if let Ok(mut c) = sys::command_as(&paths::unix_user(key), "tmux") {
-            let _ = c.arg("-S").arg(&sock).arg("kill-server").output();
+            let _ = c
+                .arg("-S")
+                .arg(&sock)
+                .arg("kill-server")
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status();
         }
     }
     if let Some(dir) = sock.parent() {

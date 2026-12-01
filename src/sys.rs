@@ -57,9 +57,49 @@ pub fn command_as(user: &str, prog: &str) -> Result<Command> {
 
 const AS_USER_SECS: &str = "20";
 
-/// `output`, as `user`.
+/// The most kept of what a command run as a space's user prints: what it
+/// talks to (its tmux server) is the space's, and could send without end
+/// into root's memory.
+const AS_USER_OUTPUT: u64 = 4 << 20;
+
+/// `output`, as `user`: ended if it prints more than AS_USER_OUTPUT.
 pub fn output_as(user: &str, prog: &str, args: &[&str]) -> Result<String> {
-    checked(command_as(user, prog)?, prog, args)
+    use std::io::Read;
+    let mut child = command_as(user, prog)?
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .with_context(|| format!("running {prog}"))?;
+    let errs = child.stderr.take().map(|e| {
+        std::thread::spawn(move || {
+            let mut v = Vec::new();
+            let mut e = e;
+            let _ = e.by_ref().take(64 * 1024).read_to_end(&mut v);
+            let _ = std::io::copy(&mut e, &mut std::io::sink());
+            v
+        })
+    });
+    let mut out = Vec::new();
+    if let Some(o) = child.stdout.take() {
+        let _ = o.take(AS_USER_OUTPUT + 1).read_to_end(&mut out);
+    }
+    if out.len() as u64 > AS_USER_OUTPUT {
+        let _ = child.kill();
+        let _ = child.wait();
+        bail!("{prog} {} printed too much; stopped", args.join(" "));
+    }
+    let status = child.wait().with_context(|| format!("running {prog}"))?;
+    let err = errs.and_then(|t| t.join().ok()).unwrap_or_default();
+    if !status.success() {
+        bail!(
+            "{prog} {} failed: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&err).trim()
+        );
+    }
+    Ok(String::from_utf8_lossy(&out).into_owned())
 }
 
 /// `run`, as `user`.

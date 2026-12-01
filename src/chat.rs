@@ -14,7 +14,7 @@ use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 /// The most of a transcript read at once.
 const WINDOW: u64 = 4 << 20;
@@ -650,6 +650,8 @@ pub fn send(name: &str, id: &str, text: &str, by: &str) -> Result<()> {
     let mut child = sys::command_as(&r.user(), "tmux")?
         .args(["-S", sock, "load-buffer", "-b", &buffer, "-"])
         .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
         .spawn()
         .context("tmux load-buffer")?;
     child
@@ -738,17 +740,20 @@ pub fn save_upload(s: &Run, filename: &str, data: &[u8]) -> Result<String> {
         .to_string();
     let rel = format!(".uploads/{stamp}-{clean}");
     let dir = s.workdir();
-    // As the space's user: a link it planted leads nowhere it may not write.
-    let mut child = Command::new("runuser")
-        .args(["-u", &paths::unix_user(&s.key), "--", "sh", "-c"])
-        .arg("umask 077 && set -C && mkdir -p .uploads && cat > \"$1\"")
-        .args(["sh", &rel])
-        .current_dir(&dir)
+    // As the space's user: a link it planted leads nowhere it may not
+    // write. And for a while only: `set -C` still opens a FIFO it put at
+    // the name, which would wait for a reader for good.
+    let mut child = sys::command_as(&paths::unix_user(&s.key), "sh")?
+        .arg("-c")
+        .arg("umask 077 && cd \"$1\" && set -C && mkdir -p .uploads && cat > \"$2\"")
+        .arg("sh")
+        .arg(&dir)
+        .arg(&rel)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()
-        .context("runuser")?;
+        .context("running sh as the space")?;
     child.stdin.take().context("stdin")?.write_all(data)?;
     let out = child.wait_with_output()?;
     if !out.status.success() {
