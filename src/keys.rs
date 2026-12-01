@@ -239,7 +239,9 @@ pub fn sync_agent(key: &str, files: &[std::path::PathBuf]) -> Result<()> {
     if !sock.exists() && !paths::agent_bind_socket(key).exists() {
         return Ok(());
     }
-    check_socket(key)?;
+    if !check_socket(key)? {
+        return Ok(());
+    }
     ssh_add(&sock, &["-D"]).or_else(|e| {
         // "The agent has no identities" is not an error worth stopping for.
         if e.to_string().contains("no identities") {
@@ -260,7 +262,9 @@ pub fn sync_agent(key: &str, files: &[std::path::PathBuf]) -> Result<()> {
 /// is the agent unit's own ssh-agent's. The space's user owns that
 /// ssh-agent (and the folder it makes its socket in) and could otherwise
 /// stop it and listen there itself, to be handed the private keys.
-fn check_socket(key: &str) -> Result<()> {
+/// False: the agent is not running (its old socket, left when it stopped,
+/// is removed).
+fn check_socket(key: &str) -> Result<bool> {
     use std::os::unix::fs::{FileTypeExt, OpenOptionsExt, PermissionsExt};
     let sock = paths::agent_socket(key);
     let dir = sock.parent().expect("the socket has a folder");
@@ -305,11 +309,15 @@ fn check_socket(key: &str) -> Result<()> {
     .trim()
     .parse()
     .unwrap_or(0);
+    if main <= 0 {
+        let _ = std::fs::remove_file(&sock);
+        return Ok(false);
+    }
     let peer = std::os::unix::net::UnixStream::connect(&sock)
         .ok()
         .and_then(|c| crate::sys::peer_cred(&c).ok())
         .map(|c| c.pid);
-    if !is_socket || main <= 0 || peer != Some(main) {
+    if !is_socket || peer != Some(main) {
         let _ = std::fs::remove_file(&sock);
         bail!(
             "{} is not the ssh-agent of its unit (pid {main}, but {}); not handing it keys",
@@ -319,7 +327,7 @@ fn check_socket(key: &str) -> Result<()> {
             ))
         );
     }
-    Ok(())
+    Ok(true)
 }
 
 fn ssh_add(sock: &Path, args: &[&str]) -> Result<()> {

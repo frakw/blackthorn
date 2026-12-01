@@ -31,9 +31,18 @@ cleanup() {
 }
 trap cleanup EXIT
 
-say() { printf '\n== %s\n' "$*"; }
+section=start
+say() { section=$*; printf '\n== %s\n' "$*"; }
 ok() { pass=$((pass + 1)); printf '   ok: %s\n' "$*"; }
-fail() { printf '   FAIL: %s\n' "$*"; exit 1; }
+# On GitHub Actions also as an annotation, which the API shows without a
+# login (job logs need one).
+fail() {
+  printf '   FAIL: %s\n' "$*"
+  [ -z "${GITHUB_ACTIONS:-}" ] || printf '::error title=e2e::[%s] %s\n' "$section" "$(printf '%s' "$*" | tr '\n' ' ' | cut -c1-900)"
+  exit 1
+}
+# A command that stops the script (set -e) outside a check.
+trap '[ -z "${GITHUB_ACTIONS:-}" ] || printf "::error title=e2e::[%s] line %s failed: %s\n" "$section" "$LINENO" "$(printf "%s" "$BASH_COMMAND" | cut -c1-300)"' ERR
 hub() { docker exec "$P-hub" "$@"; }
 admin() { docker exec "$P-admin" "$@"; }
 thorn() { hub /usr/local/bin/thorn "$@"; }
