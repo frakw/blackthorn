@@ -120,6 +120,22 @@ pub enum Op {
         #[serde(default)]
         bridged: bool,
     },
+    /// Moves a chat to another space (a Claude chat to a space with Claude,
+    /// whole), or carries it over into a new chat there.
+    ChatMove {
+        name: String,
+        id: String,
+        #[serde(default)]
+        bridged: bool,
+        to: String,
+    },
+    /// Imports a chat from a file (base64): a Claude Code transcript, a
+    /// Codex session, or a chat blackthorn exported.
+    ChatImport {
+        name: String,
+        filename: String,
+        data: String,
+    },
     /// The slash commands a space's chats know.
     ChatCommands {
         name: String,
@@ -638,6 +654,8 @@ impl Op {
                 | Op::CodexUpload { .. }
                 | Op::CodexStop { .. }
                 | Op::CodexAnswer { .. }
+                | Op::ChatMove { .. }
+                | Op::ChatImport { .. }
         )
     }
 
@@ -1171,6 +1189,8 @@ fn need(op: &Op) -> Need {
             },
         ),
         Op::SpaceControl { names, .. } => Need::Spaces(names.clone(), Use),
+        Op::ChatMove { name, to, .. } => Need::Spaces(vec![name.clone(), to.clone()], Manage),
+        Op::ChatImport { name, .. } => one(name, Use),
         Op::SpaceRm { name, .. }
         | Op::LoginStart { name, .. }
         | Op::LoginFinish { name, .. }
@@ -1686,6 +1706,23 @@ fn run_op(
             json(crate::asks::decide(&id, approve, user, &reason)?)
         }
         Op::ChatCommands { name } => json(crate::chat::commands(&name)?),
+        Op::ChatMove {
+            name,
+            id,
+            bridged,
+            to,
+        } => json(crate::migrate::chat_move(&name, &id, bridged, &to, user)?),
+        Op::ChatImport {
+            name,
+            filename,
+            data,
+        } => {
+            use base64::Engine as _;
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(data.trim())
+                .context("the file did not arrive whole")?;
+            json(crate::migrate::import(&name, &filename, &bytes, user)?)
+        }
         Op::ChatExport { name, id, bridged } => json(if bridged {
             crate::export::bridged(&name, &id)?
         } else {
@@ -2322,6 +2359,17 @@ pub fn all_op_names() -> Vec<String> {
             id: s(),
             bridged: false,
         },
+        Op::ChatMove {
+            name: s(),
+            id: s(),
+            bridged: false,
+            to: s(),
+        },
+        Op::ChatImport {
+            name: s(),
+            filename: s(),
+            data: s(),
+        },
         Op::ChatCommands { name: s() },
         Op::ChatSend {
             name: s(),
@@ -2642,6 +2690,8 @@ pub fn all_op_names() -> Vec<String> {
             | Op::ChatUnlock { .. }
             | Op::ChatFeed { .. }
             | Op::ChatExport { .. }
+            | Op::ChatMove { .. }
+            | Op::ChatImport { .. }
             | Op::ChatCommands { .. }
             | Op::ChatSend { .. }
             | Op::ChatKey { .. }

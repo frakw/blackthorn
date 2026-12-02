@@ -1718,6 +1718,9 @@ fn space_page(c: &Ctx, name: &str, flash: &Flash) -> Reply {
     if codex {
         b.push_str(&codex_chats_card(c, s));
     }
+    if (claude || codex) && can_use {
+        b.push_str(&import_card(c, s));
+    }
     if claude || codex {
         b.push_str(&activity_card(c, s));
     }
@@ -1937,6 +1940,23 @@ fn sharing_card(c: &Ctx, s: &SpaceView, lvl: crate::state::Level) -> String {
     }
     out.push_str("</section>");
     out
+}
+
+/// Bringing a chat in from a file.
+fn import_card(c: &Ctx, s: &SpaceView) -> String {
+    let n = url_encode(&s.name);
+    format!(
+        "<section class=\"card\" id=\"import\"><h2>Import a chat</h2><p class=\"hint\">From a file: a Claude Code \
+         transcript (<code>~/.claude/projects/…/ID.jsonl</code> on your computer), a Codex session \
+         (<code>~/.codex/sessions/…/rollout-….jsonl</code>), or a chat exported from a hub (JSON, or the OpenAI \
+         messages). A Claude transcript comes into Claude whole and goes on as it was; anything else starts a new \
+         chat here that reads it. Up to 12 MB here; larger with <code>sudo thorn chat import</code>.</p>\
+         <form method=\"post\" action=\"/space/{n}/chat-import\" class=\"stack\" data-import>{}\
+         <input type=\"file\" name=\"file\" accept=\".jsonl,.json,application/json\" required>\
+         <div class=\"buttons\"><button class=\"primary\">Import</button><span class=\"hint import-status\" \
+         aria-live=\"polite\"></span></div></form></section>",
+        csrf(c)
+    )
 }
 
 fn chats_card(c: &Ctx, s: &SpaceView) -> String {
@@ -2472,7 +2492,11 @@ fn chat_page(c: &Ctx, name: &str, id: &str, flash: &Flash) -> Reply {
         esc(&c.csrf),
         esc(name),
         esc(if feed.title.is_empty() { "Chat" } else { feed.title.as_str() }),
-        export_pop(&format!("/space/{n}/chat/{id}")),
+        (if feed.level >= Some(Level::Manage) {
+            move_pop(c, name, &format!("/space/{n}/chat/{id}"), true)
+        } else {
+            String::new()
+        }) + &export_pop(&format!("/space/{n}/chat/{id}")),
         esc(&id[..8.min(id.len())]),
         if feed.cut {
             format!(
@@ -2498,6 +2522,86 @@ fn chat_page(c: &Ctx, name: &str, id: &str, flash: &Flash) -> Reply {
             &body,
             flash,
         ),
+    )
+}
+
+/// Moves a chat (form field `to`) and opens it where it went.
+fn chat_moved(
+    c: &Ctx,
+    name: &str,
+    id: &str,
+    bridged: bool,
+    form: &HashMap<String, String>,
+    here: &str,
+) -> Reply {
+    match get::<crate::migrate::Moved>(
+        c,
+        Op::ChatMove {
+            name: name.into(),
+            id: id.into(),
+            bridged,
+            to: f(form, "to").into(),
+        },
+    ) {
+        Ok(m) => back(
+            &m.page(),
+            Ok(if !m.note.is_empty() {
+                m.note.clone()
+            } else if m.carried {
+                format!("carried over from {name}: this chat reads the old one, which stays there")
+            } else {
+                format!("moved here from {name}")
+            }),
+        ),
+        Err(e) => back(here, Err(e)),
+    }
+}
+
+/// A button that pops up the other spaces to move a chat to.
+fn move_pop(c: &Ctx, name: &str, here: &str, claude_chat: bool) -> String {
+    let Ok(o) = get::<Overview>(c, Op::Overview) else {
+        return String::new();
+    };
+    let options: String = o
+        .spaces
+        .iter()
+        .filter(|s| s.name != name && !matches!(s.level, Some(l) if l < Level::Manage))
+        .filter(|s| s.has(crate::config::CLAUDE) || s.bridged.is_some())
+        .map(|s| {
+            let how = if claude_chat && s.has(crate::config::CLAUDE) {
+                "moves whole"
+            } else {
+                "carried over"
+            };
+            format!(
+                "<option value=\"{}\">{} ({}; {how})</option>",
+                esc(&s.name),
+                esc(&s.name),
+                esc(&s
+                    .agents
+                    .iter()
+                    .map(|a| a.agent.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", "))
+            )
+        })
+        .collect();
+    if options.is_empty() {
+        return String::new();
+    }
+    pop_dialog(
+        c,
+        &format!("{here}/move"),
+        "Move",
+        "",
+        "Move to another space",
+        &format!(
+            "<label>Space <select name=\"to\">{options}</select></label><p class=\"hint\">A Claude chat moves \
+             whole to a space with Claude: it leaves this one, and goes on there as it was. Otherwise it is \
+             carried over: a new chat there gets all of this one as a file and goes on from it; this chat \
+             stays here.</p>"
+        ),
+        "Move",
     )
 }
 
@@ -2640,6 +2744,7 @@ fn chat_post(c: &Ctx, name: &str, id: &str, action: &str, form: &HashMap<String,
             }
             Err(e) => back(&here, Err(e)),
         },
+        "move" => chat_moved(c, name, id, false, form, &here),
         "send" => answer(
             get(
                 c,
@@ -3166,6 +3271,23 @@ fn space_post(c: &Ctx, name: &str, action: &str, form: &HashMap<String, String>)
             .map(|r| format!("secret {} removed: {}", f(form, "secret"), r.join("; "))),
         ),
         "codex-new" => codex_new(c, name, form),
+        "chat-import" => {
+            let r = get::<crate::migrate::Moved>(
+                c,
+                Op::ChatImport {
+                    name: name.into(),
+                    filename: f(form, "filename").into(),
+                    data: f(form, "data").into(),
+                },
+            );
+            match r {
+                Ok(m) => Reply::Json(
+                    200,
+                    serde_json::json!({ "ok": "imported", "data": m.page() }).to_string(),
+                ),
+                Err(e) => Reply::Json(400, serde_json::json!({ "error": e }).to_string()),
+            }
+        }
         "codex-unlock" => unlock(c, form, &here),
         "start" => control(Action::Start),
         "stop" => control(Action::Stop),
@@ -5939,7 +6061,11 @@ fn codex_page(
             codex_model_picker(&models, &feed.model, &feed.effort, true),
         )
     };
-    let export = export_pop(&here);
+    let export = (if feed.level >= Some(Level::Manage) {
+        move_pop(c, name, &here, false)
+    } else {
+        String::new()
+    }) + &export_pop(&here);
     let rename = if may {
         pop_dialog(
             c,
@@ -6129,6 +6255,7 @@ fn codex_post(
                 &here,
             )
         }
+        "move" => chat_moved(c, name, id, true, form, &here),
         "rename" => answer(
             get(
                 c,

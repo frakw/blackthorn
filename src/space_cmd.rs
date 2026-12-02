@@ -741,6 +741,50 @@ fn codex_chat(space: &str, chat: &str) -> Result<String> {
     }
 }
 
+/// thorn chat move / thorn codex move
+pub fn chat_move(space: &str, chat: &str, bridged: bool, to: &str) -> Result<()> {
+    sys::require_root()?;
+    let id = if bridged {
+        codex_chat(space, chat)?
+    } else {
+        chat.to_string()
+    };
+    let m = crate::migrate::chat_move(space, &id, bridged, to, &by_cli())?;
+    print_moved(&m);
+    Ok(())
+}
+
+/// thorn chat import SPACE FILE
+pub fn chat_import(space: &str, file: &std::path::Path) -> Result<()> {
+    sys::require_root()?;
+    let meta = std::fs::metadata(file).with_context(|| format!("reading {}", file.display()))?;
+    if meta.len() > crate::migrate::MAX_IMPORT as u64 {
+        bail!("files up to {} MB", crate::migrate::MAX_IMPORT >> 20);
+    }
+    let data = std::fs::read(file).with_context(|| format!("reading {}", file.display()))?;
+    let name = file
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let m = crate::migrate::import(space, &name, &data, &by_cli())?;
+    print_moved(&m);
+    Ok(())
+}
+
+fn print_moved(m: &crate::migrate::Moved) {
+    if m.carried {
+        println!(
+            "carried over into a new chat in {}: {} (it reads the old one)",
+            m.space, m.id
+        );
+    } else {
+        println!("in {} now: chat {}", m.space, m.id);
+    }
+    if !m.note.is_empty() {
+        println!("{}", m.note);
+    }
+}
+
 /// thorn chat export / thorn codex export
 pub fn chat_export(
     space: &str,

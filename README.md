@@ -323,6 +323,7 @@ restores the old settings at any time.
 | `thorn chat ls SPACE` / `chat new SPACE [--name N]` / `chat send SPACE ID TEXT` / `chat stop SPACE ID` / `chat rm SPACE ID` | A space's Claude chats |
 | `thorn chat new SPACE [--name N]` / `chat open SPACE ID` | Start a new chat, or go back to one |
 | `thorn chat export SPACE ID [-f md\|html\|json\|openai] [-o FILE]` | Export a chat to one file (`thorn codex export` / `thorn antigravity export` for theirs) |
+| `thorn chat move SPACE ID TO` / `thorn codex move SPACE CHAT TO` / `thorn chat import SPACE FILE` | Move a chat to another space (whole, or carried over into a new chat); import one from a Claude Code, Codex or exported file |
 | `thorn claude remote SPACE [on\|off]` | Claude's Remote Control (the Claude app, claude.ai/code): how it stands; on, or off: one local conversation, only from the hub (`thorn remote SPACE on\|off` does the same) |
 | `thorn rm SPACE [--purge] [--purge-data]` | Delete; files are archived unless `--purge`; its folder on the machine stays unless `--purge-data` |
 | `thorn host add NAME USER@IP [--port P]` | Register a machine and create its key |
@@ -755,6 +756,27 @@ From the hub: `sudo thorn chat export SPACE ID [-f md|html|json|openai]
 [-o FILE]` for Claude, `sudo thorn codex export` (or `thorn antigravity
 export`) for the others. A Claude chat longer than 64 MB, or a bridged
 chat older than its 500 latest turns, loses its start (the file says so).
+
+**Move** (on a chat's page, for who may manage both spaces) takes a chat
+to another space. A Claude chat going to a space with Claude moves whole:
+its transcript goes there and leaves this space, and it goes on as it was
+(continue it from the hub). Any other way (a Codex or Antigravity chat, or
+to a space of another agent) it is *carried over*: the chat, as Markdown,
+is saved in the other space's `.uploads/`, and a new chat starts there that
+reads it and says where it left off; the old chat stays. `sudo thorn chat
+move SPACE ID TO`, `sudo thorn codex move SPACE CHAT TO`.
+
+**Import a chat** (a card on the space's page, or `sudo thorn chat import
+SPACE FILE`) brings one in from a file:
+
+- a Claude Code transcript, `~/.claude/projects/<folder>/<id>.jsonl` on
+  your computer: into a space with Claude it comes whole, keeping its id
+  (unless the space has it already), and goes on there;
+- a Codex session, `~/.codex/sessions/<date>/rollout-<...>.jsonl`;
+- a chat exported from a hub (JSON or the OpenAI messages).
+
+Anything but a Claude transcript into Claude is carried over as above.
+The web takes files up to 12 MB, the command line 64 MB.
 
 ### Sharing spaces
 

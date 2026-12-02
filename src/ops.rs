@@ -1040,7 +1040,7 @@ const GOOGLE_MARK: &str = "google";
 /// Writes a file in a space's home as the space's user, so a link it put
 /// there leads nowhere it may not write: `dir` (made if missing) and
 /// `name` are under its home. The file is replaced whole.
-fn write_as_space(key: &str, dir: &str, name: &str, content: &str) -> Result<()> {
+pub(crate) fn write_as_space(key: &str, dir: &str, name: &str, content: &str) -> Result<()> {
     use std::io::Write as _;
     let home = paths::space_home(key);
     let mut child = sys::command_as(&paths::unix_user(key), "sh")?
@@ -1556,7 +1556,7 @@ pub fn default_rc_name(host: &str, space: &str) -> String {
 }
 
 /// How Claude Code names a project's folder under ~/.claude/projects.
-fn project_dir_name(path: &Path) -> String {
+pub(crate) fn project_dir_name(path: &Path) -> String {
     path.to_string_lossy()
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
@@ -2458,7 +2458,7 @@ pub fn chat_stop(name: &str, id: &str) -> Result<String> {
 
 /// Closes the window a chat runs in, if it has one, and waits (up to ten
 /// seconds) for Claude Code to finish writing. Whether there was one.
-fn close_window(key: &str, id: &str) -> Result<bool> {
+pub(crate) fn close_window(key: &str, id: &str) -> Result<bool> {
     let Some(w) = chat_windows(key)
         .into_iter()
         .find(|w| id.starts_with(w.as_str()))

@@ -25,6 +25,7 @@ mod keys;
 mod logins;
 mod map;
 mod markdown;
+mod migrate;
 mod notify;
 mod ops;
 mod paths;
@@ -532,6 +533,23 @@ enum ChatCmd {
         #[command(flatten)]
         to: ExportTo,
     },
+    /// Move a chat to another space. To a space with Claude it moves whole
+    /// (and leaves this one); else it is carried over: a new chat there
+    /// gets all of it as a file and goes on from it.
+    Move {
+        space: String,
+        id: String,
+        to: String,
+    },
+    /// Import a chat from a file into a space (any agent): a Claude Code
+    /// transcript (~/.claude/projects/.../ID.jsonl), a Codex session
+    /// (~/.codex/sessions/.../rollout-....jsonl), or a chat a hub exported
+    /// (json, openai). A Claude transcript comes into Claude whole; anything
+    /// else starts a new chat that reads it.
+    Import {
+        space: String,
+        file: std::path::PathBuf,
+    },
 }
 
 /// Where an exported chat goes, and as what.
@@ -667,6 +685,13 @@ enum BridgeChatCmd {
         chat: String,
         #[command(flatten)]
         to: ExportTo,
+    },
+    /// Carry a chat over to another space: a new chat there gets all of
+    /// it as a file and goes on from it; this one stays.
+    Move {
+        space: String,
+        chat: String,
+        to: String,
     },
 }
 
@@ -1027,6 +1052,7 @@ fn chat_cmd(c: BridgeChatCmd) -> Result<()> {
         BridgeChatCmd::Rename { space, chat, name } => s::codex_rename(&space, &chat, &name),
         BridgeChatCmd::Archive { space, chat } => s::codex_archive(&space, &chat),
         BridgeChatCmd::Rm { space, chat } => s::codex_delete(&space, &chat),
+        BridgeChatCmd::Move { space, chat, to } => s::chat_move(&space, &chat, true, &to),
         BridgeChatCmd::Export { space, chat, to } => {
             s::chat_export(&space, &chat, true, &to.format, to.output.as_deref())
         }
@@ -1159,6 +1185,8 @@ fn run(cli: Cli) -> Result<()> {
                 message,
             } => s::chat_new(&space, name.as_deref(), message.as_deref()),
             ChatCmd::Open { space, id } => s::chat_open(&space, Some(&id), None),
+            ChatCmd::Move { space, id, to } => s::chat_move(&space, &id, false, &to),
+            ChatCmd::Import { space, file } => s::chat_import(&space, &file),
             ChatCmd::Export { space, id, to } => {
                 s::chat_export(&space, &id, false, &to.format, to.output.as_deref())
             }
@@ -1535,6 +1563,8 @@ mod tests {
             ("chat_stop", &["chat", "stop"]),
             ("chat_send", &["chat", "send"]),
             ("chat_export", &["chat", "export"]),
+            ("chat_move", &["chat", "move"]),
+            ("chat_import", &["chat", "import"]),
             ("space_share", &["share"]),
             ("space_owner", &["owner"]),
             ("space_remote", &["remote"]),

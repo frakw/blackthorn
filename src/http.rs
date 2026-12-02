@@ -232,7 +232,9 @@ pub fn read_request<R: Read>(r: BufReader<R>, remote: IpAddr) -> Result<Request>
 /// Where files for a chat are sent: a Claude chat's `/chat-upload`, a
 /// Codex chat's `/space/N/codex/ID/upload`.
 fn is_upload(path: &str) -> bool {
-    path.ends_with("/chat-upload") || (path.contains("/codex/") && path.ends_with("/upload"))
+    path.ends_with("/chat-upload")
+        || path.ends_with("/chat-import")
+        || (path.contains("/codex/") && path.ends_with("/upload"))
 }
 
 fn reason(status: u16) -> &'static str {

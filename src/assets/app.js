@@ -1399,3 +1399,41 @@ document.querySelectorAll("time[data-local]").forEach(function (t) {
     }
   });
 })();
+
+// Importing a chat: the file goes as base64, like an upload; the page then
+// opens the chat.
+(function () {
+  Array.prototype.forEach.call(document.querySelectorAll("form[data-import]"), function (form) {
+    var input = form.querySelector("input[type=file]");
+    var status = form.querySelector(".import-status");
+    var button = form.querySelector("button.primary");
+    form.addEventListener("submit", function (e) {
+      e.preventDefault();
+      var file = input.files && input.files[0];
+      if (!file) return;
+      if (file.size > 12 * 1024 * 1024) {
+        status.textContent = "Over 12 MB: import it with sudo thorn chat import on the hub.";
+        return;
+      }
+      button.disabled = true;
+      status.textContent = "Importing…";
+      var r = new FileReader();
+      r.onload = function () {
+        var body = new URLSearchParams();
+        body.set("csrf", form.querySelector("input[name=csrf]").value);
+        body.set("js", "1");
+        body.set("filename", file.name);
+        body.set("data", String(r.result).replace(/^data:[^,]*,/, ""));
+        fetch(form.action, { method: "POST", body: body, credentials: "same-origin" })
+          .then(function (x) { return x.json(); })
+          .then(function (j) {
+            if (j.error) throw new Error(j.error);
+            window.location.assign(j.data + "?ok=" + encodeURIComponent("imported"));
+          })
+          .catch(function (err) { status.textContent = err.message; button.disabled = false; });
+      };
+      r.onerror = function () { status.textContent = "the file could not be read"; button.disabled = false; };
+      r.readAsDataURL(file);
+    });
+  });
+})();

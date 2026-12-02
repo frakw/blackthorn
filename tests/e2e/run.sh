@@ -1136,6 +1136,36 @@ echo "$page" | grep -q 'id="agents"' && echo "$page" | grep -q "Sign in to Claud
 echo "$page" | grep -q 'data-src="/space/t1-both/screen?agent=codex"' && ok "and a terminal for each agent" || fail "both terminals"
 scr=$(web_get "/space/t1-both/screen?agent=codex")
 case "$scr" in "("*) fail "codex screen: $scr";; *) ok "each agent's terminal can be read";; esac
+say "moving and importing chats"
+mid=9d8e7f60-1111-4222-8333-444455556666
+hub sh -c "printf '%s\n' '{\"type\":\"user\",\"sessionId\":\"$mid\",\"message\":{\"role\":\"user\",\"content\":\"plan the backups\"}}' '{\"type\":\"assistant\",\"sessionId\":\"$mid\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"Nightly, to the NAS.\"}]}}' > /tmp/imp.jsonl"
+thorn chat import t1-both /tmp/imp.jsonl | grep -q "in t1-both now: chat $mid" && ok "a Claude Code transcript imports whole, keeping its id" || fail "chat import: $(thorn chat import t1-both /tmp/imp.jsonl 2>&1)"
+f=$(hub find "/var/lib/blackthorn/spaces/$kbc/.claude/projects" -name "$mid.jsonl")
+[ -n "$f" ] && [ "$(hub stat -c %U "$f")" = "bt-$kbc" ] && ok "as the space's own file" || fail "imported file: $f"
+thorn chat ls t1-both | grep -q "plan the backups" && ok "and is listed with its chats" || fail "imported chat ls: $(thorn chat ls t1-both)"
+thorn chat import t1-both /tmp/imp.jsonl | grep -q "in t1-both now: chat $mid" && fail "the same id twice" || ok "imported again, it gets an id of its own"
+hub touch -d '2 hours ago' "$f"
+thorn chat move t1-both "${mid%%-*}" t1-main | grep -q "in t1-main now: chat $mid" && ok "thorn chat move moves a Claude chat to another space" || fail "chat move: $(thorn chat move t1-both "$mid" t1-main 2>&1)"
+hub test -e "$f" && fail "it is still in the old space" || ok "and it leaves the old one"
+thorn chat ls t1-main | grep -q "plan the backups" && ok "the other space lists it" || fail "moved chat ls: $(thorn chat ls t1-main)"
+web_get "/space/t1-main/chat/$mid" | grep -q "Nightly, to the NAS." && ok "and shows it" || fail "moved chat page"
+out=$(thorn codex move t1-codex "$cid2" t1-both 2>&1)
+nid=$(echo "$out" | awk '/carried over/{print $NF}' | tr -d '()' )
+echo "$out" | grep -q "carried over into a new chat in t1-both" && ok "a Codex chat is carried over to another space" || fail "codex move: $out"
+for _ in $(seq 10); do thorn codex chats t1-both | grep -q "(continued)" && break; sleep 1; done
+thorn codex chats t1-both | grep -q "(continued)" && ok "as a new chat named after it" || fail "carried chat: $(thorn codex chats t1-both)"
+hub sh -c "ls /var/lib/blackthorn/spaces/$kbx/t1-both/.uploads/ | grep -q 't1-codex-.*\.md'" && ok "which gets the old one as Markdown" || fail "carried file: $(hub ls /var/lib/blackthorn/spaces/$kbx/t1-both/.uploads/ 2>&1)"
+thorn codex chats t1-codex | grep -q "${cid2}" && ok "while the old one stays" || fail "old codex chat"
+hub sh -c "printf '%s\n' '{\"type\":\"session_meta\",\"payload\":{\"id\":\"s1\"}}' '{\"type\":\"response_item\",\"payload\":{\"type\":\"message\",\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":\"tidy the logs\"}]}}' > /tmp/rollout.jsonl"
+thorn chat import t1-both /tmp/rollout.jsonl | grep -q "carried over into a new chat in t1-both" && ok "a Codex session is imported into a new chat" || fail "codex import: $(thorn chat import t1-both /tmp/rollout.jsonl 2>&1)"
+thorn codex chats t1-both | grep -q "tidy the logs (continued)" && ok "named after its first message" || fail "codex import title: $(thorn codex chats t1-both)"
+hub sh -c "echo nonsense > /tmp/bad.json"
+thorn chat import t1-both /tmp/bad.json 2>&1 | grep -q "not a chat this hub knows" && ok "a file that is no chat is refused" || fail "bad import"
+web_get /space/t1-both | grep -q 'data-import' && ok "the space page offers to import" || fail "import card"
+web_get "/space/t1-codex/codex/$cid2" | grep -q "Move to another space" && ok "and a chat's page to move it" || fail "move button"
+b64=$(printf '%s' '{"messages":[{"role":"user","content":"hello from elsewhere"},{"role":"assistant","content":"hi"}]}' | base64 -w0)
+r=$(web_json /space/t1-both/chat-import --data-urlencode "filename=chat.json" --data-urlencode "data=$b64")
+case "$r" in *'"data":"/space/t1-both/codex/'*) ok "the web imports OpenAI messages, opening the new chat";; *) fail "web import: $r";; esac
 thorn agent add t1-both codex 2>&1 | grep -q "runs codex already" && ok "an agent is added once" || fail "agent add twice"
 out=$(thorn agent rm t1-both codex 2>&1)
 echo "$out" | grep -q "no longer runs codex" && ok "thorn agent rm takes Codex away" || fail "agent rm: $out"
