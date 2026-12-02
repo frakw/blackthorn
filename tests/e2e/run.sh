@@ -1166,6 +1166,27 @@ web_get "/space/t1-codex/codex/$cid2" | grep -q "Move to another space" && ok "a
 b64=$(printf '%s' '{"messages":[{"role":"user","content":"hello from elsewhere"},{"role":"assistant","content":"hi"}]}' | base64 -w0)
 r=$(web_json /space/t1-both/chat-import --data-urlencode "filename=chat.json" --data-urlencode "data=$b64")
 case "$r" in *'"data":"/space/t1-both/codex/'*) ok "the web imports OpenAI messages, opening the new chat";; *) fail "web import: $r";; esac
+
+say "the web in other languages"
+page=$(admin curl -s -b /tmp/jar -H "Accept-Language: zh-TW,zh;q=0.9,en;q=0.8" "http://$HUB:7180/spaces")
+echo "$page" | grep -q '<html lang="zh-TW">' && echo "$page" | grep -q '>空間</a>' && ok "a browser asking for Chinese gets the page in it" || fail "zh-TW page: $(echo "$page" | head -c 800)"
+h=$(admin curl -s -D - -o /dev/null "http://$HUB:7180/lang?to=ja&back=/spaces")
+echo "$h" | grep -qi '^location: /spaces' && echo "$h" | grep -qi 'set-cookie: bt_lang=ja' && ok "choosing a language keeps it in a cookie" || fail "lang choice: $h"
+admin curl -s -D - -o /dev/null "http://$HUB:7180/lang?to=ja&back=//evil.example" | grep -qi '^location: /\s*$' && ok "and goes back only within the hub" || fail "lang back"
+page=$(admin curl -s -b /tmp/jar -H "Cookie: bt_lang=ja" "http://$HUB:7180/space/t1-main/chat/$mid")
+echo "$page" | grep -q 'Nightly, to the NAS.' && ok "what a chat says is left as it is" || fail "chat in ja: $(echo "$page" | head -c 600)"
+# For translators: what the pages say that a catalog lacks, as notes on the run.
+for lang in zh-TW; do
+  for p in / /spaces /space/t1-both /space/t1-main /space/t1-codex "/space/t1-codex/codex/$cid2" "/space/t1-main/chat/$mid" /hosts /host/t1 /settings /account /chats /approvals; do
+    web_get "$p"
+  done | docker exec -i "$P-hub" /usr/local/bin/thorn _i18n-missing "$lang" | sort -u > "/tmp/i18n-$lang.txt"
+  n=$(wc -l < "/tmp/i18n-$lang.txt")
+  ok "$n texts to translate into $lang"
+  split -C 6000 "/tmp/i18n-$lang.txt" "/tmp/i18n-$lang-part-"
+  for f in /tmp/i18n-$lang-part-*; do
+    printf '::notice title=i18n %s %s::%s\n' "$lang" "$(basename "$f")" "$(sed -e 's/%/%25/g' "$f" | awk '{printf "%s%%0A", $0}')"
+  done
+done
 thorn agent add t1-both codex 2>&1 | grep -q "runs codex already" && ok "an agent is added once" || fail "agent add twice"
 out=$(thorn agent rm t1-both codex 2>&1)
 echo "$out" | grep -q "no longer runs codex" && ok "thorn agent rm takes Codex away" || fail "agent rm: $out"

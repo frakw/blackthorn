@@ -32,6 +32,8 @@ thread_local! {
     /// API with every call made for it.
     static META: std::cell::RefCell<(Option<String>, Option<String>)> =
         const { std::cell::RefCell::new((None, None)) };
+    /// The language this request's pages are in (see i18n.rs).
+    static LANG: std::cell::Cell<&'static str> = const { std::cell::Cell::new("en") };
 }
 
 /// A request to the API, with this browser's User-Agent and chat token.
@@ -167,6 +169,11 @@ fn handle(req: http::Request) -> http::Response {
     let token = cookie(&req, COOKIE);
     let agent = req.header("User-Agent").next().map(String::from);
     META.with(|m| *m.borrow_mut() = (agent, cookie(&req, CHAT_COOKIE)));
+    let lang = crate::i18n::pick(
+        cookie_text(&req, crate::i18n::COOKIE).as_deref(),
+        req.header("Accept-Language").next(),
+    );
+    LANG.with(|l| l.set(lang));
     let form = if method == "POST" {
         parse_form(&req.body)
     } else {
@@ -237,6 +244,16 @@ fn handle(req: http::Request) -> http::Response {
         headers,
         body,
     }
+}
+
+/// A short plain cookie (a language code).
+fn cookie_text(req: &http::Request, name: &str) -> Option<String> {
+    req.header("Cookie")
+        .flat_map(|v| v.split(';'))
+        .filter_map(|kv| kv.trim().split_once('='))
+        .find(|(k, _)| *k == name)
+        .map(|(_, v)| v.to_string())
+        .filter(|v| v.len() <= 16 && v.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
 }
 
 fn cookie(req: &http::Request, name: &str) -> Option<String> {
@@ -332,6 +349,29 @@ fn route(
         ("GET", "/static/app.css") => return Reply::Asset("text/css; charset=utf-8", CSS),
         ("GET", "/static/app.js") => return Reply::Asset("text/javascript; charset=utf-8", JS),
         ("GET", "/static/logo.svg") => return Reply::Asset("image/svg+xml", LOGO_FILE),
+        // The language of the pages, kept in a cookie; back where it was.
+        ("GET", "/lang") => {
+            let to = query
+                .get("to")
+                .and_then(|l| crate::i18n::known(l))
+                .unwrap_or("en");
+            let back = query
+                .get("back")
+                .filter(|b| {
+                    b.starts_with('/')
+                        && !b.starts_with("//")
+                        && !b.chars().any(|c| c == '\\' || c.is_control())
+                })
+                .cloned()
+                .unwrap_or_else(|| "/".into());
+            return Reply::Redirect(
+                back,
+                Some(format!(
+                    "{}={to}; Path=/; Max-Age=31536000; SameSite=Lax",
+                    crate::i18n::COOKIE
+                )),
+            );
+        }
         ("GET", "/login") => return login_page(query.get("err").map(|s| s.as_str())),
         ("POST", "/login") => return login_post(form, client),
         ("POST", "/login/passkey") => return passkey_login_post(form, client),
@@ -785,18 +825,38 @@ fn page_with(c: &Ctx, title: &str, body: &str, flash: &Flash, head: &str) -> Str
             csrf(c)
         )
     };
-    format!(
-        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\
+    let lang = LANG.with(|l| l.get());
+    let langs: String = crate::i18n::LANGS
+        .iter()
+        .map(|(code, label)| {
+            if *code == lang {
+                format!("<b lang=\"{code}\">{label}</b>")
+            } else {
+                format!(
+                    "<a href=\"/lang?to={code}&amp;back={}\" lang=\"{code}\" hreflang=\"{code}\">{label}</a>",
+                    url_encode(&c.path)
+                )
+            }
+        })
+        .collect();
+    let out = format!(
+        "<!doctype html><html lang=\"{lang}\"><head><meta charset=\"utf-8\">\
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
          <title>{} · blackthorn</title><link rel=\"stylesheet\" href=\"/static/app.css\">\
          <link rel=\"icon\" href=\"/static/logo.svg\" type=\"image/svg+xml\">{head}\
          <script src=\"/static/app.js\" defer></script></head><body{}>\
          <header class=\"top\"><div class=\"bar\"><a class=\"brand\" href=\"/\">{LOGO}blackthorn</a>\
          <span class=\"version\" title=\"blackthorn version\">v{VERSION}</span></div>{nav}</header>\
-         <main>{fl}{body}</main></body></html>",
+         <main>{fl}{body}</main><footer class=\"langs\" translate=\"no\" aria-label=\"Language\">{langs}</footer>\
+         </body></html>",
         esc(title),
         if c.passkey { " data-passkey=\"1\"" } else { "" },
-    )
+    );
+    if lang == "en" {
+        out
+    } else {
+        crate::i18n::html(lang, &out)
+    }
 }
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -2486,7 +2546,7 @@ fn chat_page(c: &Ctx, name: &str, id: &str, flash: &Flash) -> Reply {
         "<div class=\"chat-page\" data-feed=\"/space/{n}/chat/{id}/feed\" data-offset=\"{}\" data-csrf=\"{}\">\
          <div class=\"page-head\"><div><p class=\"crumbs\"><a href=\"/space/{n}#chats\">← {}</a></p>\
          <h1 class=\"chat-h\">{}</h1></div><div class=\"buttons\">{}<code class=\"hint\">{}</code></div></div>\
-         <div class=\"chat-log\" id=\"chat-log\" aria-live=\"polite\">{}{}</div>\
+         <div class=\"chat-log\" id=\"chat-log\" aria-live=\"polite\" translate=\"no\">{}{}</div>\
          <div id=\"chat-state\">{}</div>{composer}</div>",
         feed.offset,
         esc(&c.csrf),
@@ -6111,7 +6171,7 @@ fn codex_page(
         "<div class=\"codex-page\" data-feed=\"{here}/feed?turns={turns}\" data-version=\"{}\" data-csrf=\"{}\">\
          <div class=\"page-head\"><div><p class=\"crumbs\"><a href=\"/space/{n}#chats\">← {}</a></p>\
          <h1 class=\"chat-h\" id=\"chat-title\">{}</h1></div><div class=\"buttons\">{rename}{archive}{export}<code class=\"hint\">{}</code></div></div>\
-         {older}<div class=\"chat-log\" id=\"chat-log\" aria-live=\"polite\">{}</div>\
+         {older}<div class=\"chat-log\" id=\"chat-log\" aria-live=\"polite\" translate=\"no\">{}</div>\
          <div id=\"chat-state\">{}</div>{composer}</div>",
         feed.version,
         esc(&c.csrf),

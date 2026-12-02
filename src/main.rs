@@ -20,6 +20,7 @@ mod harden;
 mod highlight;
 mod host_cmd;
 mod http;
+mod i18n;
 mod init_cmd;
 mod keys;
 mod logins;
@@ -388,6 +389,10 @@ enum Cmd {
     LoadKeys { key: String },
     #[command(name = "_tick", hide = true)]
     Tick,
+    /// For translators: the text of a page (on standard input) that the
+    /// language's catalog does not have, one per line.
+    #[command(name = "_i18n-missing", hide = true)]
+    I18nMissing { lang: String },
     #[command(name = "_certs", hide = true)]
     Certs,
     #[command(name = "_api", hide = true)]
@@ -1470,6 +1475,15 @@ fn run(cli: Cli) -> Result<()> {
         Cmd::AcpBridge { key } => acp_bridge::run(&key),
         Cmd::LoadKeys { key } => init_cmd::load_keys(&key),
         Cmd::Tick => init_cmd::tick(),
+        Cmd::I18nMissing { lang } => {
+            use std::io::Read as _;
+            let mut page = String::new();
+            std::io::stdin().take(16 << 20).read_to_string(&mut page)?;
+            for m in i18n::missing(&lang, &page) {
+                println!("{m}");
+            }
+            Ok(())
+        }
         Cmd::Certs => init_cmd::certs_tick(),
         Cmd::Api => api::serve(),
         Cmd::WebServe => web::serve(),
