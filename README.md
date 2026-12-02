@@ -96,6 +96,8 @@ from those only.
   because they cannot start Remote Control.
 - For Codex spaces: a ChatGPT plan with Codex (device code sign-in allowed
   for your account or workspace), or an OpenAI API key.
+- For Gemini spaces: a Google account (Gemini's free tier or a Google AI
+  plan), or a Gemini API key.
 - Machines to manage (Linux, macOS or Windows with OpenSSH Server),
   reachable from the hub at a fixed IP address. A Tailscale or Headscale
   tailnet works well. Logins of each space's own are for Linux machines;
@@ -124,7 +126,7 @@ That one line:
    authenticator app.
 
 It ends by printing the web UI's address. Open it, log in, and do the rest
-there: on Settings, install Claude Code and/or Codex (each with its maker's
+there: on Settings, install Claude Code, Codex and/or Gemini CLI (each with its maker's
 installer, into a root-owned place, so spaces run it but cannot change it;
 the same button updates it later); then add a machine, create a space on
 it, and sign it in.
@@ -301,10 +303,12 @@ restores the old settings at any time.
 | `thorn ls` | Spaces: machines, agents, logins, state, what they can reach |
 | `thorn new HOST [--agent A[,B]] [--name N] [--access user\|read-only] [--root 8h\|forever\|no] [--single] [--local] [--arg A]...` | Create a space on a machine, with one agent or several (`--agent claude,codex`) |
 | `thorn agent ls SPACE` / `agent add SPACE AGENT` / `agent rm SPACE AGENT [--purge]` | A space's agents: list, add one, take one away (its sign-in and chats are archived unless `--purge`) |
-| `thorn login SPACE [--agent A] [--api-key]` | Sign a space's Claude or Codex in, then start it (Codex: a device code, or an API key on standard input) |
+| `thorn login SPACE [--agent A] [--api-key]` | Sign a space's Claude, Codex or Gemini in, then start it (Codex: a device code; Gemini: a Google page and its code; either: an API key on standard input) |
 | `thorn codex status` / `install` | OpenAI's Codex on the hub: its version; install or update it |
 | `thorn codex chats\|show\|new\|send\|stop\|answer\|rename\|archive\|rm\|models SPACE ...` | A Codex space's chats: list, read, start, write (with `--file`, `--model`, `--effort`), stop, answer what Codex asks, delete a chat; the models it offers |
 | `thorn codex remote SPACE [on\|off]` / `pair` / `devices` / `unpair SPACE DEVICE` | The Codex app's Remote Control of a space: on or off, a pairing code, the devices paired |
+| `thorn gemini status` / `install` | Google's Gemini CLI on the hub: its version; install or update it |
+| `thorn gemini chats\|show\|new\|send\|stop\|answer\|rename\|archive\|rm SPACE ...` | A Gemini (or other ACP agent's) space's chats, as for Codex |
 | `thorn start\|stop\|restart SPACE... \| --all [--agent A]` | Control spaces (each of their agents, or one) |
 | `thorn connect SPACE HOST [--access read-only\|user]` / `thorn disconnect SPACE HOST` | Let a space work on one more machine (read-only by default); take one from it |
 | `thorn access SPACE user\|read-only [--host H]` | A space's usual login on one of its machines; applies at once |
@@ -425,6 +429,38 @@ sudo thorn codex pair fig-codex        # Pairing code: ABCD-EFGH
 sudo thorn codex devices fig-codex
 ```
 
+**Gemini CLI** (Google's coding agent) runs in a space the same way, its
+chats on the web page: install it once (`sudo thorn gemini install`, or
+Settings → Gemini CLI: Node.js from nodejs.org, checked against its
+`SHASUMS256`, and `@google/gemini-cli` from npm, into `/opt/gemini`, where
+spaces can run it but not change it), then
+
+```sh
+sudo thorn new fig --agent gemini       # creates "fig-gemini"
+sudo thorn login fig-gemini             # a Google page, then paste its code
+sudo thorn login fig-gemini --api-key   # or a Gemini API key on standard input
+sudo thorn gemini new fig-gemini "Check the disk space on fig"
+sudo thorn gemini chats fig-gemini
+```
+
+A Google account signs in through Gemini's own no-browser sign-in, which
+the hub runs for the space: open the page it shows on any device, then
+paste the code Google gives (on the space's page, or at `thorn login`). An
+API key from Google AI Studio goes to the space's `~/.gemini/.env`. Gemini
+reads its instructions from `GEMINI.md`, asks before what it is unsure of
+(the chat shows what and waits for your answer, as for Codex), and `thorn
+gemini` has the same chat commands as `thorn codex`. Gemini CLI has no
+phone app of its own to reach the space from.
+
+Behind the page, the space runs `gemini --acp`: Gemini speaks the [Agent
+Client Protocol](https://agentclientprotocol.com) on its standard input and
+output, to a bridge (`thorn _acp`) like Codex's. The bridge gives the agent
+no files or terminals of its own (it uses its own tools, in the space),
+keeps the chats in the space's `~/.local/share/blackthorn-acp`, and loads a
+chat again when the space restarts. Any other agent that speaks ACP runs
+the same way with `acp = true` (below). A space has at most one agent whose
+chats are on the hub (Codex, Gemini or another ACP agent), besides Claude.
+
 Other terminal agents can run in a space too; you use them through
 `thorn attach`, the web UI's terminal view, or `thorn screen`/`send`.
 Declare them in the configuration:
@@ -434,6 +470,11 @@ Declare them in the configuration:
 bin = "/usr/local/bin/aider"
 args = ["--no-auto-commits"]
 instructions = "CONVENTIONS.md"   # where it reads its instructions
+
+[agents.goose]                     # an agent that speaks ACP: chats on the web page
+bin = "/usr/local/bin/goose"
+args = ["acp"]
+acp = true
 ```
 
 Every space gets an instructions file (`CLAUDE.md`, or the agent's own)
@@ -755,7 +796,8 @@ address, set it again with `thorn config set`.
 | `inbound.ssh_port` | `22` | The hub's SSH port |
 | `inbound.deny_from` | `[]` | More addresses to drop (managed machines are always dropped) |
 | `web.listen` | `[]` | Where the web UI listens; empty: off |
-| `agents.<name>` | | Other agents: `bin`, `args`, `instructions` |
+| `gemini_bin` | `/usr/local/bin/gemini` | Gemini CLI binary Gemini spaces run (`thorn gemini install` writes it) |
+| `agents.<name>` | | Other agents: `bin`, `args`, `instructions`, `acp` (speaks ACP: chats on the web page) |
 
 ## With Tailscale or Headscale
 

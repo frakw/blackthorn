@@ -540,7 +540,7 @@ enum CodexCmd {
     /// Codex spaces use the new version once restarted.
     Install,
     #[command(flatten)]
-    Chat(ChatCmd),
+    Chat(BridgeChatCmd),
     /// The models Codex offers in a space, and their efforts.
     Models { space: String },
     /// Remote Control: the space's Codex in the Codex app on your phone or
@@ -569,13 +569,13 @@ enum GeminiCmd {
     /// restarted.
     Install,
     #[command(flatten)]
-    Chat(ChatCmd),
+    Chat(BridgeChatCmd),
 }
 
 /// The chats of a space whose agent works behind the hub's bridge (Codex,
 /// Gemini, an ACP agent): the same under `thorn codex` and `thorn gemini`.
 #[derive(Subcommand)]
-enum ChatCmd {
+enum BridgeChatCmd {
     /// List a space's chats, latest first. CHAT below may be the start of
     /// a chat's id.
     Chats { space: String },
@@ -954,12 +954,12 @@ fn main() {
 
 /// The chat commands, for whichever agent of the space's is behind the
 /// hub's bridge.
-fn chat_cmd(c: ChatCmd) -> Result<()> {
+fn chat_cmd(c: BridgeChatCmd) -> Result<()> {
     use space_cmd as s;
     match c {
-        ChatCmd::Chats { space } => s::codex_chats(&space),
-        ChatCmd::Show { space, chat, turns } => s::codex_show(&space, &chat, turns),
-        ChatCmd::New {
+        BridgeChatCmd::Chats { space } => s::codex_chats(&space),
+        BridgeChatCmd::Show { space, chat, turns } => s::codex_show(&space, &chat, turns),
+        BridgeChatCmd::New {
             space,
             text,
             name,
@@ -972,23 +972,23 @@ fn chat_cmd(c: ChatCmd) -> Result<()> {
             with.model,
             with.effort,
         ),
-        ChatCmd::Send {
+        BridgeChatCmd::Send {
             space,
             chat,
             text,
             with,
         } => s::codex_send(&space, &chat, &text, &with.files, with.model, with.effort),
-        ChatCmd::Stop { space, chat } => s::codex_stop(&space, &chat),
-        ChatCmd::Answer {
+        BridgeChatCmd::Stop { space, chat } => s::codex_stop(&space, &chat),
+        BridgeChatCmd::Answer {
             space,
             chat,
             ask,
             decision,
             answers,
         } => s::codex_answer(&space, &chat, ask, &decision, &answers),
-        ChatCmd::Rename { space, chat, name } => s::codex_rename(&space, &chat, &name),
-        ChatCmd::Archive { space, chat } => s::codex_archive(&space, &chat),
-        ChatCmd::Rm { space, chat } => s::codex_delete(&space, &chat),
+        BridgeChatCmd::Rename { space, chat, name } => s::codex_rename(&space, &chat, &name),
+        BridgeChatCmd::Archive { space, chat } => s::codex_archive(&space, &chat),
+        BridgeChatCmd::Rm { space, chat } => s::codex_delete(&space, &chat),
     }
 }
 

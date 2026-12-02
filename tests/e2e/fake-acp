@@ -1,0 +1,220 @@
+#!/bin/sh
+# Stands in for Gemini CLI in tests. `--acp` speaks the Agent Client
+# Protocol (the Python below); with no arguments it is the terminal
+# interface signing in with Google without a browser: it prints a Google
+# page and waits for the code. Signed in means ~/.gemini/oauth_creds.json
+# (Google) or GEMINI_API_KEY in ~/.gemini/.env, as settings.json says.
+ACP=$(cat <<'PY'
+# What a message says decides the turn:
+#   "run ..."   asks permission to run `ssh t1 uptime`, then "runs" it or not;
+#   "slow ..."  works until cancelled;
+#   "name ..."  names the chat (session_info_update);
+#   anything else is answered at once ("You said: ...").
+import json, os, sys, uuid
+
+HOME = os.environ["HOME"]
+STORE = os.path.join(HOME, ".fake-acp.json")
+ARGS = os.path.join(HOME, "fake-acp.args")
+
+
+def load():
+    try:
+        with open(STORE) as f:
+            return json.load(f)
+    except Exception:
+        return {}
+
+
+sessions = load()  # id -> [[role, text], ...]
+waiting = {}  # session -> (prompt request id, what)
+asked = {}  # our request id -> session
+next_id = [1000]
+
+
+def save():
+    with open(STORE, "w") as f:
+        json.dump(sessions, f)
+
+
+def out(m):
+    m["jsonrpc"] = "2.0"
+    sys.stdout.write(json.dumps(m) + "\n")
+    sys.stdout.flush()
+
+
+def note(sid, update):
+    out({"method": "session/update", "params": {"sessionId": sid, "update": update}})
+
+
+def record(line):
+    with open(ARGS, "a") as f:
+        f.write(line + "\n")
+
+
+def say(sid, text):
+    note(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}})
+    sessions[sid].append(["agent", text])
+    save()
+
+
+def signed_in():
+    try:
+        with open(os.path.join(HOME, ".gemini", "settings.json")) as f:
+            how = json.load(f)["security"]["auth"]["selectedType"]
+    except Exception:
+        return False
+    if how == "gemini-api-key":
+        try:
+            with open(os.path.join(HOME, ".gemini", ".env")) as f:
+                return "GEMINI_API_KEY=" in f.read()
+        except Exception:
+            return False
+    return os.path.exists(os.path.join(HOME, ".gemini", "oauth_creds.json"))
+
+
+def end(sid, reason):
+    rid, _ = waiting.pop(sid)
+    out({"id": rid, "result": {"stopReason": reason}})
+
+
+def prompt(rid, p):
+    sid = p["sessionId"]
+    text = " ".join(c.get("text", "") for c in p["prompt"] if c.get("type") == "text")
+    kinds = ",".join(c.get("type", "?") for c in p["prompt"])
+    record("session/prompt " + kinds)
+    sessions.setdefault(sid, []).append(["user", text])
+    save()
+    waiting[sid] = (rid, text)
+    if text.startswith("run"):
+        note(sid, {"sessionUpdate": "tool_call", "toolCallId": "call-1", "title": "ssh t1 uptime",
+                   "kind": "execute", "status": "pending", "rawInput": {"command": "ssh t1 uptime"}})
+        next_id[0] += 1
+        asked[next_id[0]] = sid
+        out({"id": next_id[0], "method": "session/request_permission", "params": {
+            "sessionId": sid,
+            "toolCall": {"toolCallId": "call-1", "title": "ssh t1 uptime", "kind": "execute",
+                         "rawInput": {"command": "ssh t1 uptime"}},
+            "options": [{"optionId": "once", "name": "Allow", "kind": "allow_once"},
+                        {"optionId": "always", "name": "Always allow", "kind": "allow_always"},
+                        {"optionId": "no", "name": "Reject", "kind": "reject_once"}]}})
+        return
+    if text.startswith("slow"):
+        note(sid, {"sessionUpdate": "agent_thought_chunk", "content": {"type": "text", "text": "working slowly"}})
+        return
+    if text.startswith("name"):
+        note(sid, {"sessionUpdate": "session_info_update", "title": "Named by the agent"})
+    note(sid, {"sessionUpdate": "agent_thought_chunk", "content": {"type": "text", "text": "thinking"}})
+    note(sid, {"sessionUpdate": "plan", "entries": [
+        {"content": "read the message", "priority": "high", "status": "completed"},
+        {"content": "answer it", "priority": "high", "status": "in_progress"}]})
+    say(sid, "You said: ")
+    note(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "**" + text + "**"}})
+    sessions[sid][-1][1] += "**" + text + "**"
+    save()
+    end(sid, "end_turn")
+
+
+def permitted(sid, outcome):
+    if sid not in waiting:
+        return
+    chosen = outcome.get("optionId") if outcome.get("outcome") == "selected" else None
+    record("permission " + (chosen or "cancelled"))
+    if chosen in ("once", "always"):
+        note(sid, {"sessionUpdate": "tool_call_update", "toolCallId": "call-1", "status": "completed",
+                   "content": [{"type": "content", "content": {"type": "text", "text": " 10:00 up 1 day"}}],
+                   "rawOutput": {"exitCode": 0}})
+        say(sid, "t1 is up 1 day.")
+        end(sid, "end_turn")
+    elif chosen == "no":
+        note(sid, {"sessionUpdate": "tool_call_update", "toolCallId": "call-1", "status": "failed"})
+        say(sid, "I did not run it.")
+        end(sid, "end_turn")
+    else:
+        end(sid, "cancelled")
+
+
+def handle(m):
+    method, mid, p = m.get("method"), m.get("id"), m.get("params") or {}
+    if method is None:
+        sid = asked.pop(mid, None)
+        if sid:
+            permitted(sid, (m.get("result") or {}).get("outcome") or {})
+        return
+    if method == "session/cancel":
+        sid = p.get("sessionId")
+        record("session/cancel")
+        if sid in waiting:
+            end(sid, "cancelled")
+        return
+    if mid is None:
+        return
+    r = None
+    if method == "initialize":
+        record("initialize fs=%s terminal=%s" % (
+            json.dumps(p.get("clientCapabilities", {}).get("fs")), p.get("clientCapabilities", {}).get("terminal")))
+        r = {"protocolVersion": 1, "agentInfo": {"name": "fake-gemini", "title": "Fake Gemini", "version": "0.0.0"},
+             "agentCapabilities": {"loadSession": True, "sessionCapabilities": {"close": {}},
+                                   "promptCapabilities": {"image": True}},
+             "authMethods": [{"id": "oauth-personal", "name": "Log in with Google"},
+                             {"id": "gemini-api-key", "name": "Gemini API key"}]}
+    elif method == "session/new":
+        if not signed_in():
+            out({"id": mid, "error": {"code": -32000, "message": "Authentication required."}})
+            return
+        sid = str(uuid.uuid4())
+        sessions[sid] = []
+        save()
+        record("session/new cwd=%s" % p.get("cwd"))
+        r = {"sessionId": sid}
+    elif method == "session/load":
+        sid = p.get("sessionId")
+        if sid not in sessions:
+            out({"id": mid, "error": {"code": -32002, "message": "no such session"}})
+            return
+        record("session/load")
+        for role, text in sessions[sid]:
+            kind = "user_message_chunk" if role == "user" else "agent_message_chunk"
+            note(sid, {"sessionUpdate": kind, "content": {"type": "text", "text": text}})
+        r = None
+    elif method == "session/prompt":
+        if p.get("sessionId") not in sessions:
+            out({"id": mid, "error": {"code": -32002, "message": "no such session"}})
+            return
+        prompt(mid, p)
+        return
+    elif method == "session/close":
+        record("session/close")
+        r = {}
+    else:
+        out({"id": mid, "error": {"code": -32601, "message": "not here"}})
+        return
+    out({"id": mid, "result": r})
+
+
+for line in sys.stdin:
+    try:
+        handle(json.loads(line))
+    except Exception as e:
+        sys.stderr.write("fake acp: %r\n" % e)
+PY
+)
+
+case "$1" in
+  --version) echo "0.0.0-fake"; exit 0 ;;
+  --acp) exec python3 -c "$ACP" ;;
+esac
+# The terminal interface, signing in with Google, no browser.
+if [ "$NO_BROWSER" = true ]; then
+  echo "Please visit the following URL to authorize the application:"
+  echo ""
+  echo "https://accounts.google.com/o/oauth2/v2/auth?client_id=fake&scope=openid&state=fake"
+  echo ""
+  printf 'Enter the authorization code: '
+  read -r code
+  if [ -n "$code" ]; then
+    mkdir -p "$HOME/.gemini" && echo "{\"access_token\":\"fake-$code\"}" > "$HOME/.gemini/oauth_creds.json"
+    echo "Signed in."
+  fi
+fi
+printf '> '
+while IFS= read -r line; do printf '%s\n> ' "$line"; done
