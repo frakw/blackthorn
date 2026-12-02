@@ -35,14 +35,22 @@
   // selecting the text and the older copy command.
   // Rename pop-ups (<details class="pop">): focus the name, and close with
   // Cancel or Escape.
+  // One opened by the page (data-once, e.g. a pairing code) stays closed
+  // for this tab once closed.
   document.querySelectorAll("details.pop").forEach(function (d) {
+    var once = d.getAttribute("data-once");
+    var seen = function () { try { return sessionStorage.getItem(once); } catch (e) { return null; } };
+    if (once && d.open && seen()) d.open = false;
     var cancel = d.querySelector("[data-close]");
     if (cancel) {
       cancel.hidden = false;
       cancel.addEventListener("click", function () { d.open = false; });
     }
     d.addEventListener("toggle", function () {
-      if (!d.open) return;
+      if (!d.open) {
+        if (once) { try { sessionStorage.setItem(once, "1"); } catch (e) { /* not kept */ } }
+        return;
+      }
       document.querySelectorAll("details.pop[open]").forEach(function (o) { if (o !== d) o.open = false; });
       var i = d.querySelector("input:not([type=hidden])");
       if (i) { i.focus(); i.select(); }

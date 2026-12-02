@@ -5368,8 +5368,10 @@ fn codex_remote_card(c: &Ctx, s: &SpaceView) -> String {
             },
         )
     });
-    // A code asked for and not used yet: shown here, big, until it runs
-    // out or one more device is paired.
+    // A code asked for and not used yet: shown in a pop-up, open as the
+    // page loads, until it runs out or one more device is paired. Closed,
+    // it stays closed for this code (app.js remembers), and the card's
+    // button opens it again.
     let code = match (&r, &listed) {
         (Ok(r), Some(l)) if connected => r
             .pairing
@@ -5382,12 +5384,15 @@ fn codex_remote_card(c: &Ctx, s: &SpaceView) -> String {
             let left = p.expires - i64::try_from(crate::state::now()).unwrap_or(0);
             let mins = (left.max(0) + 59) / 60;
             format!(
-                "<div class=\"pair-code\"><p>In the Codex app on the device to pair: <b>Settings › Connections</b>, \
-                 add a device, and enter</p><p><code class=\"big-code\">{}</code></p><p class=\"hint\">It works \
-                 for {} more minute{}. Once the app takes it, reload this page: the device shows below.</p></div>",
-                esc(&p.code),
-                mins,
-                if mins == 1 { "" } else { "s" }
+                "<details class=\"pop\" open data-once=\"pair-{code}\"><summary class=\"btn primary\">Show the \
+                 pairing code</summary><div class=\"pop-body stack\" role=\"dialog\" aria-label=\"Pairing code\">\
+                 <h2>Pairing code</h2><p>In the Codex app on the device to pair: <b>Settings › Connections</b>, \
+                 add a device, and enter</p><p class=\"pair-code\"><code class=\"big-code\">{code}</code></p>\
+                 <p class=\"hint\">It works for {mins} more minute{plural}, for the ChatGPT account this space uses. \
+                 Once the app takes it, reload this page: the device shows on the card.</p><div class=\"buttons\">\
+                 <button type=\"button\" class=\"primary\" data-close hidden>Done</button></div></div></details>",
+                code = esc(&p.code),
+                plural = if mins == 1 { "" } else { "s" }
             )
         }
         None => String::new(),
@@ -5435,7 +5440,9 @@ fn codex_remote_card(c: &Ctx, s: &SpaceView) -> String {
         ),
         None => String::new(),
     };
-    let pair = if connected {
+    let pair = if !code_html.is_empty() {
+        code_html
+    } else if connected {
         pop_dialog(
             c,
             &format!("/space/{n}/codex-pair"),
@@ -5445,7 +5452,7 @@ fn codex_remote_card(c: &Ctx, s: &SpaceView) -> String {
             &format!(
                 "<p>Gets a code to enter in the Codex app on your computer or phone (<b>Settings › \
                  Connections</b>, add a device). The app must be signed in to the ChatGPT account this space \
-                 uses. The code shows on this card and works for a few minutes.</p>{}",
+                 uses. The code shows here next and works for a few minutes.</p>{}",
                 code_field()
             ),
             "Get a code",
@@ -5454,7 +5461,7 @@ fn codex_remote_card(c: &Ctx, s: &SpaceView) -> String {
         String::new()
     };
     format!(
-        "{head}<p>{status}</p>{code_html}{devices}<div class=\"buttons\">{pair}<form method=\"post\" \
+        "{head}<p>{status}</p>{devices}<div class=\"buttons\">{pair}<form method=\"post\" \
          action=\"/space/{n}/codex-remote\" class=\"inline\" data-confirm=\"Turn off Remote Control? Codex \
          restarts, and the Codex app can no longer reach it.\">{}<input type=\"hidden\" name=\"on\" \
          value=\"off\"><button>Turn Remote Control off</button></form></div></section>",

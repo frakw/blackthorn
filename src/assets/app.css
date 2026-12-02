@@ -503,6 +503,8 @@ label:has(option[value="custom"]:checked) + .root-hours { display: flex; }
 .reach-link.ok { color: var(--ok); }
 
 .big-code { font-size: 22px; letter-spacing: 2px; padding: 4px 10px; }
+.pair-code { text-align: center; margin: 4px 0; }
+.pair-code .big-code { font-size: 30px; letter-spacing: 4px; }
 
 /* Codex chats. */
 .badge.ok { border-color: color-mix(in srgb, var(--ok) 55%, var(--line)); color: var(--ok); }

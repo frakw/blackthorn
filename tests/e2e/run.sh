@@ -964,7 +964,8 @@ thorn codex remote t1-codex on | grep -q "Remote Control on" && ok "thorn codex 
 for _ in $(seq 30); do thorn codex remote t1-codex 2>/dev/null | grep -q connected && break; sleep 1; done
 thorn codex remote t1-codex | grep -q "connected; the Codex app lists it as fake-hub" && ok "Codex connects to the relay after its restart" || fail "codex remote status: $(thorn codex remote t1-codex 2>&1)"
 thorn codex pair t1-codex | grep -q "Pairing code: ABCD-EFGH" && ok "thorn codex pair gives a code" || fail "codex pair: $(thorn codex pair t1-codex 2>&1)"
-web_get /space/t1-codex | grep -q '<code class="big-code">ABCD-EFGH</code>' && ok "the space page shows the code until it is used" || fail "pairing code on the card"
+page=$(web_get /space/t1-codex)
+echo "$page" | grep -q '<details class="pop" open data-once="pair-ABCD-EFGH">' && echo "$page" | grep -q '<code class="big-code">ABCD-EFGH</code>' && ok "the space page pops the code up until it is used" || fail "pairing code pop-up"
 hub touch "/var/lib/blackthorn/spaces/$kc/fake-claim"
 thorn codex devices t1-codex | grep -q "^client-1  Test phone (iOS 26.1)  seen" && ok "and lists the device paired" || fail "codex devices: $(thorn codex devices t1-codex 2>&1)"
 page=$(web_get /space/t1-codex)
