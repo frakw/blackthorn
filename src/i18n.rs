@@ -192,7 +192,7 @@ fn fill(t: &str, caps: &[String]) -> String {
         let after = &rest[open + 1..];
         match after.find('}') {
             Some(close) if after[..close].chars().all(|c| c.is_ascii_digit()) => {
-                let n = if close == 0 {
+                let n: usize = if close == 0 {
                     next += 1;
                     next
                 } else {
@@ -335,9 +335,9 @@ fn closing(toks: &[Tok<'_>], i: usize) -> Option<usize> {
     None
 }
 
-fn raw_of(t: &Tok<'_>) -> &str {
+fn raw_of<'a>(t: &Tok<'a>) -> &'a str {
     match t {
-        Tok::Open(_, r) | Tok::Close(_, r) | Tok::Text(r) | Tok::Other(r) => r,
+        Tok::Open(_, r) | Tok::Close(_, r) | Tok::Text(r) | Tok::Other(r) => *r,
     }
 }
 
