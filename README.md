@@ -303,7 +303,7 @@ restores the old settings at any time.
 | `thorn agent ls SPACE` / `agent add SPACE AGENT` / `agent rm SPACE AGENT [--purge]` | A space's agents: list, add one, take one away (its sign-in and chats are archived unless `--purge`) |
 | `thorn login SPACE [--agent A] [--api-key]` | Sign a space's Claude or Codex in, then start it (Codex: a device code, or an API key on standard input) |
 | `thorn codex status` / `install` | OpenAI's Codex on the hub: its version; install or update it |
-| `thorn codex chats\|show\|new\|send\|stop\|answer\|rename\|archive\|models SPACE ...` | A Codex space's chats: list, read, start, write (with `--file`, `--model`, `--effort`), stop, answer what Codex asks; the models it offers |
+| `thorn codex chats\|show\|new\|send\|stop\|answer\|rename\|archive\|rm\|models SPACE ...` | A Codex space's chats: list, read, start, write (with `--file`, `--model`, `--effort`), stop, answer what Codex asks, delete a chat; the models it offers |
 | `thorn codex remote SPACE [on\|off]` / `pair` / `devices` / `unpair SPACE DEVICE` | The Codex app's Remote Control of a space: on or off, a pairing code, the devices paired |
 | `thorn start\|stop\|restart SPACE... \| --all [--agent A]` | Control spaces (each of their agents, or one) |
 | `thorn connect SPACE HOST [--access read-only\|user]` / `thorn disconnect SPACE HOST` | Let a space work on one more machine (read-only by default); take one from it |
@@ -408,13 +408,16 @@ through OpenAI's Remote Control (experimental in Codex): turn it on in the
 space's *Codex app* card, or `sudo thorn codex remote SPACE on`. Codex then
 connects out to OpenAI's relay; nothing connects in. Pair each device with
 a short-lived code from the same card (it asks for your authenticator
-code, then shows the code on the card), or `sudo thorn codex pair SPACE`,
+code, then pops the code up), or `sudo thorn codex pair SPACE`,
 entered in the Codex app under Settings › Connections, add a device. The
 app must be signed in to the same ChatGPT account. It works for the
 ChatGPT account the space is signed in with (not with an API key). The
 card lists the devices paired and removes them (`thorn codex devices` /
 `unpair`). The app lists the space under the hub's host name, its chats in
-the space's folder.
+the space's folder. It is the same Codex, so a chat renamed, archived or
+deleted in the app is so on the hub too, and the other way round. Each
+Codex space is a Codex of its own to the app, so a device is paired with
+each space; a pairing lasts through restarts.
 
 ```sh
 sudo thorn codex remote fig-codex on

@@ -948,6 +948,12 @@ web_get /chats | grep -o 'New Codex chat</summary>.\{0,700\}' | grep -q 'name="t
 web_get /chats | grep -q "/space/t1-codex/codex/$cid2" && ok "the Chats page lists Codex chats" || fail "codex on chats page"
 thorn codex archive t1-codex "$cid" >/dev/null
 thorn codex chats t1-codex | grep -q "$cid" && fail "an archived chat is still listed" || ok "an archived chat leaves the list"
+out=$(thorn codex new t1-codex "say bye" --name "to delete" 2>&1)
+dc=$(echo "$out" | sed -n 's/^started chat //p')
+web_get "/space/t1-codex/codex/$dc" | grep -q "codex/$dc/delete" && ok "a Codex chat's page offers Delete" || fail "codex delete button"
+thorn codex rm t1-codex "$dc" | grep -q "^deleted chat ${dc:0:8}" && ok "thorn codex rm deletes a chat" || fail "codex rm: $(thorn codex rm t1-codex "$dc" 2>&1)"
+thorn codex chats t1-codex | grep -q "$dc" && fail "a deleted chat is still listed" || ok "and it leaves the list"
+thorn log t1-codex | grep -q "deleted Codex chat ${dc:0:8}" && ok "deleting is in the space's log" || fail "codex rm log"
 web_get /space/t1-codex | grep -q 'placeholder="type a line' && fail "a Codex space offers typing into its terminal" || ok "a Codex space's terminal is only a log"
 thorn new t1 --agent codex --name t1-cx2 --root no >/dev/null
 out=$(echo "not-a-key-but-long-enough-to-pass" | thorni login t1-cx2 --api-key 2>&1) && fail "a bad API key was taken" || ok "a key Codex refuses is refused"

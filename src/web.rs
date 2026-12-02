@@ -5803,7 +5803,10 @@ fn codex_page(
     {
         format!(
             "<form method=\"post\" action=\"{here}/archive\" class=\"inline\" data-confirm=\"Archive this chat? Codex keeps it; it leaves this list.\">\
-             {}<button class=\"link\">Archive</button></form>",
+             {}<button class=\"link\">Archive</button></form>\
+             <form method=\"post\" action=\"{here}/delete\" class=\"inline\" data-confirm=\"Delete this chat for good? \
+             It goes from the Codex app too, and cannot be brought back.\">{}<button class=\"link danger-text\">Delete</button></form>",
+            csrf(c),
             csrf(c)
         )
     } else {
@@ -5988,6 +5991,17 @@ fn codex_post(
                 },
             ),
             "archived",
+            &format!("/space/{n}#chats"),
+        ),
+        "delete" => answer(
+            get(
+                c,
+                Op::CodexDelete {
+                    name: name.into(),
+                    id: id.into(),
+                },
+            ),
+            "deleted",
             &format!("/space/{n}#chats"),
         ),
         _ => Reply::Json(404, "{\"error\":\"no such action\"}".into()),

@@ -201,6 +201,11 @@ pub enum Op {
         name: String,
         id: String,
     },
+    /// Deletes a Codex chat for good.
+    CodexDelete {
+        name: String,
+        id: String,
+    },
     /// Remote Control of a Codex space: on, connected, and its name in the
     /// Codex app.
     CodexRemote {
@@ -1156,6 +1161,7 @@ fn need(op: &Op) -> Need {
         | Op::CodexUnpair { name, .. }
         | Op::ChatRm { name, .. }
         | Op::CodexArchive { name, .. }
+        | Op::CodexDelete { name, .. }
         | Op::SpaceShare { name, .. } => one(name, Manage),
         Op::SpaceRename { old, .. } => one(old, Manage),
         Op::SpaceDisconnect { name, .. } => one(name, Manage),
@@ -1703,6 +1709,7 @@ fn run_op(
         )?),
         Op::CodexRename { name, id, title } => json(crate::codex::rename(&name, &id, &title)?),
         Op::CodexArchive { name, id } => json(crate::codex::archive(&name, &id)?),
+        Op::CodexDelete { name, id } => json(crate::codex::delete(&name, &id, user)?),
         Op::CodexRemote { name } => json(crate::codex::remote(&name)?),
         Op::CodexRemoteSet { name, on } => json(ops::space_set_codex_remote(&name, on, user)?),
         Op::CodexPair { name, .. } => json(crate::codex::pair(&name, user)?),
@@ -2570,6 +2577,7 @@ pub fn all_op_names() -> Vec<String> {
             title: s(),
         },
         Op::CodexArchive { name: s(), id: s() },
+        Op::CodexDelete { name: s(), id: s() },
         Op::Account,
         Op::AccountPassword {
             current: s(),
@@ -2664,6 +2672,7 @@ pub fn all_op_names() -> Vec<String> {
             | Op::CodexAnswer { .. }
             | Op::CodexRename { .. }
             | Op::CodexArchive { .. }
+            | Op::CodexDelete { .. }
             | Op::CodexRemote { .. }
             | Op::CodexRemoteSet { .. }
             | Op::CodexPair { .. }

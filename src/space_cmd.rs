@@ -932,6 +932,13 @@ pub fn codex_unpair(space: &str, device: &str) -> Result<()> {
     Ok(())
 }
 
+pub fn codex_delete(space: &str, chat: &str) -> Result<()> {
+    let id = codex_chat(space, chat)?;
+    crate::codex::delete(space, &id, &hub_by())?;
+    println!("deleted chat {}", &id[..8]);
+    Ok(())
+}
+
 pub fn codex_archive(space: &str, chat: &str) -> Result<()> {
     let id = codex_chat(space, chat)?;
     crate::codex::archive(space, &id)?;

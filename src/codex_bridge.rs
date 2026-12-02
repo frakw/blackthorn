@@ -429,6 +429,13 @@ fn notice(b: &Bridge, method: &str, p: &Value) {
             st.loaded.remove(&thread);
             st.live(&thread).status = "notLoaded".into();
         }
+        // Archived or deleted, here or from the Codex app: gone from the
+        // list (Codex's own), and nothing of it kept here.
+        "thread/archived" | "thread/deleted" => {
+            st.loaded.remove(&thread);
+            st.threads.remove(&thread);
+            st.version += 1;
+        }
         "thread/name/updated" => {
             st.live(&thread).name = p["threadName"].as_str().map(str::to_string);
         }
@@ -634,7 +641,8 @@ const QUICK: Duration = Duration::from_secs(15);
 const SLOW: Duration = Duration::from_secs(80);
 
 fn handle(b: &Bridge, req: &Value) -> Result<Value> {
-    match req["op"].as_str().unwrap_or("") {
+    let op = req["op"].as_str().unwrap_or("");
+    match op {
         "list" => Ok(serde_json::to_value(list(b)?)?),
         "feed" => Ok(serde_json::to_value(feed(b, req)?)?),
         "models" => Ok(serde_json::to_value(models(b)?)?),
@@ -730,15 +738,20 @@ fn handle(b: &Bridge, req: &Value) -> Result<Value> {
             b.state.lock().expect("lock").live(&id).name = Some(name);
             Ok(json!({}))
         }
-        "archive" => {
+        "archive" | "delete" => {
             let id = thread_id(req)?;
-            b.call("thread/archive", json!({"threadId": id}), QUICK)?;
+            let method = if op == "archive" {
+                "thread/archive"
+            } else {
+                "thread/delete"
+            };
+            b.call(method, json!({"threadId": id}), QUICK)?;
             let mut st = b.state.lock().expect("lock");
             st.loaded.remove(&id);
             st.threads.remove(&id);
             Ok(json!({}))
         }
-        op => bail!("unknown request {op:?}"),
+        _ => bail!("unknown request {op:?}"),
     }
 }
 
@@ -898,11 +911,13 @@ fn list(b: &Bridge) -> Result<Vec<Chat>> {
         if !codex::id_ok(&id) {
             continue;
         }
-        let name = st
-            .threads
-            .get(&id)
-            .and_then(|l| l.name.clone())
-            .or_else(|| t["name"].as_str().map(str::to_string));
+        // Codex's own name first: renamed in the Codex app, it shows here
+        // too; the one last heard of while Codex has not written it yet.
+        let name = t["name"]
+            .as_str()
+            .filter(|n| !n.is_empty())
+            .map(str::to_string)
+            .or_else(|| st.threads.get(&id).and_then(|l| l.name.clone()));
         out.push(Chat {
             title: title(name.as_deref(), t["preview"].as_str().unwrap_or("")),
             created: t["createdAt"].as_u64().unwrap_or(0),

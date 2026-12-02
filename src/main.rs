@@ -586,6 +586,8 @@ enum CodexCmd {
     },
     /// Archive a chat: Codex keeps it, out of the list.
     Archive { space: String, chat: String },
+    /// Delete a chat for good (here and in the Codex app).
+    Rm { space: String, chat: String },
     /// Remote Control: the space's Codex in the Codex app on your phone or
     /// computer (Settings > Connections), through OpenAI's relay. With no
     /// on or off: how it stands.
@@ -1221,6 +1223,7 @@ fn run(cli: Cli) -> Result<()> {
             } => s::codex_answer(&space, &chat, ask, &decision, &answers),
             CodexCmd::Rename { space, chat, name } => s::codex_rename(&space, &chat, &name),
             CodexCmd::Archive { space, chat } => s::codex_archive(&space, &chat),
+            CodexCmd::Rm { space, chat } => s::codex_delete(&space, &chat),
             CodexCmd::Remote { space, state } => s::codex_remote(&space, state.as_deref()),
             CodexCmd::Pair { space } => s::codex_pair(&space),
             CodexCmd::Devices { space } => s::codex_devices(&space),
@@ -1489,6 +1492,7 @@ mod tests {
             ("codex_answer", &["codex", "answer"]),
             ("codex_rename", &["codex", "rename"]),
             ("codex_archive", &["codex", "archive"]),
+            ("codex_delete", &["codex", "rm"]),
             ("codex_remote", &["codex", "remote"]),
             ("codex_remote_set", &["codex", "remote"]),
             ("codex_pair", &["codex", "pair"]),

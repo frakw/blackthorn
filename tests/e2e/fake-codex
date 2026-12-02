@@ -177,6 +177,12 @@ def handle(m):
         threads[p["threadId"]]["archived"] = True
         save()
         r = {}
+        note("thread/archived", {"threadId": p["threadId"]})
+    elif method == "thread/delete":
+        threads.pop(p["threadId"], None)
+        save()
+        r = {}
+        note("thread/deleted", {"threadId": p["threadId"]})
     elif method == "model/list":
         r = {"data": [
             {"id": "gpt-fake", "model": "gpt-fake", "displayName": "GPT Fake", "isDefault": True, "hidden": False,

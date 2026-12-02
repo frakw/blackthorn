@@ -862,6 +862,21 @@ pub fn archive(name: &str, id: &str) -> Result<()> {
     Ok(())
 }
 
+/// Deletes a chat: Codex removes it for good, here and in the Codex app.
+pub fn delete(name: &str, id: &str, by: &str) -> Result<()> {
+    check_id(id)?;
+    let s = space(name)?;
+    call(&s.run.key, json!({"op": "delete", "id": id}), QUICK)?;
+    crate::activity::record(
+        &s.key,
+        "",
+        by,
+        "",
+        &format!("deleted Codex chat {}", &id[..8]),
+    )?;
+    Ok(())
+}
+
 /// Remote Control as the space's Codex says: whether it is on, connected,
 /// and the name the Codex app lists it under.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
