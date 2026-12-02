@@ -1165,26 +1165,34 @@ fn map_page(c: &Ctx, flash: &Flash) -> Reply {
          <span class=\"swatch cut\"></span>blocked (a machine you cut off) \
          <span class=\"swatch uses\"></span>a service it uses \
          <span>Arrows point the way commands go: from you, through the Claude app or the hub, to a space, to its \
-         machine. Every connection is opened from the left end except Remote Control, which the space keeps open \
-         out to the Claude app; machines never connect back to the hub. Frames are a company's cloud, this hub, \
+         machine. Every connection is opened from the left end except Claude's Remote Control, which the space \
+         keeps open out to the Claude app; machines never connect back to the hub. Frames are a company's cloud, this hub, \
          and your networks.</span></p></section>",
         map::svg(&o)
     ));
     Reply::Html(200, page(c, "Map", &b, flash))
 }
 
-fn reach_badge(s: &SpaceView) -> &'static str {
+/// Where the space is reached from: the Claude app (Claude's Remote
+/// Control), the Codex app (Codex's), the hub's chats, or only a terminal.
+fn reach_badge(s: &SpaceView) -> String {
+    let mut b = Vec::new();
     if s.has(crate::config::CLAUDE) {
-        if s.remote_control {
-            "<span class=\"badge\">Remote Control</span>"
+        b.push(if s.remote_control {
+            "<span class=\"badge\" title=\"Claude's Remote Control is on\">Claude app</span>"
         } else {
             "<span class=\"badge local\">local only</span>"
-        }
-    } else if s.bridged.is_some() {
-        "<span class=\"badge\">chats on the hub</span>"
-    } else {
-        "<span class=\"badge\">terminal</span>"
+        });
     }
+    if s.codex_remote {
+        b.push("<span class=\"badge\" title=\"Codex's Remote Control is on\">Codex app</span>");
+    } else if s.bridged.is_some() {
+        b.push("<span class=\"badge\">chats on the hub</span>");
+    }
+    if b.is_empty() {
+        b.push("<span class=\"badge\">terminal</span>");
+    }
+    b.join(" ")
 }
 
 /// "claude · codex", with how each stands where it is not running.
@@ -1512,8 +1520,8 @@ fn new_space_form(c: &Ctx, o: &Overview) -> String {
                  placeholder=\"machine-space\" pattern=\"[A-Za-z0-9_\\-][A-Za-z0-9_.\\-]*\" maxlength=\"64\"></label>\
                  <label class=\"check\"><input type=\"checkbox\" name=\"single\"> One conversation, also typed into \
                  on the terminal</label>\
-                 <label class=\"check\"><input type=\"checkbox\" name=\"local\"> No Remote Control (only from this \
-                 hub)</label>"
+                 <label class=\"check\"><input type=\"checkbox\" name=\"local\"> No Remote Control: not in the \
+                 Claude app, only from this hub</label>"
             } else {
                 ""
             };
@@ -1774,8 +1782,9 @@ fn space_page(c: &Ctx, name: &str, flash: &Flash) -> Reply {
         let (text, label, on, class) = if s.remote_control {
             (
                 format!(
-                    "On: its chats are in the Claude app and on claude.ai/code under <b>{}</b>. Turned off, \
-                     it becomes one conversation reached only from this hub.",
+                    "Remote Control is on: Claude's chats are in the Claude app and on claude.ai/code under \
+                     <b>{}</b>, through Anthropic (the space connects out, nothing connects in). Turned off, \
+                     Claude becomes one conversation reached only from this hub.",
                     esc(&s.rc_name)
                 ),
                 "Turn Remote Control off",
@@ -1784,8 +1793,8 @@ fn space_page(c: &Ctx, name: &str, flash: &Flash) -> Reply {
             )
         } else {
             (
-                "Off: one conversation, reached only from this hub (the terminal above, or \
-                 <code>sudo thorn attach</code>). It does not show in the Claude app."
+                "Remote Control is off: Claude is one conversation, reached only from this hub (the \
+                 terminal above, or <code>sudo thorn attach</code>). It does not show in the Claude app."
                     .to_string(),
                 "Turn Remote Control on",
                 "on",
@@ -1812,7 +1821,7 @@ fn space_page(c: &Ctx, name: &str, flash: &Flash) -> Reply {
             )
         };
         b.push_str(&format!(
-            "<section class=\"card\"><h2>Remote Control</h2><p>{text}</p><p class=\"hint\">{shown}</p>\
+            "<section class=\"card\" id=\"claude-app\"><h2>Claude app</h2><p>{text}</p><p class=\"hint\">{shown}</p>\
              <div class=\"buttons\"><form method=\"post\" action=\"/space/{n}/remote\" class=\"inline\" data-confirm=\"{}? The space restarts.\">{}\
              <input type=\"hidden\" name=\"on\" value=\"{on}\"><button class=\"{class}\">{label}</button></form>{}</div></section>",
             esc(label),
@@ -3263,7 +3272,7 @@ fn space_post(c: &Ctx, name: &str, action: &str, form: &HashMap<String, String>)
         "remote" => {
             let on = f(form, "on") == "on";
             back(
-                &here,
+                &format!("{here}#claude-app"),
                 get::<bool>(
                     c,
                     Op::SpaceRemote {
@@ -3334,7 +3343,7 @@ fn space_post(c: &Ctx, name: &str, action: &str, form: &HashMap<String, String>)
             .map(|_| "device removed: it can no longer reach this space".to_string()),
         ),
         "rc-name" => back(
-            &here,
+            &format!("{here}#claude-app"),
             get::<bool>(
                 c,
                 Op::SpaceRename {

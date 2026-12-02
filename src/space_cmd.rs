@@ -353,7 +353,7 @@ pub fn ls() -> Result<()> {
                 .join(","),
             logins.join("; "),
             s.state.clone(),
-            s.rc_name.clone(),
+            remote_column(s),
             if s.reachable.is_empty() {
                 "nothing".into()
             } else {
@@ -366,6 +366,27 @@ pub fn ls() -> Result<()> {
     }
     print_table(&rows);
     Ok(())
+}
+
+/// Which company's app reaches the space: Claude's Remote Control under
+/// its name, Codex's when on, or "local only" for a Claude without it.
+fn remote_column(s: &ops::SpaceView) -> String {
+    let mut out = Vec::new();
+    if s.has(crate::config::CLAUDE) {
+        out.push(if s.remote_control {
+            format!("claude app: {}", s.rc_name)
+        } else {
+            "local only".to_string()
+        });
+    }
+    if s.codex_remote {
+        out.push("codex app".to_string());
+    }
+    if out.is_empty() {
+        "-".to_string()
+    } else {
+        out.join("; ")
+    }
 }
 
 pub fn agent_label(agent: &str, mode: crate::state::Mode) -> String {
@@ -584,6 +605,33 @@ pub fn remote(name: &str, on: bool) -> Result<()> {
         println!("{name}: Remote Control on{again}");
     } else {
         println!("{name}: Remote Control off{again}; use it with: sudo thorn attach {name}");
+    }
+    Ok(())
+}
+
+/// thorn claude remote SPACE [on|off]
+pub fn claude_remote(name: &str, state: Option<&str>) -> Result<()> {
+    if let Some(st) = state {
+        return remote(name, st == "on");
+    }
+    let o = ops::overview(false)?;
+    let s = o
+        .spaces
+        .iter()
+        .find(|s| s.name == name)
+        .with_context(|| format!("no space named {name:?} (thorn ls lists them)"))?;
+    if !s.has(crate::config::CLAUDE) {
+        bail!("space {name} runs no Claude; Remote Control here is Claude's (for Codex: thorn codex remote {name})");
+    }
+    if s.remote_control {
+        println!(
+            "{name}: Remote Control on; the Claude app and claude.ai/code list it as {}",
+            s.rc_name
+        );
+    } else {
+        println!(
+            "{name}: Remote Control off, only from the hub (sudo thorn claude remote {name} on)"
+        );
     }
     Ok(())
 }

@@ -263,8 +263,9 @@ enum Cmd {
         #[arg(short = 'n', long, default_value_t = 50)]
         lines: usize,
     },
-    /// Turn a Claude space's Remote Control on or off. Off, it is one local
-    /// conversation, reached only from the hub (thorn attach, the web UI).
+    /// Turn a Claude space's Remote Control on or off (the same as thorn
+    /// claude remote). Off, it is one local conversation, reached only from
+    /// the hub (thorn attach, the web UI).
     Remote {
         name: String,
         #[arg(value_parser = ["on", "off"])]
@@ -531,6 +532,14 @@ enum ClaudeCmd {
     /// Install or update it with Anthropic's installer (to
     /// /usr/local/bin/claude). New Claude sessions use the new version.
     Install,
+    /// Remote Control: the space's Claude in the Claude app and on
+    /// claude.ai/code, through Anthropic. Off, it is one local conversation,
+    /// reached only from the hub. With no on or off: how it stands.
+    Remote {
+        space: String,
+        #[arg(value_parser = ["on", "off"])]
+        state: Option<String>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -1256,6 +1265,7 @@ fn run(cli: Cli) -> Result<()> {
         Cmd::Claude(c) => match c {
             ClaudeCmd::Status => config_cmd::claude_status(),
             ClaudeCmd::Install => config_cmd::claude_install(),
+            ClaudeCmd::Remote { space, state } => s::claude_remote(&space, state.as_deref()),
         },
         Cmd::Codex(c) => match c {
             CodexCmd::Status => config_cmd::codex_status(),

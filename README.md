@@ -206,8 +206,10 @@ The web UI is the everyday way to run blackthorn, on a laptop or a phone:
   app), each with its own page to read and type into it (see
   [Chats on the web](#chats-on-the-web)),
   a live view of its terminal, Claude sign-in, its machines (the login and
-  root on each, adding and removing them), Remote Control on or off, and
-  the name the Claude app lists it by.
+  root on each, adding and removing them), and each agent's own app:
+  the *Claude app* card (Claude's Remote Control on or off, the name the
+  Claude app lists it by) and the *Codex app* card (Codex's Remote Control,
+  pairing devices).
 - **Machines**: the key line to install (with a Copy button), checking the
   machine's host keys, blocks, renaming.
 - **Settings**: who may connect, never_manage and the web address, edited
@@ -320,7 +322,7 @@ restores the old settings at any time.
 | `thorn share SPACE ACCOUNT view\|use\|manage\|none` / `thorn owner SPACE ACCOUNT` | Share a space; give it away |
 | `thorn chat ls SPACE` / `chat new SPACE [--name N]` / `chat send SPACE ID TEXT` / `chat stop SPACE ID` / `chat rm SPACE ID` | A space's Claude chats |
 | `thorn chat new SPACE [--name N]` / `chat open SPACE ID` | Start a new chat, or go back to one |
-| `thorn remote SPACE on\|off` | Remote Control on, or off: one local conversation, only from the hub |
+| `thorn claude remote SPACE [on\|off]` | Claude's Remote Control (the Claude app, claude.ai/code): how it stands; on, or off: one local conversation, only from the hub (`thorn remote SPACE on\|off` does the same) |
 | `thorn rm SPACE [--purge] [--purge-data]` | Delete; files are archived unless `--purge`; its folder on the machine stays unless `--purge-data` |
 | `thorn host add NAME USER@IP [--port P]` | Register a machine and create its key |
 | `thorn host ls` / `host check` / `host pubkey` / `host rescan` / `host rename` / `host rm` | Manage machines |
@@ -345,7 +347,8 @@ Commands that change anything must run as root.
 
 A space runs **Claude Code** by default, as a Remote Control server with
 many chats. `--single` gives one conversation that you can also type into
-on the terminal. `--local` (or Remote Control off on its page) leaves
+on the terminal. `--local` (or Remote Control off in the *Claude app*
+card on its page, or `sudo thorn claude remote SPACE off`) leaves
 Remote Control out altogether: one conversation, reached only from the hub,
 through the web UI's terminal or `thorn attach`, and not shown in your
 Claude account's session list. Options for Claude Code go after `--arg`:

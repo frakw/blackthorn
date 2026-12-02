@@ -497,10 +497,16 @@ sleep 3
 a=$(hub tail -1 "/var/lib/blackthorn/spaces/$k1/fake-claude.args")
 case "$a" in --session-id*|--resume*) case "$a" in *remote-control*) fail "still Remote Control: $a";; *) ok "off: one local conversation, no Remote Control";; esac;; *) fail "remote off: $a";; esac
 web_get /space/t1-claude | grep -q "local only" && ok "the space page says local only" || fail "local only badge"
+thorn claude remote t1-claude | grep -q "Remote Control off, only from the hub" && ok "thorn claude remote tells how it stands" || fail "claude remote status: $(thorn claude remote t1-claude 2>&1)"
+thorn ls | grep "^t1-claude " | grep -q "local only" && ok "thorn ls says local only" || fail "ls local only: $(thorn ls)"
+page=$(web_get /space/t1-claude)
+echo "$page" | grep -q '<section class="card" id="claude-app"><h2>Claude app</h2><p>Remote Control is off' && ok "its Claude app card is Claude's own setting" || fail "claude app card"
 r=$(web_post /space/t1-claude/remote --data-urlencode "csrf=$C" --data-urlencode "on=on")
-case "$r" in *"ok=Remote%20Control%20on"*) ok "turned on again from the web";; *) fail "remote on: $r";; esac
+case "$r" in *"ok=Remote%20Control%20on"*"#claude-app"*) ok "turned on again from the web, back at its card";; *) fail "remote on: $r";; esac
 sleep 3
 hub tail -1 "/var/lib/blackthorn/spaces/$k1/fake-claude.args" | grep -q -- '^remote-control --no-create-session-in-dir' && ok "back in server mode" || fail "server mode again"
+thorn claude remote t1-claude | grep -q "Remote Control on; the Claude app and claude.ai/code list it as t1-claude" && ok "thorn claude remote says on" || fail "claude remote on: $(thorn claude remote t1-claude 2>&1)"
+thorn ls | grep "^t1-claude " | grep -q "claude app: t1-claude" && ok "thorn ls names the Claude app" || fail "ls claude app: $(thorn ls)"
 expect_reach 20 t1-claude t1 ok
 
 say "account: password and authenticator from the web"
@@ -965,10 +971,13 @@ thorn rm t1-cx2 --purge >/dev/null
 
 say "codex remote control"
 thorn codex remote t1-codex | grep -q "Remote Control off" && ok "Remote Control is off at first" || fail "codex remote: $(thorn codex remote t1-codex 2>&1)"
+out=$(thorn claude remote t1-codex on 2>&1) && fail "Claude's Remote Control on a Codex space: $out" || { echo "$out" | grep -q "thorn codex remote t1-codex" && ok "Claude's Remote Control is not Codex's, and says where that is" || fail "claude remote on codex: $out"; }
 web_get /space/t1-codex | grep -q 'Turn Remote Control on' && ok "the space page offers to turn it on" || fail "codex app card"
 thorn codex remote t1-codex on | grep -q "Remote Control on" && ok "thorn codex remote on" || fail "codex remote on"
 for _ in $(seq 30); do thorn codex remote t1-codex 2>/dev/null | grep -q connected && break; sleep 1; done
 thorn codex remote t1-codex | grep -q "connected; the Codex app lists it as fake-hub" && ok "Codex connects to the relay after its restart" || fail "codex remote status: $(thorn codex remote t1-codex 2>&1)"
+thorn ls | grep "^t1-codex " | grep -q "codex app" && ok "thorn ls names the Codex app" || fail "ls codex app: $(thorn ls)"
+web_get /spaces | grep -q 'title="Codex.s Remote Control is on">Codex app</span>' && ok "and its badge does too" || fail "codex app badge"
 thorn codex pair t1-codex | grep -q "Pairing code: ABCD-EFGH" && ok "thorn codex pair gives a code" || fail "codex pair: $(thorn codex pair t1-codex 2>&1)"
 page=$(web_get /space/t1-codex)
 echo "$page" | grep -q '<details class="pop" open data-once="pair-ABCD-EFGH">' && echo "$page" | grep -q '<code class="big-code">ABCD-EFGH</code>' && ok "the space page pops the code up until it is used" || fail "pairing code pop-up"

@@ -2642,7 +2642,9 @@ pub fn space_set_remote(name: &str, on: bool) -> Result<bool> {
         .get_mut(name)
         .with_context(|| format!("no space named {name:?} (thorn ls lists them)"))?;
     let Some(r) = s.run(CLAUDE) else {
-        bail!("only Claude has Remote Control, and space {name} runs no Claude");
+        bail!(
+            "space {name} runs no Claude, and this is Claude's Remote Control (for Codex: thorn codex remote {name})"
+        );
     };
     let unit = paths::space_unit(&r.key);
     if s.remote_control == on {
