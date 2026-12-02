@@ -1,1 +1,6 @@
 /target
+
+# The app (apps/): built and generated files
+/apps/src-tauri/target
+/apps/src-tauri/gen
+/apps/src-tauri/icons

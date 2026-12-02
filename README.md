@@ -803,6 +803,12 @@ terminal, `thorn chat send`), every answer pressed and every file added is
 recorded in the space's log with the account that did it (`thorn log`, the
 Activity card), and the chat page shows who sent each.
 
+## Apps
+
+The web UI also comes as an app for Windows, macOS, Linux and Android (and
+iOS, built on a Mac): it asks for the hub's address once and opens it in a
+window of its own. See [apps/README.md](apps/README.md).
+
 ## Backup and moving to a new hub
 
 ```sh

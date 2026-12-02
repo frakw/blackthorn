@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>blackthorn</title>
+<link rel="stylesheet" href="app.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<main>
+  <img src="logo.svg" alt="" width="64" height="64">
+  <h1>blackthorn</h1>
+  <p class="lead" data-t="lead">Your hub's address, as you open it in a browser.</p>
+  <form id="hub">
+    <input id="url" type="url" inputmode="url" autocomplete="url" autocapitalize="off" spellcheck="false"
+      placeholder="https://hub.your-tailnet.ts.net:7180" required>
+    <button class="primary" data-t="open">Open</button>
+  </form>
+  <p class="hint" id="note" hidden></p>
+  <ul class="recent" id="recent"></ul>
+  <p class="hint" data-t="trust">The device must trust the hub's certificate: on a tailnet with
+    <code>tailscale cert</code>, or install the hub's CA. The app keeps only the addresses; you sign in
+    on the hub's own page, with a password and a code or a passkey.</p>
+</main>
+</body>
+</html>

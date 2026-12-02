@@ -1,0 +1,25 @@
+[package]
+name = "blackthorn-app"
+version = "0.27.0"
+description = "blackthorn on your desktop and phone: the hub's web UI in an app"
+edition = "2021"
+license = "MIT"
+publish = false
+
+# Built on its own (not part of thorn's build).
+[workspace]
+
+[lib]
+name = "blackthorn_app_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true

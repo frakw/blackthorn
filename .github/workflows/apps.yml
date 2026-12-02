@@ -1,0 +1,87 @@
+name: Apps
+
+# The desktop and phone apps (apps/): a window on the hub's web UI. Built
+# for Linux, Windows, macOS and Android on changes to apps/ and on
+# releases; the builds are this run's artifacts. iOS builds on a Mac with
+# an Apple developer team (see apps/README.md).
+on:
+  push:
+    branches: ["dev/**"]
+    tags: ["v*"]
+    paths: ["apps/**", ".github/workflows/apps.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            name: linux
+            args: ""
+          - os: windows-latest
+            name: windows
+            args: ""
+          - os: macos-latest
+            name: macos
+            args: --target universal-apple-darwin
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.name == 'macos' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Linux libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf >/dev/null
+      - name: Icons
+        working-directory: apps/src-tauri
+        run: npx --yes @tauri-apps/cli@2 icon ../icon.svg
+      - name: Build
+        working-directory: apps/src-tauri
+        run: npx --yes @tauri-apps/cli@2 build ${{ matrix.args }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: blackthorn-app-${{ matrix.name }}
+          if-no-files-found: error
+          path: |
+            apps/src-tauri/target/release/bundle/
+            apps/src-tauri/target/universal-apple-darwin/release/bundle/
+
+  android:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Icons
+        working-directory: apps/src-tauri
+        run: npx --yes @tauri-apps/cli@2 icon ../icon.svg
+      - name: Build (an APK for arm64 phones, debug-signed)
+        working-directory: apps/src-tauri
+        run: |
+          export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          npx --yes @tauri-apps/cli@2 android init --ci
+          npx --yes @tauri-apps/cli@2 android build --apk --debug --target aarch64 --ci
+      - uses: actions/upload-artifact@v4
+        with:
+          name: blackthorn-app-android
+          if-no-files-found: error
+          path: apps/src-tauri/gen/android/app/build/outputs/apk/
