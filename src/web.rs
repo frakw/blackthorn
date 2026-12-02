@@ -4285,7 +4285,7 @@ fn settings_page(c: &Ctx, flash: &Flash) -> Reply {
     let ca = ca_card(c);
     let secrets = all_secrets_card(c);
     let b = format!(
-        "<h1>Settings</h1>{}{}{}{}{ca}{secrets}<section class=\"card\"><h2>Network and access</h2><p class=\"hint\">Saved to \
+        "<h1>Settings</h1>{}{}{}{}{}{ca}{secrets}<section class=\"card\"><h2>Network and access</h2><p class=\"hint\">Saved to \
          <code>/etc/blackthorn/config.toml</code> and applied at once.{you} A change that would shut you out is \
          refused.</p>{peers_note}<form method=\"post\" action=\"/settings\" class=\"stack settings\">{}{fields}{}\
          <div><button class=\"primary\">Save</button></div></form></section>\
