@@ -339,10 +339,10 @@ pub enum Op {
         name: String,
         code: String,
     },
-    /// Gemini CLI on the hub: its version, an install running.
-    GeminiShow,
-    /// Installs or updates Gemini CLI on the hub.
-    GeminiInstall {
+    /// The Antigravity CLI on the hub: its version, an install running.
+    AntigravityShow,
+    /// Installs or updates the Antigravity CLI on the hub.
+    AntigravityInstall {
         code: String,
     },
     /// Claude Code on the hub: its version, an install running.
@@ -596,7 +596,7 @@ impl Op {
                 | Op::UpdateCheck { .. }
                 | Op::CodexShow
                 | Op::ClaudeShow
-                | Op::GeminiShow
+                | Op::AntigravityShow
                 | Op::CaShow
                 | Op::SecretList { .. }
                 | Op::SecretAll
@@ -642,7 +642,7 @@ impl Op {
             | Op::Update { code, .. }
             | Op::CodexInstall { code }
             | Op::ClaudeInstall { code }
-            | Op::GeminiInstall { code }
+            | Op::AntigravityInstall { code }
             | Op::CodexPair { code, .. }
             | Op::CaRecovery { code, .. }
             | Op::HostDropKey { code, .. }
@@ -1117,8 +1117,8 @@ fn need(op: &Op) -> Need {
         | Op::CodexInstall { .. }
         | Op::ClaudeShow
         | Op::ClaudeInstall { .. }
-        | Op::GeminiShow
-        | Op::GeminiInstall { .. }
+        | Op::AntigravityShow
+        | Op::AntigravityInstall { .. }
         | Op::CaShow
         | Op::CaRecovery { .. }
         | Op::HostDropKey { .. }
@@ -1913,7 +1913,7 @@ fn run_op(
         Op::LoginApiKey { name, key } => json(ops::login_api_key(&name, &key)?),
         Op::CodexShow => json(ops::codex_view()?),
         Op::ClaudeShow => json(ops::claude_view()?),
-        Op::GeminiShow => json(ops::gemini_view()?),
+        Op::AntigravityShow => json(ops::antigravity_view()?),
         Op::CaShow => json(crate::ca::status()?),
         Op::SecretList { name } => {
             let (_, st) = ctx::read_only()?;
@@ -1942,7 +1942,7 @@ fn run_op(
         Op::HostDropKey { name, .. } => json(crate::ca::drop_key(&name)?),
         Op::CodexInstall { .. } => json(ops::codex_install()?),
         Op::ClaudeInstall { .. } => json(ops::claude_install()?),
-        Op::GeminiInstall { .. } => json(ops::gemini_install()?),
+        Op::AntigravityInstall { .. } => json(ops::antigravity_install()?),
         Op::LoginCancel { name, agent } => {
             let (_, state) = ctx::read_only()?;
             ops::login_cancel(&state.space(&name)?.pick(agent.as_deref())?.key);
@@ -2527,8 +2527,8 @@ pub fn all_op_names() -> Vec<String> {
         Op::CodexInstall { code: s() },
         Op::ClaudeShow,
         Op::ClaudeInstall { code: s() },
-        Op::GeminiShow,
-        Op::GeminiInstall { code: s() },
+        Op::AntigravityShow,
+        Op::AntigravityInstall { code: s() },
         Op::SecretList { name: s() },
         Op::SecretAll,
         Op::SecretSet {
@@ -2669,8 +2669,8 @@ pub fn all_op_names() -> Vec<String> {
             | Op::CodexInstall { .. }
             | Op::ClaudeShow
             | Op::ClaudeInstall { .. }
-            | Op::GeminiShow
-            | Op::GeminiInstall { .. }
+            | Op::AntigravityShow
+            | Op::AntigravityInstall { .. }
             | Op::CaShow
             | Op::CaRecovery { .. }
             | Op::HostDropKey { .. }

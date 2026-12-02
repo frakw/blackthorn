@@ -18,9 +18,9 @@ pub struct Config {
     /// The Codex binary Codex spaces run (`thorn codex install` puts it
     /// there). Spaces do not update it themselves.
     pub codex_bin: PathBuf,
-    /// The Gemini CLI Gemini spaces run (`thorn gemini install` puts it
-    /// there). Spaces do not update it themselves.
-    pub gemini_bin: PathBuf,
+    /// The Antigravity CLI Antigravity spaces run (`thorn antigravity
+    /// install` puts it there). Spaces do not update it themselves.
+    pub antigravity_bin: PathBuf,
     /// Most chats one server-mode space runs at once.
     pub capacity: u32,
     /// This hub's addresses as managed machines see them. Used for the
@@ -143,7 +143,7 @@ impl Default for Config {
             claude_bin: PathBuf::from("/usr/local/bin/claude"),
             claude_args: Vec::new(),
             codex_bin: PathBuf::from(CODEX_BIN),
-            gemini_bin: PathBuf::from(GEMINI_BIN),
+            antigravity_bin: PathBuf::from(ANTIGRAVITY_BIN),
             capacity: 8,
             ssh_from: Vec::new(),
             never_manage: Vec::new(),
@@ -180,10 +180,12 @@ pub const CLAUDE: &str = "claude";
 /// from the web UI (a device code or an API key).
 pub const CODEX: &str = "codex";
 pub const CODEX_BIN: &str = "/usr/local/bin/codex";
-/// Google's Gemini CLI, built in since v0.25: behind the hub's ACP bridge,
-/// signed in with a Google account or a Gemini API key.
-pub const GEMINI: &str = "gemini";
-pub const GEMINI_BIN: &str = "/usr/local/bin/gemini";
+/// Google's Antigravity CLI (`agy acp`), built in since v0.26 in place of
+/// Gemini CLI, which Google stopped serving to personal accounts: behind
+/// the hub's ACP bridge, signed in with a Google account or a Gemini API
+/// key.
+pub const ANTIGRAVITY: &str = "antigravity";
+pub const ANTIGRAVITY_BIN: &str = "/usr/local/bin/agy";
 
 impl Config {
     pub fn agent_exists(&self, name: &str) -> bool {
@@ -191,14 +193,15 @@ impl Config {
     }
 
     /// Whether an agent is one of blackthorn's own (Claude Code, Codex,
-    /// Gemini CLI), rather than one configured under [agents].
+    /// Antigravity), rather than one configured under [agents].
     pub fn built_in(agent: &str) -> bool {
-        agent == CLAUDE || agent == CODEX || agent == GEMINI
+        agent == CLAUDE || agent == CODEX || agent == ANTIGRAVITY
     }
 
     /// Whether an agent speaks ACP behind the hub's bridge (`thorn _acp`).
     pub fn acp(&self, agent: &str) -> bool {
-        agent == GEMINI || (!Self::built_in(agent) && self.agents.get(agent).is_some_and(|a| a.acp))
+        agent == ANTIGRAVITY
+            || (!Self::built_in(agent) && self.agents.get(agent).is_some_and(|a| a.acp))
     }
 
     /// Whether an agent's chats are on the hub's web page, behind a bridge:
@@ -212,25 +215,29 @@ impl Config {
         match self.agents.get(agent) {
             _ if agent == CLAUDE => "CLAUDE.md".into(),
             _ if agent == CODEX => "AGENTS.md".into(),
-            _ if agent == GEMINI => "GEMINI.md".into(),
+            _ if agent == ANTIGRAVITY => "AGENTS.md".into(),
             Some(a) => a.instructions.clone(),
             None => "CLAUDE.md".into(),
         }
     }
 
     pub fn agent_names(&self) -> Vec<String> {
-        let mut v = vec![CLAUDE.to_string(), CODEX.to_string(), GEMINI.to_string()];
+        let mut v = vec![
+            CLAUDE.to_string(),
+            CODEX.to_string(),
+            ANTIGRAVITY.to_string(),
+        ];
         v.extend(self.agents.keys().filter(|k| !Self::built_in(k)).cloned());
         v
     }
 }
 
-/// An agent's name to show: "Claude", "Codex", "Gemini", or its own.
+/// An agent's name to show: "Claude", "Codex", "Antigravity", or its own.
 pub fn agent_title(agent: &str) -> String {
     match agent {
         CLAUDE => "Claude".into(),
         CODEX => "Codex".into(),
-        GEMINI => "Gemini".into(),
+        ANTIGRAVITY => "Antigravity".into(),
         other => other.to_string(),
     }
 }
@@ -315,12 +322,12 @@ mod tests {
         assert_eq!(c.instructions_file("claude"), "CLAUDE.md");
         assert_eq!(
             c.agent_names(),
-            vec!["claude", "codex", "gemini", "aider", "goose"]
+            vec!["claude", "codex", "antigravity", "aider", "goose"]
         );
-        assert!(c.bridged("codex") && c.bridged("gemini") && c.bridged("goose"));
+        assert!(c.bridged("codex") && c.bridged("antigravity") && c.bridged("goose"));
         assert!(!c.bridged("aider") && !c.bridged("claude"));
         assert!(c.acp("goose") && !c.acp("codex"));
-        assert_eq!(c.instructions_file("gemini"), "GEMINI.md");
+        assert_eq!(c.instructions_file("antigravity"), "AGENTS.md");
         assert!(c.agent_exists("codex"));
         assert_eq!(c.instructions_file("codex"), "AGENTS.md");
         assert_eq!(c.web.listen[0].port(), 7180);

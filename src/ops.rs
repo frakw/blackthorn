@@ -3,13 +3,13 @@
 //! things. Functions that change state open (and lock) the context
 //! themselves and never print; they return what happened.
 
-use crate::config::{Config, CLAUDE, CODEX, GEMINI};
+use crate::config::{Config, ANTIGRAVITY, CLAUDE, CODEX};
 use crate::ctx::{self, Ctx};
 use crate::state::{
     now, validate_name, validate_rc_name, Access, Block, Host, Level, Mode, Os, Run, Space, State,
     Tier, Want,
 };
-use crate::{apply, keys, paths, render, sys, units};
+use crate::{acp_bridge, apply, keys, paths, render, sys, units};
 use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -623,76 +623,88 @@ fn installer_free(unit: &str, what: &str) -> Result<()> {
     Ok(())
 }
 
-// ---------------------------------------------------------------- gemini
+// ---------------------------------------------------------------- antigravity
 
-pub const GEMINI_UNIT: &str = "blackthorn-gemini-install.service";
-/// Where Node.js and Gemini CLI go: root-owned, so spaces run them but
-/// cannot change them.
-const GEMINI_DIR: &str = "/opt/gemini";
+pub const ANTIGRAVITY_UNIT: &str = "blackthorn-antigravity-install.service";
+/// Where the Antigravity CLI goes: root-owned, so spaces run it but cannot
+/// change it (nor can its own updater).
+const ANTIGRAVITY_DIR: &str = "/opt/antigravity";
+/// Where Google lists the newest Antigravity CLI for each platform.
+const ANTIGRAVITY_MANIFESTS: &str =
+    "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests";
 
-pub fn gemini_version(cfg: &Config) -> Option<String> {
-    if !cfg.gemini_bin.exists() {
+pub fn antigravity_version(cfg: &Config) -> Option<String> {
+    if !cfg.antigravity_bin.exists() {
         return None;
     }
-    sys::output("timeout", &["20", cfg.gemini_bin.to_str()?, "--version"])
-        .ok()
-        .map(|v| v.trim().to_string())
-        .filter(|v| !v.is_empty())
+    sys::output(
+        "timeout",
+        &["20", cfg.antigravity_bin.to_str()?, "--version"],
+    )
+    .ok()
+    .and_then(|v| {
+        v.lines()
+            .find(|l| !l.trim().is_empty())
+            .map(|l| l.trim().to_string())
+    })
 }
 
-/// Gemini CLI on the hub, for the Settings page: as for Codex.
-pub fn gemini_view() -> Result<CodexView> {
+/// The Antigravity CLI on the hub, for the Settings page: as for Codex.
+pub fn antigravity_view() -> Result<CodexView> {
     let (cfg, _) = ctx::read_only()?;
-    let st = sys::unit_state(GEMINI_UNIT);
+    let st = sys::unit_state(ANTIGRAVITY_UNIT);
     Ok(CodexView {
-        version: gemini_version(&cfg),
+        version: antigravity_version(&cfg),
         running: matches!(st.as_str(), "active" | "activating"),
         failed: st == "failed",
     })
 }
 
-/// Installs or updates Gemini CLI, in its own systemd unit: the newest
-/// long-term Node.js from nodejs.org (checked against its SHASUMS256),
-/// then @google/gemini-cli from npm (without running packages' scripts),
-/// both into /opt/gemini, swapped in whole; `gemini_bin` starts it with
-/// that Node.js. Gemini spaces use the new version once restarted.
-pub fn gemini_install() -> Result<()> {
+/// Installs or updates the Antigravity CLI, in its own systemd unit: the
+/// newest build Google lists for this platform, checked against the
+/// SHA-512 the list gives, into /opt/antigravity; `antigravity_bin` links
+/// to it. Antigravity spaces use the new version once restarted. Gemini
+/// CLI as v0.25 installed it (Node.js and all, in /opt/gemini) goes.
+pub fn antigravity_install() -> Result<()> {
     sys::require_root()?;
     let (cfg, _) = ctx::read_only()?;
-    installer_free(GEMINI_UNIT, "Gemini CLI")?;
-    let bin = cfg.gemini_bin.to_str().context("gemini_bin path")?;
+    installer_free(ANTIGRAVITY_UNIT, "Antigravity")?;
+    let bin = cfg
+        .antigravity_bin
+        .to_str()
+        .context("antigravity_bin path")?;
     if !bin.starts_with('/') || bin.contains(|c: char| c == '\'' || c.is_whitespace()) {
-        bail!("gemini_bin must be a plain absolute path");
+        bail!("antigravity_bin must be a plain absolute path");
     }
-    let d = GEMINI_DIR;
+    let d = ANTIGRAVITY_DIR;
+    let m = ANTIGRAVITY_MANIFESTS;
     let script = format!(
         "set -eu; umask 022; t=$(mktemp -d); trap 'rm -rf \"$t\"' EXIT; \
-         case $(uname -m) in x86_64) a=x64 ;; aarch64|arm64) a=arm64 ;; \
-           *) echo \"no Node.js for $(uname -m)\" >&2; exit 1 ;; esac; \
-         curl -fsSL --proto '=https' -o \"$t/index.json\" https://nodejs.org/dist/index.json; \
-         v=$(tr '{{' '\\n' < \"$t/index.json\" | grep '\"lts\":\"' | head -1 | \
-           sed 's/.*\"version\":\"\\(v[0-9.]*\\)\".*/\\1/'); \
-         case $v in v[0-9]*) ;; *) echo 'no long-term Node.js release found' >&2; exit 1 ;; esac; \
-         f=node-$v-linux-$a.tar.gz; echo \"Node.js $v\"; \
-         curl -fsSL --proto '=https' -o \"$t/$f\" https://nodejs.org/dist/$v/$f; \
-         curl -fsSL --proto '=https' -o \"$t/SHASUMS256.txt\" https://nodejs.org/dist/$v/SHASUMS256.txt; \
-         (cd \"$t\" && grep \" $f\\$\" SHASUMS256.txt | sha256sum -c --quiet -); \
-         mkdir -p {d}; rm -rf {d}/node.new {d}/pkg.new {d}/node.old {d}/pkg.old; \
-         mkdir {d}/node.new {d}/pkg.new; \
-         tar -xzf \"$t/$f\" -C {d}/node.new --strip-components=1 --no-same-owner; \
-         HOME=\"$t\" npm_config_cache=\"$t/npm\" PATH={d}/node.new/bin:$PATH \
-           {d}/node.new/bin/npm install --prefix {d}/pkg.new --ignore-scripts --no-audit --no-fund \
-           --omit=dev @google/gemini-cli; \
-         test -e {d}/pkg.new/node_modules/.bin/gemini; \
-         if [ -d {d}/node ]; then mv {d}/node {d}/node.old; fi; mv {d}/node.new {d}/node; \
-         if [ -d {d}/pkg ]; then mv {d}/pkg {d}/pkg.old; fi; mv {d}/pkg.new {d}/pkg; \
-         rm -rf {d}/node.old {d}/pkg.old; chown -R root:root {d}; chmod -R go+rX,go-w {d}; \
-         printf '#!/bin/sh\\n# Written by blackthorn: Gemini CLI with its own Node.js.\\n\
-PATH={d}/node/bin:$PATH exec {d}/pkg/node_modules/.bin/gemini \"$@\"\\n' > '{bin}.new'; \
-         chmod 755 '{bin}.new'; mv -Tf '{bin}.new' '{bin}'; \
-         '{bin}' --version"
+         case $(uname -m) in x86_64|amd64) a=amd64 ;; aarch64|arm64) a=arm64 ;; \
+           *) echo \"no Antigravity CLI for $(uname -m)\" >&2; exit 1 ;; esac; \
+         if ldd /bin/ls 2>&1 | grep -q musl; then a=${{a}}_musl; fi; \
+         curl -fsSL --proto '=https' -o \"$t/m.json\" {m}/linux_$a.json; \
+         field() {{ sed -n \"s/.*\\\"$1\\\"[[:space:]]*:[[:space:]]*\\\"\\([^\\\"]*\\)\\\".*/\\1/p\" \"$t/m.json\" | head -1; }}; \
+         v=$(field version); u=$(field url); h=$(field sha512); \
+         case $u in https://storage.googleapis.com/*) ;; \
+           *) echo \"unexpected download address: $u\" >&2; exit 1 ;; esac; \
+         if [ ${{#h}} -ne 128 ]; then echo 'the list gives no SHA-512' >&2; exit 1; fi; \
+         echo \"Antigravity CLI $v\"; \
+         curl -fsSL --proto '=https' -o \"$t/agy.tar.gz\" \"$u\"; \
+         echo \"$h  $t/agy.tar.gz\" | sha512sum -c --quiet -; \
+         tar -xzf \"$t/agy.tar.gz\" -C \"$t\" --no-same-owner antigravity; \
+         mkdir -p {d}; chmod 755 {d}; \
+         install -m 755 -o root -g root \"$t/antigravity\" {d}/agy.new; mv -f {d}/agy.new {d}/agy; \
+         ln -sfn {d}/agy '{bin}.new'; mv -Tf '{bin}.new' '{bin}'; \
+         if [ -f /usr/local/bin/gemini ] && grep -q 'Written by blackthorn: Gemini CLI' /usr/local/bin/gemini; then \
+           rm -f /usr/local/bin/gemini; rm -rf /opt/gemini; echo 'removed Gemini CLI'; fi; \
+         HOME=\"$t\" timeout 60 '{bin}' --version"
     );
-    run_installer(GEMINI_UNIT, "blackthorn: install Gemini CLI", &script)
+    run_installer(
+        ANTIGRAVITY_UNIT,
+        "blackthorn: install Antigravity CLI",
+        &script,
+    )
 }
 
 // ---------------------------------------------------------------- claude
@@ -994,8 +1006,11 @@ pub fn rename_in_shares(old: &str, new: &str) -> Result<()> {
 }
 
 pub fn logged_in(r: &Run) -> bool {
-    // Gemini: a Google account, or an API key.
-    if r.agent == GEMINI && r.home().join(".gemini/.env").exists() {
+    // Antigravity: a Google account, or a Gemini API key.
+    if r.agent == ANTIGRAVITY
+        && std::fs::read_to_string(r.home().join(acp_bridge::STORE).join(acp_bridge::ENV_FILE))
+            .is_ok_and(|t| t.contains("GEMINI_API_KEY="))
+    {
         return true;
     }
     match credentials_file(r) {
@@ -1005,20 +1020,22 @@ pub fn logged_in(r: &Run) -> bool {
 }
 
 /// Where an agent keeps its sign-in, for the agents blackthorn signs in
-/// (Claude Code, Codex, Gemini CLI with a Google account).
+/// (Claude Code, Codex; for Antigravity with a Google account, a mark the
+/// hub's sign-in leaves once `agy acp --login` succeeds, as Antigravity
+/// keeps its own in the system keyring or where it likes).
 fn credentials_file(r: &Run) -> Option<PathBuf> {
     let home = r.home();
     match r.agent.as_str() {
         CLAUDE => Some(home.join(".claude/.credentials.json")),
         CODEX => Some(home.join(".codex/auth.json")),
-        GEMINI => Some(home.join(".gemini/oauth_creds.json")),
+        ANTIGRAVITY => Some(home.join(acp_bridge::STORE).join(GOOGLE_MARK)),
         _ => None,
     }
 }
 
-/// Gemini CLI's sign-in methods (its settings' security.auth.selectedType).
-pub const GEMINI_GOOGLE: &str = "oauth-personal";
-pub const GEMINI_KEY: &str = "gemini-api-key";
+/// The mark of an Antigravity space signed in with Google, in the
+/// bridge's folder.
+const GOOGLE_MARK: &str = "google";
 
 /// Writes a file in a space's home as the space's user, so a link it put
 /// there leads nowhere it may not write: `dir` (made if missing) and
@@ -1326,10 +1343,10 @@ fn check_agent(cfg: &Config, agent: &str) -> Result<()> {
              sudo thorn codex install"
         );
     }
-    if agent == GEMINI && !cfg.gemini_bin.is_file() {
+    if agent == ANTIGRAVITY && !cfg.antigravity_bin.is_file() {
         bail!(
-            "Gemini CLI is not installed on the hub yet: install it under Settings, or with \
-             sudo thorn gemini install"
+            "Antigravity is not installed on the hub yet: install it under Settings, or with \
+             sudo thorn antigravity install"
         );
     }
     Ok(())
@@ -1369,17 +1386,6 @@ fn make_run(agent: &str, key: &str, dir: &str) -> Result<Run> {
         sys::write_file(
             &home.join(".claude.json"),
             &render::initial_claude_json(workdir.to_str().context("workdir path")?),
-            0o600,
-            Some((ids.uid, ids.gid)),
-        )?;
-    }
-    if agent == GEMINI {
-        let dir = home.join(".gemini");
-        sys::mkdir(&dir, 0o700)?;
-        sys::chown(&dir, ids.uid, ids.gid)?;
-        sys::write_file(
-            &dir.join("settings.json"),
-            &render::gemini_settings(GEMINI_GOOGLE),
             0o600,
             Some((ids.uid, ids.gid)),
         )?;
@@ -3128,8 +3134,8 @@ pub fn login_start(name: &str, agent: Option<&str>) -> Result<LoginStarted> {
     if s.agent == CODEX {
         return codex_login_start(&cfg, &s);
     }
-    if s.agent == GEMINI {
-        return gemini_login_start(&cfg, &s);
+    if s.agent == ANTIGRAVITY {
+        return antigravity_login_start(&cfg, &s);
     }
     if s.agent != CLAUDE {
         bail!(
@@ -3208,29 +3214,31 @@ fn login_session(s: &Run, bin: &Path, args: &[&str]) -> Result<PathBuf> {
     Ok(sock)
 }
 
-/// Gemini CLI with a Google account: its terminal interface, told there
-/// is no browser, prints a Google page to open and waits for the code that
-/// page gives; `login_finish` types it in. The settings name the Google
-/// sign-in first, so it asks for nothing else.
-fn gemini_login_start(cfg: &Config, s: &Run) -> Result<LoginStarted> {
-    if !cfg.gemini_bin.is_file() {
-        bail!("Gemini CLI is not installed on the hub (Settings, or sudo thorn gemini install)");
+/// Antigravity with a Google account: `agy acp --login` prints a Google
+/// page to open and waits for the code that page gives; `login_finish`
+/// types it in. Once it succeeds the space gets its mark (GOOGLE_MARK);
+/// if it fails, what it said stays on the screen a while for the hub to
+/// show. The settings and the bridge's files drop an API key used before.
+fn antigravity_login_start(cfg: &Config, s: &Run) -> Result<LoginStarted> {
+    if !cfg.antigravity_bin.is_file() {
+        bail!(
+            "Antigravity is not installed on the hub (Settings, or sudo thorn antigravity install)"
+        );
     }
-    write_as_space(
-        &s.key,
-        ".gemini",
-        "settings.json",
-        &render::gemini_settings(GEMINI_GOOGLE),
-    )?;
+    let (dir, file) = render::ANTIGRAVITY_SETTINGS;
+    write_as_space(&s.key, dir, file, &render::antigravity_settings(false))?;
+    write_as_space(&s.key, acp_bridge::STORE, acp_bridge::ENV_FILE, "")?;
+    write_as_space(&s.key, acp_bridge::STORE, acp_bridge::AUTH_FILE, "")?;
     login_cancel(&s.key);
     let user = paths::unix_user(&s.key);
     let ids = sys::lookup_user(&user).with_context(|| format!("user {user} is missing"))?;
     let sock = paths::login_socket(&s.key);
-    let dir = sock.parent().expect("socket has a directory");
+    let sdir = sock.parent().expect("socket has a directory");
     sys::mkdir(Path::new("/run/blackthorn-login"), 0o755)?;
-    sys::mkdir(dir, 0o700)?;
-    sys::chown(dir, ids.uid, ids.gid)?;
+    sys::mkdir(sdir, 0o700)?;
+    sys::chown(sdir, ids.uid, ids.gid)?;
     let home = paths::space_home(&s.key);
+    let mark = format!("$HOME/{}/{GOOGLE_MARK}", acp_bridge::STORE);
     // Wide, so the long Google link is on one line. The command is given
     // as several words, which tmux runs as they are: one word it would run
     // with the user's shell, which for a space is nologin.
@@ -3241,13 +3249,16 @@ fn gemini_login_start(cfg: &Config, s: &Run) -> Result<LoginStarted> {
         .arg("-S")
         .arg(&sock)
         .args(["new-session", "-d", "-s", "main", "-x", "1000", "-y", "50"])
-        .args(["/usr/bin/env", "NO_BROWSER=true"])
-        .arg(&cfg.gemini_bin)
+        .args(["/bin/sh", "-c"])
+        .arg(format!(
+            "umask 077; \"$0\" acp --login && : > \"{mark}\" || sleep 600"
+        ))
+        .arg(&cfg.antigravity_bin)
         .current_dir(s.workdir())
         .status()
-        .context("starting gemini")?;
+        .context("starting agy acp --login")?;
     if !status.success() {
-        bail!("could not start gemini");
+        bail!("could not start agy acp --login");
     }
     for _ in 0..90 {
         std::thread::sleep(Duration::from_millis(500));
@@ -3258,7 +3269,10 @@ fn gemini_login_start(cfg: &Config, s: &Run) -> Result<LoginStarted> {
     }
     let screen = capture(&s.key, &sock).unwrap_or_default();
     login_cancel(&s.key);
-    bail!("gemini did not print a sign-in link:\n{}", screen.trim())
+    bail!(
+        "Antigravity did not print a sign-in link:\n{}",
+        screen.trim()
+    )
 }
 
 /// `codex login --device-auth`: it prints a page and a one-time code, and
@@ -3321,11 +3335,11 @@ pub fn login_api_key(name: &str, api_key: &str) -> Result<()> {
     sys::require_root()?;
     let (cfg, state) = ctx::read_only()?;
     let space = state.space(name)?.clone();
-    if let Some(g) = space.run(GEMINI).cloned() {
-        return gemini_api_key(name, &g, api_key);
+    if let Some(g) = space.run(ANTIGRAVITY).cloned() {
+        return antigravity_api_key(name, &g, api_key);
     }
     let Some(s) = space.run(CODEX).cloned() else {
-        bail!("only Codex and Gemini sign in with an API key, and space {name} runs neither");
+        bail!("only Codex and Antigravity sign in with an API key, and space {name} runs neither");
     };
     let api_key = api_key.trim();
     if api_key.len() < 20 || api_key.len() > 512 || !api_key.chars().all(|c| c.is_ascii_graphic()) {
@@ -3365,10 +3379,11 @@ pub fn login_api_key(name: &str, api_key: &str) -> Result<()> {
     Ok(())
 }
 
-/// Signs a Gemini space in with a Gemini API key: GEMINI_API_KEY in
-/// ~/.gemini/.env (Gemini CLI reads it there), the settings naming that
-/// sign-in; then (re)starts it.
-fn gemini_api_key(name: &str, r: &Run, api_key: &str) -> Result<()> {
+/// Signs an Antigravity space in with a Gemini API key: GEMINI_API_KEY
+/// for its environment (the bridge's ENV_FILE; Antigravity reads it from
+/// nowhere else), its settings naming the Gemini API, and that sign-in for
+/// the bridge to name; then (re)starts it.
+fn antigravity_api_key(name: &str, r: &Run, api_key: &str) -> Result<()> {
     let api_key = api_key.trim();
     if api_key.len() < 20 || api_key.len() > 512 || !api_key.chars().all(|c| c.is_ascii_graphic()) {
         bail!("that does not look like a Gemini API key");
@@ -3376,17 +3391,19 @@ fn gemini_api_key(name: &str, r: &Run, api_key: &str) -> Result<()> {
     login_cancel(&r.key);
     write_as_space(
         &r.key,
-        ".gemini",
-        ".env",
+        acp_bridge::STORE,
+        acp_bridge::ENV_FILE,
         &format!("GEMINI_API_KEY={api_key}\n"),
     )?;
     write_as_space(
         &r.key,
-        ".gemini",
-        "settings.json",
-        &render::gemini_settings(GEMINI_KEY),
+        acp_bridge::STORE,
+        acp_bridge::AUTH_FILE,
+        "gemini-api-key\n",
     )?;
-    start_after_login(name, GEMINI)?;
+    let (dir, file) = render::ANTIGRAVITY_SETTINGS;
+    write_as_space(&r.key, dir, file, &render::antigravity_settings(true))?;
+    start_after_login(name, ANTIGRAVITY)?;
     Ok(())
 }
 
@@ -3423,6 +3440,15 @@ pub fn login_finish(name: &str, agent: Option<&str>, code: &str) -> Result<()> {
             login_cancel(&s.key);
             start_after_login(name, &s.agent)?;
             return Ok(());
+        }
+        // `agy acp --login` says so when the code is refused, and stops.
+        if s.agent == ANTIGRAVITY {
+            let screen = capture(&s.key, &sock).unwrap_or_default();
+            if let Some(l) = screen.lines().find(|l| l.contains("couldn't log in")) {
+                let l = l.trim().to_string();
+                login_cancel(&s.key);
+                bail!("sign-in did not complete; Antigravity says: {l}");
+            }
         }
     }
     let screen = capture(&s.key, &sock).unwrap_or_default();

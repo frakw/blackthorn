@@ -986,96 +986,99 @@ thorn codex remote t1-codex off | grep -q "Remote Control off" && ok "thorn code
 for _ in $(seq 30); do thorn codex chats t1-codex >/dev/null 2>&1 && break; sleep 1; done
 thorn codex remote t1-codex | grep -q "Remote Control off" && ok "and Codex runs without it" || fail "codex remote after off: $(thorn codex remote t1-codex 2>&1)"
 
-say "gemini (ACP) spaces"
-out=$(thorn new t1 --agent gemini 2>&1) && fail "a Gemini space before Gemini CLI is installed: $out" || ok "no Gemini space before Gemini CLI is installed"
-echo "$out" | grep -q "thorn gemini install" && ok "and it says how to install it" || fail "gemini hint: $out"
-web_get /settings | grep -q 'action="/gemini/install"' && ok "Settings offers to install Gemini CLI" || fail "gemini card"
-docker cp "$HERE/fake-acp" "$P-hub:/usr/local/bin/gemini"
-hub chmod 755 /usr/local/bin/gemini
-thorn gemini status | grep -q "installed: 0.0.0-fake" && ok "thorn gemini status shows its version" || fail "gemini status: $(thorn gemini status 2>&1)"
-out=$(thorn new t1 --agent codex,gemini --name t1-two 2>&1) && fail "Codex and Gemini in one space: $out" || ok "a space has one agent whose chats are on the hub"
-thorn new t1 --agent gemini --root no | grep -q "created space t1-gemini" && ok "thorn new t1 --agent gemini creates t1-gemini" || fail "gemini space"
-kg=$(key_of t1-gemini)
+say "antigravity (ACP) spaces"
+out=$(thorn new t1 --agent antigravity 2>&1) && fail "an Antigravity space before Antigravity is installed: $out" || ok "no Antigravity space before Antigravity is installed"
+echo "$out" | grep -q "thorn antigravity install" && ok "and it says how to install it" || fail "antigravity hint: $out"
+web_get /settings | grep -q 'action="/antigravity/install"' && ok "Settings offers to install Antigravity" || fail "antigravity card"
+docker cp "$HERE/fake-acp" "$P-hub:/usr/local/bin/agy"
+hub chmod 755 /usr/local/bin/agy
+thorn antigravity status | grep -q "installed: 0.0.0-fake" && ok "thorn antigravity status shows its version" || fail "antigravity status: $(thorn antigravity status 2>&1)"
+out=$(thorn new t1 --agent codex,antigravity --name t1-two 2>&1) && fail "Codex and Antigravity in one space: $out" || ok "a space has one agent whose chats are on the hub"
+thorn new t1 --agent antigravity --root no | grep -q "created space t1-antigravity" && ok "thorn new t1 --agent antigravity creates t1-antigravity" || fail "antigravity space"
+kg=$(key_of t1-antigravity)
 GH=/var/lib/blackthorn/spaces/$kg
-hub grep -q '"selectedType": "oauth-personal"' "$GH/.gemini/settings.json" && hub grep -q '"enableAutoUpdate": false' "$GH/.gemini/settings.json" && ok "its settings: Google sign-in, no updates of its own" || fail "gemini settings: $(hub cat "$GH/.gemini/settings.json" 2>&1)"
-hub test -f "$GH/t1-gemini/GEMINI.md" && ok "its instructions are in GEMINI.md" || fail "GEMINI.md"
-web_get /space/t1-gemini | grep -q "Sign in to Gemini" && ok "the space page offers the Gemini sign-in" || fail "gemini sign-in card"
+hub test -f "$GH/t1-antigravity/AGENTS.md" && ok "its instructions are in AGENTS.md" || fail "AGENTS.md"
+web_get /space/t1-antigravity | grep -q "Sign in to Antigravity" && ok "the space page offers the Antigravity sign-in" || fail "antigravity sign-in card"
 C=$(csrf)
-page=$(admin curl -si -b /tmp/jar -c /tmp/jar --data-urlencode "csrf=$C" "http://$HUB:7180/space/t1-gemini/login")
-echo "$page" | grep -q 'https://accounts.google.com/o/oauth2/v2/auth' && ok "web sign-in shows the Google page" || fail "gemini sign-in page: $(echo "$page" | grep -i '^location:' | head -c 900) $(echo "$page" | head -c 300); screen: $(hub ls -la "$GH/.gemini" 2>&1 | tr '\n' ' ')"
-r=$(web_post /space/t1-gemini/login-finish --data-urlencode "csrf=$C" --data-urlencode "code=4/fake-code")
-case "$r" in *"ok=signed"*) ok "and finishes with the code Google gives";; *) fail "gemini sign-in: $r";; esac
-hub grep -q 'fake-4/fake-code' "$GH/.gemini/oauth_creds.json" && ok "Gemini kept the sign-in" || fail "gemini creds"
-for _ in $(seq 30); do thorn gemini chats t1-gemini >/dev/null 2>&1 && break; sleep 1; done
-thorn gemini chats t1-gemini | grep -q "no chats in t1-gemini yet: thorn gemini new" && ok "the space runs Gemini behind the ACP bridge" || fail "acp bridge: $(thorn gemini chats t1-gemini 2>&1); $(thorn screen t1-gemini 2>&1 | tail -5)"
-hub grep -q 'initialize fs={"readTextFile": false, "writeTextFile": false} terminal=False' "$GH/fake-acp.args" && ok "the bridge offers Gemini no files or terminals of its own" || fail "acp init: $(hub cat "$GH/fake-acp.args" 2>&1)"
+out=$(printf "bad-code\n" | thorni login t1-antigravity 2>&1) && fail "a refused sign-in code signed in: $out" || true
+echo "$out" | grep -q "couldn't log in" && ok "a refused code says what Antigravity said" || fail "antigravity bad code: $out"
+hub test -f "$GH/.local/share/blackthorn-acp/google" && fail "a refused code left the mark" || ok "and leaves the space signed out"
+page=$(admin curl -si -b /tmp/jar -c /tmp/jar --data-urlencode "csrf=$C" "http://$HUB:7180/space/t1-antigravity/login")
+echo "$page" | grep -q 'https://accounts.google.com/o/oauth2/auth' && ok "web sign-in shows the Google page" || fail "antigravity sign-in page: $(echo "$page" | grep -i '^location:' | head -c 900) $(echo "$page" | head -c 300); screen: $(hub ls -la "$GH/.gemini" 2>&1 | tr '\n' ' ')"
+r=$(web_post /space/t1-antigravity/login-finish --data-urlencode "csrf=$C" --data-urlencode "code=4/fake-code")
+case "$r" in *"ok=signed"*) ok "and finishes with the code Google gives";; *) fail "antigravity sign-in: $r";; esac
+hub grep -q 'fake-4/fake-code' "$GH/.fake-agy-google" && hub test -f "$GH/.local/share/blackthorn-acp/google" && ok "Antigravity kept the sign-in, and the hub marked it" || fail "antigravity sign-in mark: $(hub ls -la "$GH/.local/share/blackthorn-acp" 2>&1)"
+for _ in $(seq 30); do thorn antigravity chats t1-antigravity >/dev/null 2>&1 && break; sleep 1; done
+thorn antigravity chats t1-antigravity | grep -q "no chats in t1-antigravity yet: thorn antigravity new" && ok "the space runs Antigravity behind the ACP bridge" || fail "acp bridge: $(thorn antigravity chats t1-antigravity 2>&1); $(thorn screen t1-antigravity 2>&1 | tail -5)"
+hub grep -q 'initialize fs={"readTextFile": false, "writeTextFile": false} terminal=False' "$GH/fake-acp.args" && ok "the bridge offers Antigravity no files or terminals of its own" || fail "acp init: $(hub cat "$GH/fake-acp.args" 2>&1)"
 
-say "gemini chats"
-out=$(thorn gemini new t1-gemini "hello gemini")
+say "antigravity chats"
+out=$(thorn antigravity new t1-antigravity "hello gemini")
 gid=$(echo "$out" | awk '/started chat/{print $3}')
-[ -n "$gid" ] && ok "thorn gemini new starts a chat" || fail "gemini new: $out"
-for _ in $(seq 10); do thorn gemini show t1-gemini "$gid" | grep -q "You said" && break; sleep 1; done
-thorn gemini show t1-gemini "${gid%%-*}" | grep -q 'You said: \*\*hello gemini\*\*' && ok "and shows Gemini's answer (by the start of its id too)" || fail "gemini show: $(thorn gemini show t1-gemini "$gid" 2>&1)"
-thorn gemini show t1-gemini "$gid" | grep -q -- '- \[~\] answer it' && ok "with its plan" || fail "gemini plan: $(thorn gemini show t1-gemini "$gid" 2>&1)"
-thorn gemini show t1-gemini "$gid" | grep -q "sent by hub:" && ok "and who sent the message" || fail "gemini sender: $(thorn gemini show t1-gemini "$gid" 2>&1)"
-web_get /space/t1-gemini | grep -q "/space/t1-gemini/codex/$gid" && ok "the space page lists the chat" || fail "gemini chats card"
-web_get "/space/t1-gemini/codex/$gid" | grep -q "<strong>hello gemini</strong>" && ok "the chat page shows the answer as Markdown" || fail "gemini page: $(web_get "/space/t1-gemini/codex/$gid" | head -c 1500)"
-web_get /chats | grep -q "/space/t1-gemini/codex/$gid" && web_get /chats | grep -q "Gemini · ready" && ok "the Chats page lists Gemini chats" || fail "gemini on chats page"
+[ -n "$gid" ] && ok "thorn antigravity new starts a chat" || fail "antigravity new: $out"
+for _ in $(seq 10); do thorn antigravity show t1-antigravity "$gid" | grep -q "You said" && break; sleep 1; done
+thorn antigravity show t1-antigravity "${gid%%-*}" | grep -q 'You said: \*\*hello gemini\*\*' && ok "and shows Antigravity's answer (by the start of its id too)" || fail "antigravity show: $(thorn antigravity show t1-antigravity "$gid" 2>&1)"
+thorn antigravity show t1-antigravity "$gid" | grep -q -- '- \[~\] answer it' && ok "with its plan" || fail "antigravity plan: $(thorn antigravity show t1-antigravity "$gid" 2>&1)"
+thorn antigravity show t1-antigravity "$gid" | grep -q "sent by hub:" && ok "and who sent the message" || fail "antigravity sender: $(thorn antigravity show t1-antigravity "$gid" 2>&1)"
+web_get /space/t1-antigravity | grep -q "/space/t1-antigravity/codex/$gid" && ok "the space page lists the chat" || fail "antigravity chats card"
+web_get "/space/t1-antigravity/codex/$gid" | grep -q "<strong>hello gemini</strong>" && ok "the chat page shows the answer as Markdown" || fail "antigravity page: $(web_get "/space/t1-antigravity/codex/$gid" | head -c 1500)"
+web_get /chats | grep -q "/space/t1-antigravity/codex/$gid" && web_get /chats | grep -q "Antigravity · ready" && ok "the Chats page lists Antigravity chats" || fail "antigravity on chats page"
 C=$(csrf)
-r=$(web_post /space/t1-gemini/codex-new --data-urlencode "csrf=$C" --data-urlencode "text=run uptime on t1")
+r=$(web_post /space/t1-antigravity/codex-new --data-urlencode "csrf=$C" --data-urlencode "text=run uptime on t1")
 gid2=${r##*/codex/}
-case "$r" in */space/t1-gemini/codex/*) ok "a Gemini chat started on the web opens its page";; *) fail "gemini web new: $r";; esac
-for _ in $(seq 10); do web_get "/space/t1-gemini/codex/$gid2" | grep -q "Gemini asks to run" && break; sleep 1; done
-page=$(web_get "/space/t1-gemini/codex/$gid2")
-echo "$page" | grep -q "Gemini asks to run" && echo "$page" | grep -q "ssh t1 uptime" && ok "what Gemini asks permission for shows" || fail "gemini ask: $(echo "$page" | grep -o 'id="chat-state".\{0,1500\}')"
-thorn gemini chats t1-gemini | grep -q "(waiting for you)" && ok "the list says it waits" || fail "gemini waiting: $(thorn gemini chats t1-gemini)"
+case "$r" in */space/t1-antigravity/codex/*) ok "an Antigravity chat started on the web opens its page";; *) fail "antigravity web new: $r";; esac
+for _ in $(seq 10); do web_get "/space/t1-antigravity/codex/$gid2" | grep -q "Antigravity asks to run" && break; sleep 1; done
+page=$(web_get "/space/t1-antigravity/codex/$gid2")
+echo "$page" | grep -q "Antigravity asks to run" && echo "$page" | grep -q "ssh t1 uptime" && ok "what Antigravity asks permission for shows" || fail "antigravity ask: $(echo "$page" | grep -o 'id="chat-state".\{0,1500\}')"
+thorn antigravity chats t1-antigravity | grep -q "(waiting for you)" && ok "the list says it waits" || fail "antigravity waiting: $(thorn antigravity chats t1-antigravity)"
 ask=$(echo "$page" | grep -o 'name="ask" value="[0-9]*"' | head -1 | cut -d'"' -f4)
-r=$(web_post "/space/t1-gemini/codex/$gid2/answer" --data-urlencode "csrf=$C" --data-urlencode "ask=$ask" --data-urlencode "decision=accept")
-case "$r" in *"ok=answered"*) ok "allowing it on the web";; *) fail "gemini answer: $r";; esac
-for _ in $(seq 10); do thorn gemini show t1-gemini "$gid2" | grep -q "t1 is up" && break; sleep 1; done
-thorn gemini show t1-gemini "$gid2" | grep -q '\$ ssh t1 uptime (exit 0)' && ok "the command it ran shows" || fail "gemini ran: $(thorn gemini show t1-gemini "$gid2" 2>&1)"
-hub grep -q "permission once" "$GH/fake-acp.args" && ok "Gemini was told: allowed once" || fail "acp permission: $(hub cat "$GH/fake-acp.args")"
-thorn log t1-gemini | grep -q "Gemini asked: allowed once" && ok "and the answer is in the space's log" || fail "gemini answer log: $(thorn log t1-gemini 2>&1 | tail -5)"
+r=$(web_post "/space/t1-antigravity/codex/$gid2/answer" --data-urlencode "csrf=$C" --data-urlencode "ask=$ask" --data-urlencode "decision=accept")
+case "$r" in *"ok=answered"*) ok "allowing it on the web";; *) fail "antigravity answer: $r";; esac
+for _ in $(seq 10); do thorn antigravity show t1-antigravity "$gid2" | grep -q "t1 is up" && break; sleep 1; done
+thorn antigravity show t1-antigravity "$gid2" | grep -q '\$ ssh t1 uptime (exit 0)' && ok "the command it ran shows" || fail "antigravity ran: $(thorn antigravity show t1-antigravity "$gid2" 2>&1)"
+hub grep -q "permission once" "$GH/fake-acp.args" && ok "Antigravity was told: allowed once" || fail "acp permission: $(hub cat "$GH/fake-acp.args")"
+thorn log t1-antigravity | grep -q "Antigravity asked: allowed once" && ok "and the answer is in the space's log" || fail "antigravity answer log: $(thorn log t1-antigravity 2>&1 | tail -5)"
 thorn _tick >/dev/null 2>&1
-thorn log t1-gemini | grep -q "ssh t1 uptime" && ok "the commands Gemini runs are recorded" || fail "gemini commands log: $(thorn log t1-gemini 2>&1 | tail -5)"
-out=$(thorn gemini new t1-gemini "run it again")
+thorn log t1-antigravity | grep -q "ssh t1 uptime" && ok "the commands Antigravity runs are recorded" || fail "antigravity commands log: $(thorn log t1-antigravity 2>&1 | tail -5)"
+out=$(thorn antigravity new t1-antigravity "run it again")
 gid3=$(echo "$out" | awk '/started chat/{print $3}')
-for _ in $(seq 10); do thorn gemini show t1-gemini "$gid3" | grep -q "asks (command), number" && break; sleep 1; done
-n=$(thorn gemini show t1-gemini "$gid3" | sed -n 's/.*asks (command), number \([0-9]*\).*/\1/p' | head -1)
-thorn gemini answer t1-gemini "$gid3" "$n" decline >/dev/null && ok "thorn gemini answer declines" || fail "gemini decline: $(thorn gemini show t1-gemini "$gid3" 2>&1)"
-for _ in $(seq 10); do thorn gemini show t1-gemini "$gid3" | grep -q "I did not run it" && break; sleep 1; done
-thorn gemini show t1-gemini "$gid3" | grep -q "I did not run it" && hub grep -q "permission no" "$GH/fake-acp.args" && ok "and Gemini goes on without it" || fail "gemini declined: $(thorn gemini show t1-gemini "$gid3" 2>&1)"
-out=$(thorn gemini new t1-gemini "slow work")
+for _ in $(seq 10); do thorn antigravity show t1-antigravity "$gid3" | grep -q "asks (command), number" && break; sleep 1; done
+n=$(thorn antigravity show t1-antigravity "$gid3" | sed -n 's/.*asks (command), number \([0-9]*\).*/\1/p' | head -1)
+thorn antigravity answer t1-antigravity "$gid3" "$n" decline >/dev/null && ok "thorn antigravity answer declines" || fail "antigravity decline: $(thorn antigravity show t1-antigravity "$gid3" 2>&1)"
+for _ in $(seq 10); do thorn antigravity show t1-antigravity "$gid3" | grep -q "I did not run it" && break; sleep 1; done
+thorn antigravity show t1-antigravity "$gid3" | grep -q "I did not run it" && hub grep -q "permission no" "$GH/fake-acp.args" && ok "and Antigravity goes on without it" || fail "antigravity declined: $(thorn antigravity show t1-antigravity "$gid3" 2>&1)"
+out=$(thorn antigravity new t1-antigravity "slow work")
 gid4=$(echo "$out" | awk '/started chat/{print $3}')
-for _ in $(seq 10); do thorn gemini chats t1-gemini | grep "$gid4" | grep -q "working" && break; sleep 1; done
-web_get "/space/t1-gemini/codex/$gid4" | grep -q "Gemini is working" && ok "a chat's page says Gemini is working" || fail "gemini working page"
-thorn gemini stop t1-gemini "$gid4" >/dev/null && ok "thorn gemini stop stops it" || fail "gemini stop"
-for _ in $(seq 10); do thorn gemini show t1-gemini "$gid4" | grep -q "\[note\] stopped" && break; sleep 1; done
-thorn gemini show t1-gemini "$gid4" | grep -q "\[note\] stopped" && hub grep -q "session/cancel" "$GH/fake-acp.args" && ok "and the chat says it stopped" || fail "gemini stopped: $(thorn gemini show t1-gemini "$gid4" 2>&1)"
-thorn gemini rename t1-gemini "$gid" "Greeting" >/dev/null
-thorn gemini chats t1-gemini | grep "$gid" | grep -q "Greeting" && ok "Gemini chats can be renamed" || fail "gemini rename: $(thorn gemini chats t1-gemini)"
-out=$(thorn gemini new t1-gemini "name this")
+for _ in $(seq 10); do thorn antigravity chats t1-antigravity | grep "$gid4" | grep -q "working" && break; sleep 1; done
+web_get "/space/t1-antigravity/codex/$gid4" | grep -q "Antigravity is working" && ok "a chat's page says Antigravity is working" || fail "antigravity working page"
+thorn antigravity stop t1-antigravity "$gid4" >/dev/null && ok "thorn antigravity stop stops it" || fail "antigravity stop"
+for _ in $(seq 10); do thorn antigravity show t1-antigravity "$gid4" | grep -q "\[note\] stopped" && break; sleep 1; done
+thorn antigravity show t1-antigravity "$gid4" | grep -q "\[note\] stopped" && hub grep -q "session/cancel" "$GH/fake-acp.args" && ok "and the chat says it stopped" || fail "antigravity stopped: $(thorn antigravity show t1-antigravity "$gid4" 2>&1)"
+thorn antigravity rename t1-antigravity "$gid" "Greeting" >/dev/null
+thorn antigravity chats t1-antigravity | grep "$gid" | grep -q "Greeting" && ok "Antigravity chats can be renamed" || fail "antigravity rename: $(thorn antigravity chats t1-antigravity)"
+out=$(thorn antigravity new t1-antigravity "name this")
 gid5=$(echo "$out" | awk '/started chat/{print $3}')
-for _ in $(seq 10); do thorn gemini chats t1-gemini | grep "$gid5" | grep -q "Named by the agent" && break; sleep 1; done
-thorn gemini chats t1-gemini | grep "$gid5" | grep -q "Named by the agent" && ok "and take the name Gemini gives them" || fail "gemini title: $(thorn gemini chats t1-gemini)"
-thorn gemini archive t1-gemini "$gid5" >/dev/null
-thorn gemini chats t1-gemini | grep -q "$gid5" && fail "an archived Gemini chat is still listed" || ok "an archived Gemini chat leaves the list"
-thorn gemini rm t1-gemini "$gid4" | grep -q "^deleted chat" && ok "thorn gemini rm deletes a chat" || fail "gemini rm"
+for _ in $(seq 10); do thorn antigravity chats t1-antigravity | grep "$gid5" | grep -q "Named by the agent" && break; sleep 1; done
+thorn antigravity chats t1-antigravity | grep "$gid5" | grep -q "Named by the agent" && ok "and take the name Antigravity gives them" || fail "antigravity title: $(thorn antigravity chats t1-antigravity)"
+thorn antigravity archive t1-antigravity "$gid5" >/dev/null
+thorn antigravity chats t1-antigravity | grep -q "$gid5" && fail "an archived Antigravity chat is still listed" || ok "an archived Antigravity chat leaves the list"
+thorn antigravity rm t1-antigravity "$gid4" | grep -q "^deleted chat" && ok "thorn antigravity rm deletes a chat" || fail "antigravity rm"
 hub test -e "$GH/.local/share/blackthorn-acp/$gid4.jsonl" && fail "a deleted chat's file stayed" || ok "and its file"
-thorn restart t1-gemini >/dev/null 2>&1
+thorn restart t1-antigravity >/dev/null 2>&1
 sleep 2
-for _ in $(seq 30); do thorn gemini chats t1-gemini >/dev/null 2>&1 && break; sleep 1; done
-thorn gemini chats t1-gemini | grep "$gid" | grep -q "Greeting" && ok "the chats are there after a restart" || fail "gemini after restart: $(thorn gemini chats t1-gemini 2>&1)"
-thorn gemini send t1-gemini "$gid" "again" >/dev/null
-for _ in $(seq 10); do thorn gemini show t1-gemini "$gid" | grep -q 'You said: \*\*again\*\*' && break; sleep 1; done
-thorn gemini show t1-gemini "$gid" | grep -q 'You said: \*\*again\*\*' && hub grep -q "session/load" "$GH/fake-acp.args" && ok "and go on (Gemini loads them again)" || fail "gemini load: $(thorn gemini show t1-gemini "$gid" 2>&1)"
-[ "$(thorn gemini show t1-gemini "$gid" | grep -c 'You said: \*\*hello gemini\*\*')" = 1 ] && ok "without their history twice" || fail "gemini history doubled: $(thorn gemini show t1-gemini "$gid" 2>&1)"
-echo "AIzaSyNotARealKeyButLongEnough0123456" | thorni login t1-gemini --api-key >/dev/null && ok "thorn login --api-key signs Gemini in with a key" || fail "gemini api key"
-hub grep -q '^GEMINI_API_KEY=AIzaSyNotARealKey' "$GH/.gemini/.env" && [ "$(hub stat -c '%U %a' "$GH/.gemini/.env")" = "bt-$kg 600" ] && ok "kept in ~/.gemini/.env, the space's own, 600" || fail "gemini .env: $(hub ls -l "$GH/.gemini" 2>&1)"
-hub grep -q '"selectedType": "gemini-api-key"' "$GH/.gemini/settings.json" && ok "and Gemini set to use it" || fail "gemini key settings"
-for _ in $(seq 30); do thorn gemini chats t1-gemini >/dev/null 2>&1 && break; sleep 1; done
-thorn gemini new t1-gemini "with a key" | grep -q "started chat" && ok "Gemini works with the key" || fail "gemini with key: $(thorn screen t1-gemini 2>&1 | tail -5)"
-thorn rm t1-gemini --purge >/dev/null
+for _ in $(seq 30); do thorn antigravity chats t1-antigravity >/dev/null 2>&1 && break; sleep 1; done
+thorn antigravity chats t1-antigravity | grep "$gid" | grep -q "Greeting" && ok "the chats are there after a restart" || fail "antigravity after restart: $(thorn antigravity chats t1-antigravity 2>&1)"
+thorn antigravity send t1-antigravity "$gid" "again" >/dev/null
+for _ in $(seq 10); do thorn antigravity show t1-antigravity "$gid" | grep -q 'You said: \*\*again\*\*' && break; sleep 1; done
+thorn antigravity show t1-antigravity "$gid" | grep -q 'You said: \*\*again\*\*' && hub grep -q "session/load" "$GH/fake-acp.args" && ok "and go on (Antigravity loads them again)" || fail "antigravity load: $(thorn antigravity show t1-antigravity "$gid" 2>&1)"
+[ "$(thorn antigravity show t1-antigravity "$gid" | grep -c 'You said: \*\*hello gemini\*\*')" = 1 ] && ok "without their history twice" || fail "antigravity history doubled: $(thorn antigravity show t1-antigravity "$gid" 2>&1)"
+echo "AIzaSyNotARealKeyButLongEnough0123456" | thorni login t1-antigravity --api-key >/dev/null && ok "thorn login --api-key signs Antigravity in with a key" || fail "antigravity api key"
+A="$GH/.local/share/blackthorn-acp"; hub grep -q '^GEMINI_API_KEY=AIzaSyNotARealKey' "$A/env" && [ "$(hub stat -c '%U %a' "$A/env")" = "bt-$kg 600" ] && ok "kept for its environment, the space's own, 600" || fail "antigravity env: $(hub ls -l "$A" 2>&1)"
+hub grep -q '"modelProvider": "gemini"' "$GH/.gemini/antigravity-cli/settings.json" && hub grep -q gemini-api-key "$A/auth" && ok "and Antigravity set to use it" || fail "antigravity key settings: $(hub cat "$GH/.gemini/antigravity-cli/settings.json" 2>&1)"
+for _ in $(seq 30); do thorn antigravity chats t1-antigravity >/dev/null 2>&1 && break; sleep 1; done
+thorn antigravity new t1-antigravity "with a key" | grep -q "started chat" && ok "Antigravity works with the key" || fail "antigravity with key: $(thorn screen t1-antigravity 2>&1 | tail -5)"
+hub grep -q "key=yes" "$GH/fake-acp.args" && ok "the bridge gives Antigravity the key" || fail "antigravity key env: $(hub cat "$GH/fake-acp.args")"
+thorn rm t1-antigravity --purge >/dev/null
 
 say "spaces of several agents"
 # The key of a space's agent: its [[spaces.NAME.agents]] table with agent = AGENT.

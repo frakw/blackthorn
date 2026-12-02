@@ -140,31 +140,31 @@ pub fn claude_install() -> Result<()> {
     Ok(())
 }
 
-pub fn gemini_status() -> Result<()> {
-    let v = ops::gemini_view()?;
+pub fn antigravity_status() -> Result<()> {
+    let v = ops::antigravity_view()?;
     match &v.version {
         Some(ver) => println!("installed: {ver}"),
-        None => println!("not installed (sudo thorn gemini install)"),
+        None => println!("not installed (sudo thorn antigravity install)"),
     }
     if v.running {
         println!(
             "an install is running: journalctl -u {} -f",
-            ops::GEMINI_UNIT
+            ops::ANTIGRAVITY_UNIT
         );
     } else if v.failed {
         println!(
             "the last install failed: journalctl -u {}",
-            ops::GEMINI_UNIT
+            ops::ANTIGRAVITY_UNIT
         );
     }
     Ok(())
 }
 
-pub fn gemini_install() -> Result<()> {
-    ops::gemini_install()?;
+pub fn antigravity_install() -> Result<()> {
+    ops::antigravity_install()?;
     println!(
-        "installing Gemini CLI; follow it with: journalctl -u {} -f",
-        ops::GEMINI_UNIT
+        "installing Antigravity; follow it with: journalctl -u {} -f",
+        ops::ANTIGRAVITY_UNIT
     );
     Ok(())
 }

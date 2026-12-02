@@ -1,5 +1,5 @@
 //! `thorn _acp <key>`: like `thorn _codex`, for an agent that speaks the
-//! Agent Client Protocol (ACP, version 1): Gemini CLI (`gemini --acp`), or
+//! Agent Client Protocol (ACP, version 1): Antigravity (`agy acp`), or
 //! one with `acp = true` in config.toml. It runs in the space's tmux pane,
 //! as the space user, starts the agent with its standard input and output
 //! as the connection (JSON-RPC, a message a line), and answers the hub on
@@ -32,6 +32,10 @@ pub const STORE: &str = ".local/share/blackthorn-acp";
 /// The sign-in method to name to the agent (`authenticate`), written by
 /// the hub when it signs the space in.
 pub const AUTH_FILE: &str = "auth";
+/// Variables for the agent's environment (NAME=value lines), written by
+/// the hub when it signs the space in: Antigravity reads a Gemini API key
+/// only from there.
+pub const ENV_FILE: &str = "env";
 /// The longest request the hub sends.
 const MAX_REQUEST: u64 = 1 << 20;
 /// What a running command or a message keeps while it grows.
@@ -142,7 +146,7 @@ struct Bridge {
     dir: PathBuf,
     /// What the agent can do (`agentCapabilities`).
     caps: Mutex<Value>,
-    /// Its name, for messages ("gemini").
+    /// Its name, for messages ("Antigravity").
     who: String,
 }
 
@@ -275,9 +279,15 @@ pub fn run(key: &str) -> Result<()> {
     let who = Path::new(&launch.bin)
         .file_name()
         .and_then(|n| n.to_str())
+        .map(|n| if n == "agy" { "Antigravity" } else { n })
         .unwrap_or("the agent")
         .to_string();
     let mut cmd = Command::new(&launch.bin);
+    if let Ok(text) = std::fs::read_to_string(dir.join(ENV_FILE)) {
+        for (k, v) in env_lines(&text) {
+            cmd.env(k, v);
+        }
+    }
     cmd.args(&launch.args)
         .current_dir(&workdir)
         .env("HOME", &home)
@@ -376,6 +386,26 @@ pub fn run(key: &str) -> Result<()> {
         });
     }
     Ok(())
+}
+
+/// NAME=value lines: names of capitals, digits and "_" (not first a
+/// digit), values to the end of the line; others are skipped.
+pub fn env_lines(text: &str) -> Vec<(String, String)> {
+    text.lines()
+        .filter_map(|l| l.split_once('='))
+        .filter(|(k, _)| {
+            !k.is_empty()
+                && k.len() <= 64
+                && !k.starts_with(|c: char| c.is_ascii_digit())
+                && k.chars()
+                    .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+                && !matches!(
+                    *k,
+                    "HOME" | "PATH" | "SSH_AUTH_SOCK" | "LD_PRELOAD" | "LD_LIBRARY_PATH"
+                )
+        })
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect()
 }
 
 /// Names the sign-in method the hub set up, if any, to the agent.
@@ -955,7 +985,9 @@ fn new_session(b: &Bridge) -> Result<String> {
     let r = match b.call_raw("session/new", params.clone(), SLOW) {
         Ok(r) => r,
         Err(e) if e.code == AUTH_REQUIRED => {
-            if !b.dir.join(AUTH_FILE).exists() {
+            let set =
+                std::fs::read_to_string(b.dir.join(AUTH_FILE)).is_ok_and(|m| !m.trim().is_empty());
+            if !set {
                 bail!(
                     "{} needs signing in: sign the space in on the hub ({})",
                     b.who,
@@ -1465,5 +1497,16 @@ mod tests {
         assert_eq!(p.text, "- [x] read\n- [~] write\n- [ ] test");
         assert_eq!(one_line("\n  Fix the build \nmore", 100), "Fix the build");
         assert_eq!(diff("a\nb", "a\nb\nc"), "+c\n");
+    }
+    #[test]
+    fn env_lines_keep_plain_names() {
+        let v = env_lines("GEMINI_API_KEY=abc=def\nPATH=/x\nlower=1\n1X=2\n# c\nA_1=\n");
+        assert_eq!(
+            v,
+            vec![
+                ("GEMINI_API_KEY".to_string(), "abc=def".to_string()),
+                ("A_1".to_string(), String::new())
+            ]
+        );
     }
 }

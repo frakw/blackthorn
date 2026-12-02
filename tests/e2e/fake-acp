@@ -1,9 +1,9 @@
 #!/bin/sh
-# Stands in for Gemini CLI in tests. `--acp` speaks the Agent Client
-# Protocol (the Python below); with no arguments it is the terminal
-# interface signing in with Google without a browser: it prints a Google
-# page and waits for the code. Signed in means ~/.gemini/oauth_creds.json
-# (Google) or GEMINI_API_KEY in ~/.gemini/.env, as settings.json says.
+# Stands in for the Antigravity CLI (agy) in tests. `acp` speaks the Agent
+# Client Protocol (the Python below); `acp --login` signs in with Google in
+# the terminal: it prints a Google page and waits for the code. Signed in
+# means ~/.fake-agy-google (Google), or a Gemini API key in the environment
+# with settings.json naming the Gemini API.
 ACP=$(cat <<'PY'
 # What a message says decides the turn:
 #   "run ..."   asks permission to run `ssh t1 uptime`, then "runs" it or not;
@@ -59,17 +59,13 @@ def say(sid, text):
 
 def signed_in():
     try:
-        with open(os.path.join(HOME, ".gemini", "settings.json")) as f:
-            how = json.load(f)["security"]["auth"]["selectedType"]
+        with open(os.path.join(HOME, ".gemini", "antigravity-cli", "settings.json")) as f:
+            provider = json.load(f).get("modelProvider")
     except Exception:
-        return False
-    if how == "gemini-api-key":
-        try:
-            with open(os.path.join(HOME, ".gemini", ".env")) as f:
-                return "GEMINI_API_KEY=" in f.read()
-        except Exception:
-            return False
-    return os.path.exists(os.path.join(HOME, ".gemini", "oauth_creds.json"))
+        provider = None
+    if provider == "gemini":
+        return len(os.environ.get("GEMINI_API_KEY", "")) > 20
+    return os.path.exists(os.path.join(HOME, ".fake-agy-google"))
 
 
 def end(sid, reason):
@@ -164,7 +160,7 @@ def handle(m):
         sid = str(uuid.uuid4())
         sessions[sid] = []
         save()
-        record("session/new cwd=%s" % p.get("cwd"))
+        record("session/new cwd=%s key=%s" % (p.get("cwd"), "yes" if os.environ.get("GEMINI_API_KEY") else "no"))
         r = {"sessionId": sid}
     elif method == "session/load":
         sid = p.get("sessionId")
@@ -199,22 +195,22 @@ for line in sys.stdin:
 PY
 )
 
-case "$1" in
-  --version) echo "0.0.0-fake"; exit 0 ;;
-  --acp) exec python3 -c "$ACP" ;;
+case "$1 $2" in
+  "--version "*) echo "0.0.0-fake"; exit 0 ;;
+  "acp --login")
+    echo "Open this link in a browser to log in with Google:"
+    echo ""
+    echo "  https://accounts.google.com/o/oauth2/auth?access_type=offline&client_id=fake&scope=openid&state=fake"
+    echo ""
+    printf 'Then paste the authorization code, or the full URL of the page you land on, and press Enter: '
+    read -r code
+    case "$code" in
+      ""|bad*) echo "couldn't log in: token exchange failed: oauth2: \"invalid_grant\" \"Malformed auth code.\""; exit 1 ;;
+    esac
+    echo "fake-$code" > "$HOME/.fake-agy-google"
+    echo "Logged in."
+    exit 0 ;;
+  "acp "*) exec python3 -c "$ACP" ;;
 esac
-# The terminal interface, signing in with Google, no browser.
-if [ "$NO_BROWSER" = true ]; then
-  echo "Please visit the following URL to authorize the application:"
-  echo ""
-  echo "https://accounts.google.com/o/oauth2/v2/auth?client_id=fake&scope=openid&state=fake"
-  echo ""
-  printf 'Enter the authorization code: '
-  read -r code
-  if [ -n "$code" ]; then
-    mkdir -p "$HOME/.gemini" && echo "{\"access_token\":\"fake-$code\"}" > "$HOME/.gemini/oauth_creds.json"
-    echo "Signed in."
-  fi
-fi
-printf '> '
-while IFS= read -r line; do printf '%s\n> ' "$line"; done
+echo "fake agy: $*" >&2
+exit 2

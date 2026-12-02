@@ -53,9 +53,9 @@ pub fn new(o: NewSpace) -> Result<()> {
             println!("  sudo thorn login {name}{flag}");
             println!("or an OpenAI API key, read from standard input:");
             println!("  sudo thorn login {name}{flag} --api-key");
-        } else if r.agent == crate::config::GEMINI {
+        } else if r.agent == crate::config::ANTIGRAVITY {
             println!(
-                "\nnext: sign Gemini in (once; it starts right after), with a Google account:"
+                "\nnext: sign Antigravity in (once; it starts right after), with a Google account:"
             );
             println!("  sudo thorn login {name}{flag}");
             println!("or a Gemini API key, read from standard input:");
@@ -72,22 +72,22 @@ pub fn login(name: &str, agent: Option<&str>, api_key: bool) -> Result<()> {
     sys::require_root()?;
     let (cfg, state) = ctx::read_only()?;
     let sp = state.space(name)?.clone();
-    // An API key is Codex's or Gemini's.
+    // An API key is Codex's or Antigravity's.
     let keyed = sp
         .agents
         .iter()
-        .find(|r| r.agent == crate::config::CODEX || r.agent == crate::config::GEMINI)
+        .find(|r| r.agent == crate::config::CODEX || r.agent == crate::config::ANTIGRAVITY)
         .map(|r| r.agent.as_str());
     let agent = agent.or(if api_key { keyed } else { None });
     let s = sp.pick(agent)?.clone();
     if s.agent == crate::config::CODEX {
         return codex_login(name, &s, &cfg, api_key);
     }
-    if s.agent == crate::config::GEMINI {
-        return gemini_login(name, api_key);
+    if s.agent == crate::config::ANTIGRAVITY {
+        return antigravity_login(name, api_key);
     }
     if api_key {
-        bail!("only Codex and Gemini sign in with an API key");
+        bail!("only Codex and Antigravity sign in with an API key");
     }
     if s.agent != crate::config::CLAUDE {
         bail!(
@@ -154,28 +154,28 @@ fn codex_login(
     Ok(())
 }
 
-/// Gemini: a Google account (the hub runs the sign-in; this prints its
+/// Antigravity: a Google account (the hub runs the sign-in; this prints its
 /// page and takes the code it gives), or an API key read from standard
 /// input.
-fn gemini_login(name: &str, api_key: bool) -> Result<()> {
+fn antigravity_login(name: &str, api_key: bool) -> Result<()> {
     if api_key {
         let key = crate::seal::read_password("Gemini API key (not shown): ")?;
         ops::login_api_key(name, &key)?;
-        println!("signed in; Gemini of space {name} is starting");
+        println!("signed in; Antigravity of space {name} is starting");
         return Ok(());
     }
-    let started = ops::login_start(name, Some(crate::config::GEMINI))?;
-    println!("Signing in Gemini of space {name}. Open this page on any device and sign in with Google:\n");
+    let started = ops::login_start(name, Some(crate::config::ANTIGRAVITY))?;
+    println!("Signing in Antigravity of space {name}. Open this page on any device and sign in with Google:\n");
     println!("{}\n", sys::for_terminal(&started.url));
     print!("Then paste the code it shows: ");
     std::io::Write::flush(&mut std::io::stdout())?;
     let mut code = String::new();
     std::io::stdin().read_line(&mut code)?;
-    if let Err(e) = ops::login_finish(name, Some(crate::config::GEMINI), code.trim()) {
-        ops::login_cancel(&sp_key(name, crate::config::GEMINI)?);
+    if let Err(e) = ops::login_finish(name, Some(crate::config::ANTIGRAVITY), code.trim()) {
+        ops::login_cancel(&sp_key(name, crate::config::ANTIGRAVITY)?);
         return Err(e);
     }
-    println!("\nGemini of space {name} is running");
+    println!("\nAntigravity of space {name} is running");
     Ok(())
 }
 

@@ -207,7 +207,7 @@ pub struct Feed {
     /// How far the account asking may go with the space (set by the API).
     #[serde(default)]
     pub level: Option<crate::state::Level>,
-    /// The agent's name to show, "Codex", "Gemini" (set by the hub).
+    /// The agent's name to show, "Codex", "Antigravity" (set by the hub).
     #[serde(default)]
     pub who: String,
 }
@@ -617,7 +617,7 @@ struct Target {
 }
 
 impl Target {
-    /// The agent's name, to show ("Codex", "Gemini").
+    /// The agent's name, to show ("Codex", "Antigravity").
     fn who(&self) -> String {
         crate::config::agent_title(&self.run.agent)
     }
@@ -639,7 +639,7 @@ fn space(name: &str) -> Result<Target> {
     }
 }
 
-/// The space's agent whose chats are on the hub ("codex", "gemini").
+/// The space's agent whose chats are on the hub ("codex", "antigravity").
 pub fn agent(name: &str) -> Result<String> {
     Ok(space(name)?.run.agent)
 }

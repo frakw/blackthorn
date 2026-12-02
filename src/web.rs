@@ -570,15 +570,15 @@ fn route(
             )
             .map(|_| "installing Claude Code; this takes a minute".into()),
         ),
-        ("POST", ["gemini", "install"]) => back(
-            "/settings#gemini",
+        ("POST", ["antigravity", "install"]) => back(
+            "/settings#antigravity",
             get::<serde_json::Value>(
                 &c,
-                Op::GeminiInstall {
+                Op::AntigravityInstall {
                     code: f(form, "code").into(),
                 },
             )
-            .map(|_| "installing Gemini CLI; this takes a minute or two".into()),
+            .map(|_| "installing Antigravity; this takes a minute or two".into()),
         ),
         ("POST", ["codex", "install"]) => back(
             "/settings#codex",
@@ -874,7 +874,7 @@ fn pop_dialog(
 }
 
 /// The fields of a new chat, the same for every agent: its name, then its
-/// first message. An agent behind the hub's bridge (Codex, Gemini) starts
+/// first message. An agent behind the hub's bridge (Codex, Antigravity) starts
 /// a chat with one; Claude's is optional, and offered only where this
 /// browser may type into chats. `agent` empty: whichever the space runs.
 fn new_chat_fields(agent: &str, message: bool) -> String {
@@ -1504,7 +1504,7 @@ fn new_space_form(c: &Ctx, o: &Overview) -> String {
             let title = match a.as_str() {
                 crate::config::CLAUDE => "Claude Code options".to_string(),
                 crate::config::CODEX => "Codex options".to_string(),
-                crate::config::GEMINI => "Gemini CLI options".to_string(),
+                crate::config::ANTIGRAVITY => "Antigravity options".to_string(),
                 other => format!("{other} options"),
             };
             let only_claude = if claude {
@@ -1669,11 +1669,12 @@ fn space_page(c: &Ctx, name: &str, flash: &Flash) -> Reply {
                 button(c, &format!("/space/{n}/login"), "Start sign-in", "primary", &hidden),
                 csrf(c)
             ));
-        } else if a.agent == crate::config::GEMINI {
+        } else if a.agent == crate::config::ANTIGRAVITY {
             b.push_str(&format!(
-                "<section class=\"card attention\" id=\"login\"><h2>Sign in to Gemini</h2><p>Gemini signs in once, \
+                "<section class=\"card attention\" id=\"login\"><h2>Sign in to Antigravity</h2><p>Antigravity signs in once, \
                  either way.</p><h3>With a Google account</h3><p class=\"hint\">Start, open the Google page on any \
-                 device, sign in, then paste the code it shows.</p>{}<h3>With a Gemini API key</h3><p class=\"hint\">\
+                 device, sign in, then paste the code it shows. Google's own terms apply: one account per person, not \
+                 shared between people.</p>{}<h3>With a Gemini API key</h3><p class=\"hint\">\
                  From Google AI Studio; billed to its project, or within the free tier's limits. Give the space a key \
                  of its own, so it can be revoked alone.</p><form method=\"post\" action=\"/space/{n}/login-key\" \
                  class=\"stack\">{}<label>API key <input name=\"key\" type=\"password\" required autocomplete=\"off\" \
@@ -4312,7 +4313,7 @@ fn settings_page(c: &Ctx, flash: &Flash) -> Reply {
     let ts = get::<ops::TailscaleView>(c, Op::TailscaleShow).unwrap_or_default();
     let codex = get::<ops::CodexView>(c, Op::CodexShow).unwrap_or_default();
     let claude = get::<ops::CodexView>(c, Op::ClaudeShow).unwrap_or_default();
-    let gemini = get::<ops::CodexView>(c, Op::GeminiShow).unwrap_or_default();
+    let agy = get::<ops::CodexView>(c, Op::AntigravityShow).unwrap_or_default();
     let ca = ca_card(c);
     let secrets = all_secrets_card(c);
     let b = format!(
@@ -4333,7 +4334,7 @@ fn settings_page(c: &Ctx, flash: &Flash) -> Reply {
         update_card(c),
         claude_card(c, &claude),
         codex_card(c, &codex),
-        gemini_card(c, &gemini),
+        antigravity_card(c, &agy),
         tailscale_card(c, &ts),
         notify_card(c),
         csrf(c),
@@ -4346,8 +4347,8 @@ fn settings_page(c: &Ctx, flash: &Flash) -> Reply {
         "<meta http-equiv=\"refresh\" content=\"5;url=/settings#claude\">"
     } else if codex.running {
         "<meta http-equiv=\"refresh\" content=\"5;url=/settings#codex\">"
-    } else if gemini.running {
-        "<meta http-equiv=\"refresh\" content=\"5;url=/settings#gemini\">"
+    } else if agy.running {
+        "<meta http-equiv=\"refresh\" content=\"5;url=/settings#antigravity\">"
     } else if ts.busy.is_some() {
         "<meta http-equiv=\"refresh\" content=\"5;url=/settings#tailscale\">"
     } else {
@@ -4517,23 +4518,25 @@ fn claude_card(c: &Ctx, v: &ops::CodexView) -> String {
     )
 }
 
-/// Google's Gemini CLI on the hub: installed, which version; install or
-/// update.
-fn gemini_card(c: &Ctx, v: &ops::CodexView) -> String {
+/// Google's Antigravity CLI on the hub: installed, which version; install
+/// or update.
+fn antigravity_card(c: &Ctx, v: &ops::CodexView) -> String {
     let state = install_state(
         c,
         v,
-        "Gemini CLI",
-        "/gemini/install",
-        ops::GEMINI_UNIT,
-        "Spaces can run Gemini once it is.",
+        "Antigravity",
+        "/antigravity/install",
+        ops::ANTIGRAVITY_UNIT,
+        "Spaces can run Antigravity once it is.",
     );
     format!(
-        "<section class=\"card\" id=\"gemini\"><h2>Gemini CLI</h2><p class=\"hint\">Google's coding agent. It \
-         runs behind the hub's bridge (the Agent Client Protocol), so its chats are on this web page. Installing \
-         it fetches Node.js from nodejs.org and Gemini CLI from npm into <code>/opt/gemini</code>, where spaces \
-         can run it but not change it; spaces use a new version once restarted. Each Gemini space signs in on \
-         its own, with a Google account or a Gemini API key.</p>{state}</section>"
+        "<section class=\"card\" id=\"antigravity\"><h2>Antigravity</h2><p class=\"hint\">Google's coding \
+         agent (the Antigravity CLI, <code>agy</code>; it replaces Gemini CLI, which Google no longer serves to \
+         personal accounts). It runs behind the hub's bridge (the Agent Client Protocol), so its chats are on this \
+         web page. Installing it fetches Google's build, checked against the SHA-512 Google lists, into \
+         <code>/opt/antigravity</code>, where spaces can run it but not change it; spaces use a new version once \
+         restarted. Each Antigravity space signs in on its own, with a Google account or a Gemini API \
+         key.</p>{state}</section>"
     )
 }
 
@@ -5202,7 +5205,7 @@ fn chats_page(c: &Ctx, flash: &Flash) -> Reply {
     };
     let (claude_opts, codex_opts) = (usable(&claude), usable(&codex));
     if claude_opts.is_empty() && codex_opts.is_empty() {
-        b.push_str("<p class=\"hint\">No space here can have chats yet: make a Claude, Codex or Gemini space under <a href=\"/spaces\">Spaces</a>.</p>");
+        b.push_str("<p class=\"hint\">No space here can have chats yet: make a Claude, Codex or Antigravity space under <a href=\"/spaces\">Spaces</a>.</p>");
     }
     if !claude_opts.is_empty() {
         b.push_str(&format!(

@@ -346,9 +346,10 @@ enum Cmd {
     /// OpenAI's Codex on the hub, for Codex spaces, and their chats.
     #[command(subcommand)]
     Codex(CodexCmd),
-    /// Google's Gemini CLI on the hub, for Gemini spaces, and their chats.
-    #[command(subcommand)]
-    Gemini(GeminiCmd),
+    /// Google's Antigravity CLI on the hub, for Antigravity spaces, and
+    /// their chats.
+    #[command(subcommand, alias = "agy")]
+    Antigravity(AntigravityCmd),
     /// SSH certificates: what machines trust, the recovery key, a new CA.
     #[command(subcommand)]
     Ca(CaCmd),
@@ -561,19 +562,20 @@ enum CodexCmd {
 }
 
 #[derive(Subcommand)]
-enum GeminiCmd {
+enum AntigravityCmd {
     /// Its version, and whether an install is running.
     Status,
-    /// Install or update it: Node.js from nodejs.org and @google/gemini-cli
-    /// from npm, into /opt/gemini. Gemini spaces use the new version once
-    /// restarted.
+    /// Install or update it: the newest build Google lists, checked
+    /// against its SHA-512, into /opt/antigravity. Antigravity spaces use
+    /// the new version once restarted.
     Install,
     #[command(flatten)]
     Chat(BridgeChatCmd),
 }
 
 /// The chats of a space whose agent works behind the hub's bridge (Codex,
-/// Gemini, an ACP agent): the same under `thorn codex` and `thorn gemini`.
+/// Antigravity, an ACP agent): the same under `thorn codex` and `thorn
+/// antigravity`.
 #[derive(Subcommand)]
 enum BridgeChatCmd {
     /// List a space's chats, latest first. CHAT below may be the start of
@@ -1265,10 +1267,10 @@ fn run(cli: Cli) -> Result<()> {
             CodexCmd::Devices { space } => s::codex_devices(&space),
             CodexCmd::Unpair { space, device } => s::codex_unpair(&space, &device),
         },
-        Cmd::Gemini(c) => match c {
-            GeminiCmd::Status => config_cmd::gemini_status(),
-            GeminiCmd::Install => config_cmd::gemini_install(),
-            GeminiCmd::Chat(c) => chat_cmd(c),
+        Cmd::Antigravity(c) => match c {
+            AntigravityCmd::Status => config_cmd::antigravity_status(),
+            AntigravityCmd::Install => config_cmd::antigravity_install(),
+            AntigravityCmd::Chat(c) => chat_cmd(c),
         },
         Cmd::Tailscale(t) => match t {
             TailscaleCmd::Status => config_cmd::tailscale_status(),
@@ -1522,8 +1524,8 @@ mod tests {
             ("host_drop_key", &["host", "drop-key"]),
             ("claude_show", &["claude", "status"]),
             ("claude_install", &["claude", "install"]),
-            ("gemini_show", &["gemini", "status"]),
-            ("gemini_install", &["gemini", "install"]),
+            ("antigravity_show", &["antigravity", "status"]),
+            ("antigravity_install", &["antigravity", "install"]),
             ("codex_show", &["codex", "status"]),
             ("codex_install", &["codex", "install"]),
             ("codex_chats", &["codex", "chats"]),

@@ -342,8 +342,8 @@ pub enum LaunchKind {
     /// Codex behind the hub's bridge (`thorn _codex`), its chats on the
     /// web page.
     Codex,
-    /// An agent speaking ACP behind the hub's bridge (`thorn _acp`): Gemini
-    /// CLI, or one with `acp = true` in config.toml.
+    /// An agent speaking ACP behind the hub's bridge (`thorn _acp`):
+    /// Antigravity, or one with `acp = true` in config.toml.
     Acp,
 }
 
@@ -365,11 +365,11 @@ pub fn launch(name: &str, space: &Space, run: &Run, cfg: &Config) -> Launch {
             cfg.codex_bin.display().to_string(),
             Vec::new(),
         )
-    } else if run.agent == crate::config::GEMINI {
+    } else if run.agent == crate::config::ANTIGRAVITY {
         (
             LaunchKind::Acp,
-            cfg.gemini_bin.display().to_string(),
-            vec!["--acp".to_string()],
+            cfg.antigravity_bin.display().to_string(),
+            vec!["acp".to_string()],
         )
     } else {
         match cfg.agents.get(&run.agent) {
@@ -417,15 +417,18 @@ pub fn initial_codex_config(workdir: &str) -> String {
     )
 }
 
-/// ~/.gemini/settings.json for a Gemini space: no update checks (the hub
-/// updates Gemini CLI), no folder-trust question (the space is the
-/// boundary), and the sign-in it uses: "oauth-personal" (a Google
-/// account) or "gemini-api-key" (GEMINI_API_KEY in ~/.gemini/.env).
-pub fn gemini_settings(auth: &str) -> String {
-    let v = serde_json::json!({
-        "general": {"enableAutoUpdate": false, "enableAutoUpdateNotification": false},
-        "security": {"folderTrust": {"enabled": false}, "auth": {"selectedType": auth}},
-    });
+/// Where Antigravity keeps its settings, under a space's home.
+pub const ANTIGRAVITY_SETTINGS: (&str, &str) = (".gemini/antigravity-cli", "settings.json");
+
+/// Antigravity's settings.json for a space: with a Gemini API key it must
+/// name the Gemini API as its model provider (the key itself is in its
+/// environment); signed in with Google, nothing.
+pub fn antigravity_settings(api_key: bool) -> String {
+    let v = if api_key {
+        serde_json::json!({"modelProvider": "gemini"})
+    } else {
+        serde_json::json!({})
+    };
     format!("{}\n", serde_json::to_string_pretty(&v).expect("json"))
 }
 
@@ -654,16 +657,16 @@ mod tests {
         // The bridge sets the sandbox and approvals; the model is the agent's.
         assert_eq!(l.args, vec!["-m", "gpt-6.1"]);
 
-        let gemini = Run::new(crate::config::GEMINI, "k4", "fig-gemini");
-        let l = launch("x", s, &gemini, &cfg);
+        let agy = Run::new(crate::config::ANTIGRAVITY, "k4", "fig-agy");
+        let l = launch("x", s, &agy, &cfg);
         assert_eq!(l.kind, LaunchKind::Acp);
-        assert_eq!(l.bin, crate::config::GEMINI_BIN);
-        assert_eq!(l.args, vec!["--acp"]);
+        assert_eq!(l.bin, crate::config::ANTIGRAVITY_BIN);
+        assert_eq!(l.args, vec!["acp"]);
         assert!(!l.codex_remote);
-        let v: serde_json::Value =
-            serde_json::from_str(&gemini_settings("gemini-api-key")).unwrap();
-        assert_eq!(v["security"]["auth"]["selectedType"], "gemini-api-key");
-        assert_eq!(v["general"]["enableAutoUpdate"], false);
+        let v: serde_json::Value = serde_json::from_str(&antigravity_settings(true)).unwrap();
+        assert_eq!(v["modelProvider"], "gemini");
+        let v: serde_json::Value = serde_json::from_str(&antigravity_settings(false)).unwrap();
+        assert!(v.as_object().unwrap().is_empty());
     }
 
     #[test]
