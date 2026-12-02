@@ -1182,7 +1182,7 @@ for lang in zh-TW; do
   done | docker exec -i "$P-hub" /usr/local/bin/thorn _i18n-missing "$lang" | sort -u > "/tmp/i18n-$lang.txt"
   n=$(wc -l < "/tmp/i18n-$lang.txt")
   ok "$n texts to translate into $lang"
-  split -C 6000 "/tmp/i18n-$lang.txt" "/tmp/i18n-$lang-part-"
+  split -C 3500 "/tmp/i18n-$lang.txt" "/tmp/i18n-$lang-part-"
   for f in /tmp/i18n-$lang-part-*; do
     printf '::notice title=i18n %s %s::%s\n' "$lang" "$(basename "$f")" "$(sed -e 's/%/%25/g' "$f" | awk '{printf "%s%%0A", $0}')"
   done

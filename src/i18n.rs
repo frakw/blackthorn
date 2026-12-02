@@ -421,20 +421,10 @@ fn walk(lang: &str, page: &str, miss: &mut dyn FnMut(String)) -> String {
                             i = end + 1;
                             continue;
                         }
+                        // Not known whole: its pieces are, perhaps.
                         let n = normal(&text);
                         if n.chars().any(|c| c.is_alphabetic()) {
                             miss(n);
-                            // Its pieces are not asked for on their own.
-                            attrs(lang, raw, &mut out);
-                            for t in inner {
-                                match t {
-                                    Tok::Text(s) => out.push_str(s),
-                                    other => attrs(lang, raw_of(other), &mut out),
-                                }
-                            }
-                            out.push_str(raw_of(&toks[end]));
-                            i = end + 1;
-                            continue;
                         }
                     }
                 }
@@ -553,6 +543,7 @@ mod tests {
             m.contains(&"Not in the catalog <b>at all</b>.".to_string()),
             "{m:?}"
         );
-        assert!(!m.iter().any(|s| s == "at all"));
+        // Its pieces are asked for too.
+        assert!(m.iter().any(|s| s == "at all"), "{m:?}");
     }
 }
