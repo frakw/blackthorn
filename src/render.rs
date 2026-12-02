@@ -637,6 +637,7 @@ mod tests {
                 bin: "/usr/local/bin/aider".into(),
                 args: vec!["--no-auto-commits".into()],
                 instructions: "AGENTS.md".into(),
+                acp: false,
             },
         );
         let l = launch("x", s, &aider, &cfg);
@@ -652,6 +653,17 @@ mod tests {
         assert_eq!(l.bin, crate::config::CODEX_BIN);
         // The bridge sets the sandbox and approvals; the model is the agent's.
         assert_eq!(l.args, vec!["-m", "gpt-6.1"]);
+
+        let gemini = Run::new(crate::config::GEMINI, "k4", "fig-gemini");
+        let l = launch("x", s, &gemini, &cfg);
+        assert_eq!(l.kind, LaunchKind::Acp);
+        assert_eq!(l.bin, crate::config::GEMINI_BIN);
+        assert_eq!(l.args, vec!["--acp"]);
+        assert!(!l.codex_remote);
+        let v: serde_json::Value =
+            serde_json::from_str(&gemini_settings("gemini-api-key")).unwrap();
+        assert_eq!(v["security"]["auth"]["selectedType"], "gemini-api-key");
+        assert_eq!(v["general"]["enableAutoUpdate"], false);
     }
 
     #[test]

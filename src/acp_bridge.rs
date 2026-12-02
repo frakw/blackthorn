@@ -1254,7 +1254,7 @@ fn list(b: &Bridge) -> Vec<Chat> {
             state: state_of(&st, &s.id),
         })
         .collect();
-    out.sort_by(|a, b| b.updated.cmp(&a.updated));
+    out.sort_by_key(|c| std::cmp::Reverse(c.updated));
     out
 }
 
