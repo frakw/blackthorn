@@ -3267,7 +3267,7 @@ fn space_post(c: &Ctx, name: &str, action: &str, form: &HashMap<String, String>)
             .map(|p| {
                 let left = p.expires - i64::try_from(crate::state::now()).unwrap_or(0);
                 format!(
-                    "Pairing code {}: in the Codex app, Settings › Connections › Control other devices › Add{}",
+                    "Pairing code {}: enter it in the Codex app, Settings › Connections, add a device{}",
                     p.code,
                     if left > 0 {
                         format!(", within {} minutes", (left + 59) / 60)
@@ -5305,56 +5305,80 @@ fn codex_remote_card(c: &Ctx, s: &SpaceView) -> String {
         Ok(_) => ("On: connecting…".to_string(), false),
         Err(_) => ("On, while Codex runs (it is not running now).".to_string(), false),
     };
-    let devices = if connected {
-        match get::<Vec<crate::codex::Device>>(
+    let listed = connected.then(|| {
+        get::<Vec<crate::codex::Device>>(
             c,
             Op::CodexDevices {
                 name: s.name.clone(),
             },
-        ) {
-            Ok(list) if list.is_empty() => {
-                "<p class=\"hint\">No device paired yet.</p>".to_string()
-            }
-            Ok(list) => {
-                let now = crate::state::now();
-                let rows: String = list
-                    .iter()
-                    .map(|d| {
-                        format!(
-                            "<li><b>{}</b> <span class=\"hint\">{}{}</span><div class=\"buttons\">{}</div></li>",
-                            esc(&d.name),
-                            if d.what.is_empty() {
-                                String::new()
-                            } else {
-                                format!("{} · ", esc(&d.what))
-                            },
-                            if d.seen == 0 {
-                                "not seen yet".to_string()
-                            } else {
-                                format!("seen {}", ago(now.saturating_sub(d.seen)))
-                            },
-                            button(
-                                c,
-                                &format!("/space/{}/codex-unpair", s.name),
-                                "Remove",
-                                "danger",
-                                &format!(
-                                    "<input type=\"hidden\" name=\"device\" value=\"{}\">",
-                                    esc(&d.id)
-                                ),
-                            )
-                        )
-                    })
-                    .collect();
-                format!("<ul class=\"list\">{rows}</ul>")
-            }
-            Err(e) => format!(
-                "<p class=\"hint\">The paired devices could not be read: {}</p>",
-                esc(&e)
-            ),
+        )
+    });
+    // A code asked for and not used yet: shown here, big, until it runs
+    // out or one more device is paired.
+    let code = match (&r, &listed) {
+        (Ok(r), Some(l)) if connected => r
+            .pairing
+            .as_ref()
+            .filter(|p| l.as_ref().map(|l| l.len() <= p.before).unwrap_or(true)),
+        _ => None,
+    };
+    let code_html = match code {
+        Some(p) => {
+            let left = p.expires - i64::try_from(crate::state::now()).unwrap_or(0);
+            let mins = (left.max(0) + 59) / 60;
+            format!(
+                "<div class=\"pair-code\"><p>In the Codex app on the device to pair: <b>Settings › Connections</b>, \
+                 add a device, and enter</p><p><code class=\"big-code\">{}</code></p><p class=\"hint\">It works \
+                 for {} more minute{}. Once the app takes it, reload this page: the device shows below.</p></div>",
+                esc(&p.code),
+                mins,
+                if mins == 1 { "" } else { "s" }
+            )
         }
-    } else {
-        String::new()
+        None => String::new(),
+    };
+    let devices = match listed {
+        Some(Ok(list)) if list.is_empty() => {
+            "<p class=\"hint\">No device paired yet.</p>".to_string()
+        }
+        Some(Ok(list)) => {
+            let now = crate::state::now();
+            let rows: String = list
+                .iter()
+                .map(|d| {
+                    format!(
+                        "<li><b>{}</b> <span class=\"hint\">{}{}</span><div class=\"buttons\">{}</div></li>",
+                        esc(&d.name),
+                        if d.what.is_empty() {
+                            String::new()
+                        } else {
+                            format!("{} · ", esc(&d.what))
+                        },
+                        if d.seen == 0 {
+                            "not seen yet".to_string()
+                        } else {
+                            format!("seen {}", ago(now.saturating_sub(d.seen)))
+                        },
+                        button(
+                            c,
+                            &format!("/space/{}/codex-unpair", s.name),
+                            "Remove",
+                            "danger",
+                            &format!(
+                                "<input type=\"hidden\" name=\"device\" value=\"{}\">",
+                                esc(&d.id)
+                            ),
+                        )
+                    )
+                })
+                .collect();
+            format!("<ul class=\"list\">{rows}</ul>")
+        }
+        Some(Err(e)) => format!(
+            "<p class=\"hint\">The paired devices could not be read: {}</p>",
+            esc(&e)
+        ),
+        None => String::new(),
     };
     let pair = if connected {
         pop_dialog(
@@ -5364,8 +5388,9 @@ fn codex_remote_card(c: &Ctx, s: &SpaceView) -> String {
             "primary",
             "Pair a device",
             &format!(
-                "<p>A code for the Codex app: <b>Settings › Connections › Control other devices › Add</b>. \
-                 It works for a few minutes, for the ChatGPT account this space uses.</p>{}",
+                "<p>Gets a code to enter in the Codex app on your computer or phone (<b>Settings › \
+                 Connections</b>, add a device). The app must be signed in to the ChatGPT account this space \
+                 uses. The code shows on this card and works for a few minutes.</p>{}",
                 code_field()
             ),
             "Get a code",
@@ -5374,7 +5399,7 @@ fn codex_remote_card(c: &Ctx, s: &SpaceView) -> String {
         String::new()
     };
     format!(
-        "{head}<p>{status}</p>{devices}<div class=\"buttons\">{pair}<form method=\"post\" \
+        "{head}<p>{status}</p>{code_html}{devices}<div class=\"buttons\">{pair}<form method=\"post\" \
          action=\"/space/{n}/codex-remote\" class=\"inline\" data-confirm=\"Turn off Remote Control? Codex \
          restarts, and the Codex app can no longer reach it.\">{}<input type=\"hidden\" name=\"on\" \
          value=\"off\"><button>Turn Remote Control off</button></form></div></section>",

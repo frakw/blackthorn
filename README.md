@@ -403,8 +403,9 @@ through OpenAI's Remote Control (experimental in Codex): turn it on in the
 space's *Codex app* card, or `sudo thorn codex remote SPACE on`. Codex then
 connects out to OpenAI's relay; nothing connects in. Pair each device with
 a short-lived code from the same card (it asks for your authenticator
-code), or `sudo thorn codex pair SPACE`, entered in the Codex app under
-Settings › Connections › Control other devices › Add. It works for the
+code, then shows the code on the card), or `sudo thorn codex pair SPACE`,
+entered in the Codex app under Settings › Connections, add a device. The
+app must be signed in to the same ChatGPT account. It works for the
 ChatGPT account the space is signed in with (not with an API key). The
 card lists the devices paired and removes them (`thorn codex devices` /
 `unpair`). The app lists the space under the hub's host name, its chats in

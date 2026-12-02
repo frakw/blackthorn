@@ -888,7 +888,7 @@ pub fn codex_pair(space: &str) -> Result<()> {
     let left = p.expires - i64::try_from(crate::state::now()).unwrap_or(0);
     println!("Pairing code: {}", p.code);
     println!(
-        "In the Codex app: Settings > Connections > Control other devices, Add, and enter it{}.",
+        "In the Codex app: Settings > Connections, add a device, and enter it{}.",
         if left > 0 {
             format!(" within {} minutes", (left + 59) / 60)
         } else {

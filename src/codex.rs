@@ -870,6 +870,9 @@ pub struct Remote {
     /// "disabled", "connecting", "connected" or "errored".
     pub status: String,
     pub name: String,
+    /// The pairing code last asked for, while it works.
+    #[serde(default)]
+    pub pairing: Option<Pairing>,
 }
 
 /// A code to pair a device with, and until when it works.
@@ -877,6 +880,9 @@ pub struct Remote {
 pub struct Pairing {
     pub code: String,
     pub expires: i64,
+    /// How many devices were paired when it was asked for.
+    #[serde(default)]
+    pub before: usize,
 }
 
 /// A device paired with a space's Codex.
@@ -897,6 +903,26 @@ pub fn remote(name: &str) -> Result<Remote> {
         on: v["on"].as_bool().unwrap_or(false),
         status: clip(v["status"].as_str().unwrap_or(""), 20),
         name: clip(v["name"].as_str().unwrap_or(""), 100),
+        pairing: pairing_of(&v["pairing"]),
+    })
+}
+
+/// A pairing code as the bridge gave it, if it looks like one.
+fn pairing_of(v: &Value) -> Option<Pairing> {
+    let code = v["code"].as_str().unwrap_or("");
+    if code.is_empty()
+        || code.len() > 40
+        || !code.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    {
+        return None;
+    }
+    Some(Pairing {
+        code: code.to_string(),
+        expires: v["expires"].as_i64().unwrap_or(0),
+        before: v["before"]
+            .as_u64()
+            .and_then(|n| usize::try_from(n).ok())
+            .unwrap_or(0),
     })
 }
 
@@ -904,13 +930,9 @@ pub fn remote(name: &str) -> Result<Remote> {
 pub fn pair(name: &str, by: &str) -> Result<Pairing> {
     let s = space(name)?;
     let v = call(&s.run.key, json!({"op": "remote", "what": "pair"}), QUICK)?;
-    let code = v["code"].as_str().unwrap_or("");
-    if code.is_empty()
-        || code.len() > 40
-        || !code.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
-    {
+    let Some(p) = pairing_of(&v) else {
         bail!("Codex gave no pairing code");
-    }
+    };
     crate::activity::record(
         &s.key,
         "",
@@ -918,10 +940,7 @@ pub fn pair(name: &str, by: &str) -> Result<Pairing> {
         "",
         "asked for a code to pair a device with the Codex app",
     )?;
-    Ok(Pairing {
-        code: code.to_string(),
-        expires: v["expires"].as_i64().unwrap_or(0),
-    })
+    Ok(p)
 }
 
 pub fn devices(name: &str) -> Result<Vec<Device>> {

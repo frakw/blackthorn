@@ -395,7 +395,7 @@ pub struct Space {
     #[serde(default = "yes", skip_serializing_if = "is_true")]
     pub remote_control: bool,
     /// Codex only: also reachable from the Codex app (Settings >
-    /// Connections > Control other devices) on devices paired with a code
+    /// Connections) on devices paired with a code
     /// from the hub, through OpenAI's relay. Off unless turned on.
     #[serde(default, skip_serializing_if = "is_false")]
     pub codex_remote: bool,

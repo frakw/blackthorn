@@ -69,6 +69,9 @@ struct State {
     /// Remote Control as Codex last said: its status, the name the Codex
     /// app shows, and the environment paired devices reach.
     remote: Value,
+    /// The last pairing code asked for: the code, until when it works
+    /// (seconds since 1970), and how many devices were paired before it.
+    pairing: Option<(String, i64, usize)>,
 }
 
 impl State {
@@ -745,10 +748,20 @@ fn remote(b: &Bridge, req: &Value) -> Result<Value> {
     let what = req["what"].as_str().unwrap_or("status");
     let st = b.state.lock().expect("lock").remote.clone();
     if what == "status" {
+        let now = i64::try_from(crate::state::now()).unwrap_or(0);
+        let pairing = b
+            .state
+            .lock()
+            .expect("lock")
+            .pairing
+            .clone()
+            .filter(|p| b.remote && p.1 > now)
+            .map(|(code, expires, before)| json!({"code": code, "expires": expires, "before": before}));
         return Ok(json!({
             "on": b.remote,
             "status": st["status"].as_str().unwrap_or(if b.remote { "connecting" } else { "disabled" }),
             "name": st["serverName"].as_str().unwrap_or(""),
+            "pairing": pairing,
         }));
     }
     if !b.remote {
@@ -763,15 +776,28 @@ fn remote(b: &Bridge, req: &Value) -> Result<Value> {
     }
     match what {
         "pair" => {
+            // How many devices there are now, so the space's page can stop
+            // showing the code once one more is paired.
+            let before = b
+                .call(
+                    "remoteControl/client/list",
+                    json!({"environmentId": env, "limit": 50, "order": "desc"}),
+                    QUICK,
+                )
+                .ok()
+                .and_then(|r| r["data"].as_array().map(Vec::len))
+                .unwrap_or(0);
             let r = b.call(
                 "remoteControl/pairing/start",
                 json!({"manualCode": true}),
                 QUICK,
             )?;
-            Ok(json!({
-                "code": r["manualPairingCode"].as_str().unwrap_or(""),
-                "expires": r["expiresAt"].as_i64().unwrap_or(0),
-            }))
+            let code = r["manualPairingCode"].as_str().unwrap_or("").to_string();
+            let expires = r["expiresAt"].as_i64().unwrap_or(0);
+            if !code.is_empty() {
+                b.state.lock().expect("lock").pairing = Some((code.clone(), expires, before));
+            }
+            Ok(json!({"code": code, "expires": expires, "before": before}))
         }
         "devices" => {
             let r = b.call(

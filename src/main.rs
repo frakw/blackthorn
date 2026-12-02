@@ -582,7 +582,7 @@ enum CodexCmd {
         state: Option<String>,
     },
     /// A short-lived code to pair a device: in the Codex app, Settings >
-    /// Connections > Control other devices, Add.
+    /// Connections, add a device.
     Pair { space: String },
     /// The devices paired with the space.
     Devices { space: String },

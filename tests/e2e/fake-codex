@@ -129,12 +129,15 @@ def handle(m):
         r = {"status": "connected", "serverName": "fake-hub", "installationId": "i-1", "environmentId": "env_fake"}
         out({"method": "remoteControl/status/changed", "params": r})
     elif method == "remoteControl/pairing/start":
-        # The device that would enter the code, paired at once.
-        remote["clients"] = [{"clientId": "client-1", "displayName": "Test phone", "platform": "iOS",
-                              "osVersion": "26.1", "lastSeenAt": int(time.time() * 1000)}]
         r = {"pairingCode": "123", "manualPairingCode": "ABCD-EFGH", "environmentId": "env_fake",
              "expiresAt": int(time.time()) + 600}
     elif method == "remoteControl/client/list":
+        # A test enters the code in "the app" by leaving ~/fake-claim.
+        claim = os.path.join(HOME, "fake-claim")
+        if os.path.exists(claim):
+            os.remove(claim)
+            remote["clients"] = [{"clientId": "client-1", "displayName": "Test phone", "platform": "iOS",
+                                  "osVersion": "26.1", "lastSeenAt": int(time.time() * 1000)}]
         r = {"data": remote["clients"], "nextCursor": None}
     elif method == "remoteControl/client/revoke":
         remote["clients"] = [c for c in remote["clients"] if c["clientId"] != p.get("clientId")]
