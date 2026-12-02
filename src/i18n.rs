@@ -337,7 +337,7 @@ fn closing(toks: &[Tok<'_>], i: usize) -> Option<usize> {
 
 fn raw_of<'a>(t: &Tok<'a>) -> &'a str {
     match t {
-        Tok::Open(_, r) | Tok::Close(_, r) | Tok::Text(r) | Tok::Other(r) => *r,
+        Tok::Open(_, r) | Tok::Close(_, r) | Tok::Text(r) | Tok::Other(r) => r,
     }
 }
 

@@ -172,6 +172,28 @@ with sync_playwright() as p:
     page = phone.new_page()
     shot(page, f"/space/nas-claude/chat/{nas_chat}", "phone-approve", settle=2500)
     shot(page, "/spaces", "phone-spaces")
+
+    # Other languages, as a browser asking for them gets the pages.
+    for lang in ("zh-TW", "ja"):
+        ctx = browser.new_context(viewport={"width": 1440, "height": 900},
+                                  device_scale_factor=1, color_scheme="light",
+                                  extra_http_headers={"Accept-Language": lang},
+                                  storage_state=desk.storage_state())
+        page = ctx.new_page()
+        shot(page, "/spaces", f"lang-{lang}-spaces", full=True)
+        shot(page, "/space/web-claude", f"lang-{lang}-space", full=True)
+        shot(page, "/settings", f"lang-{lang}-settings", full=True)
+
+    # The website's diagram, light and dark.
+    site = "file://" + os.path.abspath(os.path.join(os.path.dirname(__file__), "../../site/index.html"))
+    for scheme in ("light", "dark"):
+        ctx = browser.new_context(viewport={"width": 1100, "height": 900},
+                                  device_scale_factor=2, color_scheme=scheme)
+        page = ctx.new_page()
+        page.goto(site + "#how")
+        page.wait_for_timeout(500)
+        page.locator("figure.arch-wrap").screenshot(path=f"{out}/site-arch-{scheme}.png")
+        print("saved site-arch-" + scheme)
     browser.close()
 
     if os.environ.get("SHOTS_WEBKIT") == "1":
