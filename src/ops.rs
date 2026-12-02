@@ -564,13 +564,7 @@ pub fn codex_view() -> Result<CodexView> {
 pub fn codex_install() -> Result<()> {
     sys::require_root()?;
     let (cfg, _) = ctx::read_only()?;
-    if matches!(
-        sys::unit_state(CODEX_UNIT).as_str(),
-        "active" | "activating"
-    ) {
-        bail!("Codex is already being installed (journalctl -u {CODEX_UNIT})");
-    }
-    let _ = sys::systemctl(&["reset-failed", CODEX_UNIT]);
+    installer_free(CODEX_UNIT, "Codex")?;
     let bin = cfg.codex_bin.to_str().context("codex_bin path")?;
     if !bin.starts_with('/') || bin.contains(|c: char| c == '\'' || c.is_whitespace()) {
         bail!("codex_bin must be a plain absolute path");
@@ -585,20 +579,75 @@ pub fn codex_install() -> Result<()> {
          {CODEX_DIR}/bin/codex --version; \
          ln -sfn {CODEX_DIR}/bin/codex '{bin}.new'; mv -Tf '{bin}.new' '{bin}'"
     );
+    run_installer(CODEX_UNIT, "blackthorn: install Codex", &script)
+}
+
+/// Runs an install script in a systemd unit of its own, so it outlives the
+/// request that started it and its output is in the journal.
+fn run_installer(unit: &str, what: &str, script: &str) -> Result<()> {
     sys::run(
         "systemd-run",
         &[
             "--unit",
-            CODEX_UNIT,
+            unit,
             "--quiet",
             "--description",
-            "blackthorn: install Codex",
+            what,
             "/bin/sh",
             "-c",
-            &script,
+            script,
         ],
     )?;
     Ok(())
+}
+
+/// Clears an install unit's last failure; refused while one runs.
+fn installer_free(unit: &str, what: &str) -> Result<()> {
+    if matches!(sys::unit_state(unit).as_str(), "active" | "activating") {
+        bail!("{what} is already being installed (journalctl -u {unit})");
+    }
+    let _ = sys::systemctl(&["reset-failed", unit]);
+    Ok(())
+}
+
+// ---------------------------------------------------------------- claude
+
+pub const CLAUDE_UNIT: &str = "blackthorn-claude-install.service";
+const CLAUDE_INSTALLER: &str = "https://claude.ai/install.sh";
+
+/// Claude Code on the hub, for the Settings page: as for Codex.
+pub fn claude_view() -> Result<CodexView> {
+    let (cfg, _) = ctx::read_only()?;
+    let st = sys::unit_state(CLAUDE_UNIT);
+    Ok(CodexView {
+        version: claude_version(&cfg),
+        running: matches!(st.as_str(), "active" | "activating"),
+        failed: st == "failed",
+    })
+}
+
+/// Installs or updates Claude Code with Anthropic's installer, in its own
+/// systemd unit: it installs into a throwaway home, and the binary is
+/// copied to `claude_bin`, root-owned, where spaces run it but cannot
+/// change it. New Claude sessions use the new version; running ones keep
+/// theirs until the space restarts.
+pub fn claude_install() -> Result<()> {
+    sys::require_root()?;
+    let (cfg, _) = ctx::read_only()?;
+    installer_free(CLAUDE_UNIT, "Claude Code")?;
+    let bin = cfg.claude_bin.to_str().context("claude_bin path")?;
+    if !bin.starts_with('/') || bin.contains(|c: char| c == '\'' || c.is_whitespace()) {
+        bail!("claude_bin must be a plain absolute path");
+    }
+    let script = format!(
+        "set -eu; umask 022; t=$(mktemp -d); trap 'rm -rf \"$t\"' EXIT; \
+         curl -fsSL --proto '=https' -o \"$t/install.sh\" {CLAUDE_INSTALLER}; \
+         HOME=\"$t\" CLAUDE_INSTALL_ALLOW_SUDO=1 bash \"$t/install.sh\" </dev/null; \
+         src=$(readlink -f \"$t/.local/bin/claude\"); test -x \"$src\"; \
+         \"$src\" --version; \
+         install -o root -g root -m 755 \"$src\" '{bin}.new'; mv -Tf '{bin}.new' '{bin}'"
+    );
+    run_installer(CLAUDE_UNIT, "blackthorn: install Claude Code", &script)
 }
 
 fn memory_available_mb() -> Option<u64> {
@@ -1122,6 +1171,12 @@ fn check_agent(cfg: &Config, agent: &str) -> Result<()> {
             "no agent named {agent:?}; available: {} (add others under [agents] in {})",
             cfg.agent_names().join(", "),
             paths::CONFIG_FILE
+        );
+    }
+    if agent == CLAUDE && !cfg.claude_bin.is_file() {
+        bail!(
+            "Claude Code is not installed on the hub yet: install it under Settings, or with \
+             sudo thorn claude install"
         );
     }
     if agent == CODEX && !cfg.codex_bin.is_file() {

@@ -114,25 +114,26 @@ That one line:
 1. installs `tmux`, `openssh-client` and `nftables` if they are missing;
 2. downloads `thorn` (a static binary) and checks it against the release's
    `SHA256SUMS`;
-3. installs Claude Code with Anthropic's installer, unless it is already
-   there, and puts it at `/usr/local/bin/claude`, root-owned, so spaces run
-   it but cannot change it;
-4. offers to install Tailscale when it is missing (with Tailscale's own
+3. offers to install Tailscale when it is missing (with Tailscale's own
    installer; for Headscale it asks for your server's URL), so only your
    own devices can reach the hub;
-5. runs `thorn init`: systemd units, the firewall, and the web UI, turned on;
-6. lists your tailnet's devices and asks which may administer the hub (its
+4. runs `thorn init`: systemd units, the firewall, and the web UI, turned on;
+5. lists your tailnet's devices and asks which may administer the hub (its
    SSH and web UI); managed machines are shown but can never be picked;
-7. asks for your web account: a password, then a QR code for your
+6. asks for your web account: a password, then a QR code for your
    authenticator app.
 
 It ends by printing the web UI's address. Open it, log in, and do the rest
-there: add a machine, create a space on it, sign it in to Claude.
+there: on Settings, install Claude Code and/or Codex (each with its maker's
+installer, into a root-owned place, so spaces run it but cannot change it;
+the same button updates it later); then add a machine, create a space on
+it, and sign it in.
 
 Run the same line again to upgrade, or press **Update** on the web UI's
 Settings page when it says a new release is out (`sudo thorn update` does the
-same); your configuration stays as it is. To update Claude Code: `... | sh -s -- --update-claude`. Other options:
-`--version v0.3.0`, `--no-claude`, `--no-web`, `--tailscale` /
+same); your configuration stays as it is. Claude Code is updated from
+Settings too (`sudo thorn claude install`). Other options: `--claude` (install
+Claude Code at once), `--version v0.3.0`, `--no-web`, `--tailscale` /
 `--no-tailscale`, `--login-server URL` (your Headscale), and `--binary ./thorn` to
 install a binary you built yourself (`cargo build --release`; the hub needs
 no compiler).
@@ -142,6 +143,9 @@ no compiler).
 From the web UI, or the same from the command line:
 
 ```sh
+# 0. Install Claude Code on the hub (or press Install on Settings).
+sudo thorn claude install
+
 # 1. Register a machine by IP. Confirm its host-key fingerprints when asked.
 sudo thorn host add fig root@100.80.0.3
 
@@ -291,7 +295,8 @@ restores the old settings at any time.
 
 | Command | What it does |
 |---|---|
-| `thorn init [--claude-from PATH] [--no-web]` | Set up the hub (the installer runs it), or update Claude Code |
+| `thorn init [--claude-from PATH] [--no-web]` | Set up the hub (the installer runs it); `--claude-from` copies a Claude Code binary in |
+| `thorn claude status` / `install` | Claude Code on the hub: its version; install or update it (Anthropic's installer) |
 | `thorn status [--json]` | The map: machines, the spaces on them, hub health |
 | `thorn ls` | Spaces: machines, agents, logins, state, what they can reach |
 | `thorn new HOST [--agent A[,B]] [--name N] [--access user\|read-only] [--root 8h\|forever\|no] [--single] [--local] [--arg A]...` | Create a space on a machine, with one agent or several (`--agent claude,codex`) |

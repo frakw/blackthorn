@@ -117,7 +117,10 @@ echo "$out" | grep -q "sudo thorn web user add" && ok "and how to create the fir
 thorn web disable >/dev/null
 install_from /opt/release >/dev/null || fail "upgrade install"
 [ "$(hub systemctl is-active blackthorn-web.service)" != active ] && ok "running it again upgrades without turning the web UI back on" || fail "upgrade kept web off"
+hub test -e /usr/local/bin/claude && fail "the installer installed Claude Code unasked" || ok "Claude Code is not installed unless asked"
+thorn claude status | grep -q "not installed (sudo thorn claude install)" && ok "thorn claude status says how to install it" || fail "claude status: $(thorn claude status 2>&1)"
 hub /usr/local/bin/thorn init --claude-from /root/fake-claude >/dev/null
+thorn claude status | grep -q "^installed: " && ok "thorn init --claude-from installs a given one" || fail "claude status after init: $(thorn claude status 2>&1)"
 
 say "configure the web UI and inbound limits"
 hubi sh -c "cat > /etc/blackthorn/config.toml" <<EOF
@@ -840,6 +843,11 @@ docker exec "$P-t1" id "bt-$kd" >/dev/null 2>&1 && fail "bt-$kd is still on t1" 
 docker exec "$P-t1" test -e /srv/t1-dev && fail "/srv/t1-dev stayed" || ok "and its folder, as asked"
 
 say "codex spaces"
+hub mv /usr/local/bin/claude /usr/local/bin/claude.off
+out=$(thorn new t1 --name t1-noclaude 2>&1) && fail "a Claude space before Claude Code is installed: $out" || ok "no Claude space before Claude Code is installed"
+echo "$out" | grep -q "thorn claude install" && ok "and it says how to install it" || fail "claude hint: $out"
+hub mv /usr/local/bin/claude.off /usr/local/bin/claude
+web_get /settings | grep -q 'action="/claude/install"' && ok "Settings offers to update Claude Code" || fail "claude card"
 out=$(thorn new t1 --agent codex 2>&1) && fail "a Codex space before Codex is installed: $out" || ok "no Codex space before Codex is installed"
 echo "$out" | grep -q "thorn codex install" && ok "and it says how to install it" || fail "codex hint: $out"
 docker cp "$HERE/fake-codex" "$P-hub:/usr/local/bin/codex"

@@ -66,7 +66,8 @@ enum Cmd {
     /// Set up this machine: directories, systemd units, firewall.
     Init {
         /// Copy this Claude Code binary to where spaces run it from
-        /// (e.g. ~/.local/bin/claude). Run again to update Claude Code.
+        /// (e.g. ~/.local/bin/claude). `thorn claude install` downloads
+        /// and installs it instead.
         #[arg(long, value_name = "PATH")]
         claude_from: Option<PathBuf>,
         /// On a first install, leave the web UI off (turn it on later with
@@ -338,6 +339,9 @@ enum Cmd {
     /// Tailscale on the hub: install it, sign in, its web interface.
     #[command(subcommand)]
     Tailscale(TailscaleCmd),
+    /// Claude Code on the hub, for Claude spaces: install or update it.
+    #[command(subcommand)]
+    Claude(ClaudeCmd),
     /// OpenAI's Codex on the hub, for Codex spaces.
     #[command(subcommand)]
     Codex(CodexCmd),
@@ -511,6 +515,15 @@ enum ChatCmd {
     },
     /// Go back to an earlier chat, the same way.
     Open { space: String, id: String },
+}
+
+#[derive(Subcommand)]
+enum ClaudeCmd {
+    /// Its version, and whether an install is running.
+    Status,
+    /// Install or update it with Anthropic's installer (to
+    /// /usr/local/bin/claude). New Claude sessions use the new version.
+    Install,
 }
 
 #[derive(Subcommand)]
@@ -1169,6 +1182,10 @@ fn run(cli: Cli) -> Result<()> {
                 Ok(())
             }
         },
+        Cmd::Claude(c) => match c {
+            ClaudeCmd::Status => config_cmd::claude_status(),
+            ClaudeCmd::Install => config_cmd::claude_install(),
+        },
         Cmd::Codex(c) => match c {
             CodexCmd::Status => config_cmd::codex_status(),
             CodexCmd::Install => config_cmd::codex_install(),
@@ -1458,6 +1475,8 @@ mod tests {
             ("secret_rm", &["secret", "rm"]),
             ("ca_recovery", &["ca", "recovery"]),
             ("host_drop_key", &["host", "drop-key"]),
+            ("claude_show", &["claude", "status"]),
+            ("claude_install", &["claude", "install"]),
             ("codex_show", &["codex", "status"]),
             ("codex_install", &["codex", "install"]),
             ("codex_chats", &["codex", "chats"]),

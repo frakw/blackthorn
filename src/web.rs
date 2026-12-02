@@ -560,6 +560,16 @@ fn route(
             ),
             Err(e) => back("/settings#ca", Err(e)),
         },
+        ("POST", ["claude", "install"]) => back(
+            "/settings#claude",
+            get::<serde_json::Value>(
+                &c,
+                Op::ClaudeInstall {
+                    code: f(form, "code").into(),
+                },
+            )
+            .map(|_| "installing Claude Code; this takes a minute".into()),
+        ),
         ("POST", ["codex", "install"]) => back(
             "/settings#codex",
             get::<serde_json::Value>(
@@ -1031,9 +1041,13 @@ fn health(o: &Overview) -> String {
             esc(&hub.timer)
         ));
     }
-    if hub.claude_version.is_none() {
+    let runs_claude = o
+        .spaces
+        .iter()
+        .any(|s| s.agents.iter().any(|a| a.agent == crate::config::CLAUDE));
+    if hub.claude_version.is_none() && runs_claude {
         bad.push(
-            "Claude Code is not installed: <code>sudo thorn init --claude-from …</code>".into(),
+            "Claude Code is not installed: install it under <a href=\"/settings#claude\">Settings</a>".into(),
         );
     }
     if hub.admin_from.is_empty() {
@@ -4267,6 +4281,7 @@ fn settings_page(c: &Ctx, flash: &Flash) -> Reply {
     };
     let ts = get::<ops::TailscaleView>(c, Op::TailscaleShow).unwrap_or_default();
     let codex = get::<ops::CodexView>(c, Op::CodexShow).unwrap_or_default();
+    let claude = get::<ops::CodexView>(c, Op::ClaudeShow).unwrap_or_default();
     let ca = ca_card(c);
     let secrets = all_secrets_card(c);
     let b = format!(
@@ -4285,6 +4300,7 @@ fn settings_page(c: &Ctx, flash: &Flash) -> Reply {
          one, with the same version of blackthorn ({}).</p><p class=\"hint\">Only from the hub's own terminal: the \
          file holds every secret here.</p></section>",
         update_card(c),
+        claude_card(c, &claude),
         codex_card(c, &codex),
         tailscale_card(c, &ts),
         notify_card(c),
@@ -4294,7 +4310,9 @@ fn settings_page(c: &Ctx, flash: &Flash) -> Reply {
         crate::backup::version(),
     );
     // Watched while an install or sign-in runs.
-    let head = if codex.running {
+    let head = if claude.running {
+        "<meta http-equiv=\"refresh\" content=\"5;url=/settings#claude\">"
+    } else if codex.running {
         "<meta http-equiv=\"refresh\" content=\"5;url=/settings#codex\">"
     } else if ts.busy.is_some() {
         "<meta http-equiv=\"refresh\" content=\"5;url=/settings#tailscale\">"
@@ -4413,31 +4431,68 @@ fn ca_card(c: &Ctx) -> String {
     )
 }
 
+/// An agent's install card body: its version, a running or failed install,
+/// and the button to install or update it.
+fn install_state(
+    c: &Ctx,
+    v: &ops::CodexView,
+    what: &str,
+    action: &str,
+    unit: &str,
+    none: &str,
+) -> String {
+    if v.running {
+        return format!(
+            "<p>Installing {what} right now; this page refreshes until it is done.</p>"
+        );
+    }
+    let now = match &v.version {
+        Some(ver) => format!("<p>Installed: <b>{}</b>.</p>", esc(ver)),
+        None => format!("<p>Not installed. {none}</p>"),
+    };
+    let failed = if v.failed {
+        format!("<p class=\"t-bad\">The last install failed; see <code>journalctl -u {unit}</code> on the hub.</p>")
+    } else {
+        String::new()
+    };
+    format!(
+        "{now}{failed}<form method=\"post\" action=\"{action}\" class=\"stack\">{}{}<div><button{}>{} {what}</button></div></form>",
+        csrf(c),
+        code_field(),
+        if v.version.is_none() { " class=\"primary\"" } else { "" },
+        if v.version.is_some() { "Update" } else { "Install" },
+    )
+}
+
+/// Anthropic's Claude Code on the hub: installed, which version; install
+/// or update.
+fn claude_card(c: &Ctx, v: &ops::CodexView) -> String {
+    let state = install_state(
+        c,
+        v,
+        "Claude Code",
+        "/claude/install",
+        ops::CLAUDE_UNIT,
+        "Spaces can run Claude once it is.",
+    );
+    format!(
+        "<section class=\"card\" id=\"claude\"><h2>Claude Code</h2><p class=\"hint\">Anthropic's coding agent, \
+         what spaces run unless they run Codex. It is installed with Anthropic's own installer, then copied to \
+         <code>/usr/local/bin/claude</code>, where spaces can run it but not change it; new Claude sessions use a \
+         new version, running ones once their space restarts. Each Claude space signs in on its own.</p>{state}</section>"
+    )
+}
+
 /// OpenAI's Codex on the hub: installed, which version; install or update.
 fn codex_card(c: &Ctx, v: &ops::CodexView) -> String {
-    let state = if v.running {
-        "<p>Installing Codex right now; this page refreshes until it is done.</p>".to_string()
-    } else {
-        let now = match &v.version {
-            Some(ver) => format!("<p>Installed: <b>{}</b>.</p>", esc(ver)),
-            None => "<p>Not installed. Spaces can run Codex once it is.</p>".to_string(),
-        };
-        let failed = if v.failed {
-            format!(
-                "<p class=\"t-bad\">The last install failed; see <code>journalctl -u {}</code> on the hub.</p>",
-                ops::CODEX_UNIT
-            )
-        } else {
-            String::new()
-        };
-        format!(
-            "{now}{failed}<form method=\"post\" action=\"/codex/install\" class=\"stack\">{}{}<div><button{}>{}</button></div></form>",
-            csrf(c),
-            code_field(),
-            if v.version.is_none() { " class=\"primary\"" } else { "" },
-            if v.version.is_some() { "Update Codex" } else { "Install Codex" },
-        )
-    };
+    let state = install_state(
+        c,
+        v,
+        "Codex",
+        "/codex/install",
+        ops::CODEX_UNIT,
+        "Spaces can run Codex once it is.",
+    );
     format!(
         "<section class=\"card\" id=\"codex\"><h2>Codex</h2><p class=\"hint\">OpenAI's coding agent, for spaces \
          that run it instead of Claude Code. It is installed with OpenAI's own installer into <code>/opt/codex</code>, \

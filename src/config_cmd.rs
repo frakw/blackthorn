@@ -111,6 +111,35 @@ pub fn tailscale_status() -> Result<()> {
     Ok(())
 }
 
+pub fn claude_status() -> Result<()> {
+    let v = ops::claude_view()?;
+    match &v.version {
+        Some(ver) => println!("installed: {ver}"),
+        None => println!("not installed (sudo thorn claude install)"),
+    }
+    if v.running {
+        println!(
+            "an install is running: journalctl -u {} -f",
+            ops::CLAUDE_UNIT
+        );
+    } else if v.failed {
+        println!(
+            "the last install failed: journalctl -u {}",
+            ops::CLAUDE_UNIT
+        );
+    }
+    Ok(())
+}
+
+pub fn claude_install() -> Result<()> {
+    ops::claude_install()?;
+    println!(
+        "installing Claude Code; follow it with: journalctl -u {} -f",
+        ops::CLAUDE_UNIT
+    );
+    Ok(())
+}
+
 pub fn codex_status() -> Result<()> {
     let v = ops::codex_view()?;
     match &v.version {

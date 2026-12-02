@@ -10,7 +10,8 @@ use std::path::{Path, PathBuf};
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
     /// The Claude Code binary every space runs. Spaces do not update it
-    /// themselves; replace it with `thorn init --claude-from <path>`.
+    /// themselves; install or update it under Settings (`thorn claude
+    /// install`), or copy one with `thorn init --claude-from <path>`.
     pub claude_bin: PathBuf,
     /// Arguments added to every Claude Code start, before per-space ones.
     pub claude_args: Vec<String>,

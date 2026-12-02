@@ -89,14 +89,9 @@ pub fn init(opts: InitOpts) -> Result<()> {
     // The certificate authority machines will trust (v0.18).
     crate::ca::ensure_hub_ca()?;
 
-    let claude_from = opts.claude_from.or_else(|| {
-        if cfg.claude_bin.is_file() {
-            None
-        } else {
-            find_claude()
-        }
-    });
-    if let Some(src) = claude_from {
+    // Claude Code is installed only when asked: here with --claude-from,
+    // or later under Settings (sudo thorn claude install).
+    if let Some(src) = opts.claude_from {
         let src = src
             .canonicalize()
             .with_context(|| format!("{} not found", src.display()))?;
@@ -109,9 +104,8 @@ pub fn init(opts: InitOpts) -> Result<()> {
     }
     if !cfg.claude_bin.is_file() {
         println!(
-            "warning: {} does not exist. Install Claude Code for your own user, then run:\n  \
-             sudo thorn init --claude-from ~/.local/bin/claude",
-            cfg.claude_bin.display()
+            "Claude Code is not installed: install it under Settings in the web UI, or with \
+             sudo thorn claude install"
         );
     }
 
@@ -402,18 +396,6 @@ fn web_urls(listen: &[SocketAddr]) -> Vec<String> {
 
 /// Claude Code installed the usual way, in the home of whoever ran sudo, or
 /// root's.
-fn find_claude() -> Option<PathBuf> {
-    let mut homes = Vec::new();
-    if let Ok(u) = std::env::var("SUDO_USER") {
-        homes.extend(sys::user_home(&u));
-    }
-    homes.extend(sys::user_home("root"));
-    homes
-        .into_iter()
-        .map(|h| h.join(".local/bin/claude"))
-        .find(|p| p.is_file())
-}
-
 fn install_file(src: &Path, dest: &Path) -> Result<()> {
     let tmp = dest.with_extension("thorn-new");
     std::fs::copy(src, &tmp)

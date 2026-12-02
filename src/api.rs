@@ -334,6 +334,12 @@ pub enum Op {
         name: String,
         code: String,
     },
+    /// Claude Code on the hub: its version, an install running.
+    ClaudeShow,
+    /// Installs or updates Claude Code on the hub.
+    ClaudeInstall {
+        code: String,
+    },
     /// Codex on the hub: its version, an install running.
     CodexShow,
     /// Installs or updates Codex on the hub.
@@ -578,6 +584,7 @@ impl Op {
                 | Op::Activity { .. }
                 | Op::UpdateCheck { .. }
                 | Op::CodexShow
+                | Op::ClaudeShow
                 | Op::CaShow
                 | Op::SecretList { .. }
                 | Op::SecretAll
@@ -622,6 +629,7 @@ impl Op {
             | Op::ConfigSet { code, .. }
             | Op::Update { code, .. }
             | Op::CodexInstall { code }
+            | Op::ClaudeInstall { code }
             | Op::CodexPair { code, .. }
             | Op::CaRecovery { code, .. }
             | Op::HostDropKey { code, .. }
@@ -719,8 +727,8 @@ struct Server {
     lifetime: Option<(u64, u64, Option<u64>)>,
     /// Failed logins per account and per client address.
     failures: HashMap<String, (u32, u64)>,
-    /// `claude --version` is slow; cache it.
-    claude_version: Option<(u64, Option<String>)>,
+    /// `claude --version` is slow; cache it (when read, for which binary).
+    claude_version: Option<(u64, Option<std::time::SystemTime>, Option<String>)>,
     /// Asking GitHub for the latest release, at most every few hours.
     update: Option<(u64, ops::UpdateInfo)>,
     /// Authenticator secrets being set up, per account.
@@ -1094,6 +1102,8 @@ fn need(op: &Op) -> Need {
         | Op::Update { .. }
         | Op::CodexShow
         | Op::CodexInstall { .. }
+        | Op::ClaudeShow
+        | Op::ClaudeInstall { .. }
         | Op::CaShow
         | Op::CaRecovery { .. }
         | Op::HostDropKey { .. }
@@ -1783,21 +1793,25 @@ fn run_op(
             }))
         }
         Op::Overview => {
+            let (cfg, _) = ctx::read_only()?;
+            // Read again once the binary changes (Claude Code updated).
+            let stamp = std::fs::metadata(&cfg.claude_bin)
+                .and_then(|m| m.modified())
+                .ok();
             let cached = {
                 let s = server.lock().expect("lock");
                 s.claude_version
                     .clone()
-                    .filter(|(t, _)| now - t < 300)
-                    .map(|(_, v)| v)
+                    .filter(|(t, at, _)| now - t < 300 && *at == stamp)
+                    .map(|(_, _, v)| v)
             };
             let mut o = ops::overview(false)?;
             see_only_yours(&mut o, user, admin)?;
             o.hub.claude_version = match cached {
                 Some(v) => v,
                 None => {
-                    let (cfg, _) = ctx::read_only()?;
                     let v = ops::claude_version(&cfg);
-                    server.lock().expect("lock").claude_version = Some((now, v.clone()));
+                    server.lock().expect("lock").claude_version = Some((now, stamp, v.clone()));
                     v
                 }
             };
@@ -1881,6 +1895,7 @@ fn run_op(
         } => json(ops::agent_rm(&name, &agent, purge)?),
         Op::LoginApiKey { name, key } => json(ops::login_api_key(&name, &key)?),
         Op::CodexShow => json(ops::codex_view()?),
+        Op::ClaudeShow => json(ops::claude_view()?),
         Op::CaShow => json(crate::ca::status()?),
         Op::SecretList { name } => {
             let (_, st) = ctx::read_only()?;
@@ -1908,6 +1923,7 @@ fn run_op(
         Op::CaRecovery { replace, .. } => json(crate::ca::make_recovery(replace)?),
         Op::HostDropKey { name, .. } => json(crate::ca::drop_key(&name)?),
         Op::CodexInstall { .. } => json(ops::codex_install()?),
+        Op::ClaudeInstall { .. } => json(ops::claude_install()?),
         Op::LoginCancel { name, agent } => {
             let (_, state) = ctx::read_only()?;
             ops::login_cancel(&state.space(&name)?.pick(agent.as_deref())?.key);
@@ -2490,6 +2506,8 @@ pub fn all_op_names() -> Vec<String> {
         },
         Op::CodexShow,
         Op::CodexInstall { code: s() },
+        Op::ClaudeShow,
+        Op::ClaudeInstall { code: s() },
         Op::SecretList { name: s() },
         Op::SecretAll,
         Op::SecretSet {
@@ -2627,6 +2645,8 @@ pub fn all_op_names() -> Vec<String> {
             | Op::LoginApiKey { .. }
             | Op::CodexShow
             | Op::CodexInstall { .. }
+            | Op::ClaudeShow
+            | Op::ClaudeInstall { .. }
             | Op::CaShow
             | Op::CaRecovery { .. }
             | Op::HostDropKey { .. }

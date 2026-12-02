@@ -6,17 +6,17 @@
 # (the same file as https://github.com/frakw/blackthorn/releases/latest/download/install.sh)
 #
 # It installs the few packages blackthorn needs, downloads `thorn` and checks
-# it against the release's SHA256SUMS, installs Claude Code if it is missing,
-# offers to install Tailscale (at a terminal, when it is missing), and runs
-# `thorn init`, which turns the web UI on and (at a terminal) asks which
-# devices may administer the hub and for your first web account. Running it
+# it against the release's SHA256SUMS, offers to install Tailscale (at a
+# terminal, when it is missing), and runs `thorn init`, which turns the web UI
+# on and (at a terminal) asks which devices may administer the hub and for
+# your first web account. Claude Code and Codex are installed afterwards,
+# from the web UI's Settings (or `sudo thorn claude install`). Running it
 # again upgrades `thorn` and leaves your configuration alone.
 #
 # Options, given as  ... | sh -s -- OPTIONS
 #   --version vX.Y.Z   install that release instead of the latest
 #   --binary PATH      install this thorn binary instead of downloading one
-#   --no-claude        do not install Claude Code
-#   --update-claude    install the latest Claude Code even if one is there
+#   --claude           also install (or update) Claude Code now
 #   --no-web           leave the web UI off on a first install
 #   --tailscale        install Tailscale without asking (if missing)
 #   --no-tailscale     do not offer Tailscale
@@ -36,8 +36,7 @@ usage() {
 blackthorn installer:  curl -fsSL .../install.sh | sh -s -- [OPTIONS]
   --version vX.Y.Z   install that release instead of the latest
   --binary PATH      install this thorn binary instead of downloading one
-  --no-claude        do not install Claude Code
-  --update-claude    install the latest Claude Code even if one is there
+  --claude           also install (or update) Claude Code now
   --no-web           leave the web UI off on a first install
   --tailscale        install Tailscale without asking (if missing)
   --no-tailscale     do not offer Tailscale
@@ -46,13 +45,13 @@ EOF
 }
 
 main() {
-  version=latest binary="" claude=auto web="" tailscale=ask login_server=""
+  version=latest binary="" claude=no web="" tailscale=ask login_server=""
   while [ $# -gt 0 ]; do
     case $1 in
       --version) [ $# -ge 2 ] || die "--version needs a value"; version=$2; shift 2 ;;
       --binary) [ $# -ge 2 ] || die "--binary needs a path"; binary=$2; shift 2 ;;
+      --claude | --update-claude) claude=yes; shift ;;
       --no-claude) claude=no; shift ;;
-      --update-claude) claude=update; shift ;;
       --no-web) web=--no-web; shift ;;
       --tailscale) tailscale=yes; shift ;;
       --no-tailscale) tailscale=no; shift ;;
@@ -93,10 +92,7 @@ main() {
   chmod 755 "$tmp/thorn"
 
   set --
-  if wants_claude; then
-    install_claude && set -- --claude-from "$tmp/claude"
-  fi
-  [ -z "$web" ] || set -- "$@" "$web"
+  [ -z "$web" ] || set -- "$web"
 
   # init asks for the first web account, so give it the terminal (standard
   # input is this script when piped from curl).
@@ -105,6 +101,11 @@ main() {
     $SUDO "$tmp/thorn" init "$@" </dev/tty
   else
     $SUDO "$tmp/thorn" init "$@" </dev/null
+  fi
+
+  if [ "$claude" = yes ]; then
+    say "installing Claude Code"
+    $SUDO "$tmp/thorn" claude install || echo "warning: install Claude Code later under Settings" >&2
   fi
 }
 
@@ -181,39 +182,6 @@ download() {
   grep " $file\$" "$tmp/SHA256SUMS" >"$tmp/sum" || die "SHA256SUMS has no entry for $file"
   (cd "$tmp" && sha256sum -c --quiet sum) || die "checksum mismatch for $file: not installing it"
   mv "$tmp/$file" "$tmp/thorn"
-}
-
-# Claude Code is wanted unless it is already where spaces run it from, or in
-# a home directory `thorn init` copies it from.
-wants_claude() {
-  case $claude in
-    no) return 1 ;;
-    update) return 0 ;;
-  esac
-  [ ! -x /usr/local/bin/claude ] || return 1
-  [ ! -x "$HOME/.local/bin/claude" ] || return 1
-  return 0
-}
-
-# Anthropic's own installer, run into a throwaway home; thorn init then copies
-# the binary to /usr/local/bin, root-owned, where spaces cannot change it.
-install_claude() {
-  say "installing Claude Code"
-  if ! curl -fsSL https://claude.ai/install.sh -o "$tmp/claude-install.sh"; then
-    echo "warning: could not download the Claude Code installer; install it later with: sudo thorn init --claude-from <path>" >&2
-    return 1
-  fi
-  mkdir "$tmp/claude-home"
-  if ! HOME=$tmp/claude-home CLAUDE_INSTALL_ALLOW_SUDO=1 bash "$tmp/claude-install.sh" </dev/null >"$tmp/claude.log" 2>&1; then
-    cat "$tmp/claude.log" >&2
-    echo "warning: Claude Code was not installed; install it later with: sudo thorn init --claude-from <path>" >&2
-    return 1
-  fi
-  src=$(readlink -f "$tmp/claude-home/.local/bin/claude" 2>/dev/null) && [ -x "$src" ] ||
-    { echo "warning: the Claude Code installer left no binary" >&2; return 1; }
-  cp "$src" "$tmp/claude"
-  chmod 755 "$tmp/claude"
-  rm -rf "$tmp/claude-home"
 }
 
 main "$@"
