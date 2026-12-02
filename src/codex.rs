@@ -1167,7 +1167,15 @@ mod tests {
     #[test]
     fn ids() {
         assert!(id_ok("01a22171-1046-78d0-9f82-dfd478164a10"));
-        assert!(!id_ok("01a22171"));
+        // ACP agents' own ids: short and plain.
+        assert!(id_ok("20251202_1"));
+        assert!(id_ok("sess.42"));
         assert!(!id_ok("../../etc/passwd-0000000000000000000"));
+        assert!(!id_ok(".hidden"));
+        assert!(!id_ok("a/b"));
+        assert!(!id_ok(""));
+        assert!(!id_ok(&"a".repeat(101)));
+        assert_eq!(short_id("01a22171-1046"), "01a22171");
+        assert_eq!(short_id("s1"), "s1");
     }
 }
