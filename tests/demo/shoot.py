@@ -138,6 +138,77 @@ def webkit(p):
 
 
 
+CAPTION = """t => {
+  let c = document.getElementById('promo-cap');
+  if (!c) {
+    c = document.createElement('div');
+    c.id = 'promo-cap';
+    c.style.cssText = 'position:fixed;left:50%;bottom:30px;transform:translateX(-50%);z-index:9999;' +
+      'background:rgba(16,22,19,.9);color:#fff;font:600 22px system-ui,sans-serif;padding:12px 24px;' +
+      'border-radius:12px;max-width:82%;text-align:center;box-shadow:0 8px 28px rgba(0,0,0,.35)';
+    document.body.appendChild(c);
+  }
+  c.textContent = t;
+}"""
+
+
+def films(browser, state):
+    """The promo videos: the animation (site/promo.html), and the real UI
+    with captions. Saved as promo-*.webm (the workflow makes them MP4)."""
+    size = {"width": 1280, "height": 720}
+    tmp = os.path.join(out, ".video")
+    site = "file://" + os.path.abspath(os.path.join(os.path.dirname(__file__), "../../site/promo.html"))
+    ctx = browser.new_context(viewport=size, record_video_dir=tmp, record_video_size=size)
+    page = ctx.new_page()
+    page.goto(site + "?once")
+    page.wait_for_function("document.body.dataset.done === '1'", timeout=90000)
+    video = page.video
+    ctx.close()
+    video.save_as(f"{out}/promo-animated.webm")
+    print("saved promo-animated")
+
+    ctx = browser.new_context(viewport=size, record_video_dir=tmp, record_video_size=size,
+                              storage_state=state, bypass_csp=True, color_scheme="light")
+    page = ctx.new_page()
+
+    def scene(path, text, wait=4000, then=None):
+        page.goto(url + path)
+        page.wait_for_load_state("networkidle")
+        page.evaluate(CAPTION, text)
+        if then:
+            then()
+        page.wait_for_timeout(wait)
+
+    def scroll(px):
+        def go():
+            for _ in range(8):
+                page.mouse.wheel(0, px / 8)
+                page.wait_for_timeout(180)
+        return go
+
+    def type_message():
+        box = page.locator("#chat-text")
+        if box.count():
+            box.first.click()
+            page.keyboard.type("Check the disk space on web-01 and clean old logs", delay=45)
+
+    scene("/", "The map: your machines, and the spaces that may reach them", 4500)
+    scene("/spaces", "A space: one agent, the machines you give it, and how far it may go", 4000, scroll(500))
+    scene("/space/web-claude", "Its page: chats, a live terminal, its machines and logins", 4000, scroll(700))
+    scene(f"/space/web-claude/chat/{web_chat}", "Chat from any browser: answers, tools and edits as they come",
+          2500, type_message)
+    scene("/approvals", "Root on approval: each command waits for you to press Approve", 3500)
+    scene(f"/space/ci-codex/codex/{codex_chat}", "Codex and Antigravity too, behind the hub's bridge", 3500)
+    scene("/host/web-01", "Every machine: the logins it has for each space, and its keys", 3500, scroll(500))
+    scene("/", "blackthorn · open source · blackthorn.frakw.work", 3000)
+    video = page.video
+    ctx.close()
+    video.save_as(f"{out}/promo-ui.webm")
+    print("saved promo-ui")
+    import shutil
+    shutil.rmtree(tmp, ignore_errors=True)
+
+
 with sync_playwright() as p:
     browser = p.chromium.launch()
     desk = browser.new_context(viewport={"width": 1440, "height": 900},
@@ -183,6 +254,8 @@ with sync_playwright() as p:
         shot(page, "/spaces", f"lang-{lang}-spaces", full=True)
         shot(page, "/space/web-claude", f"lang-{lang}-space", full=True)
         shot(page, "/settings", f"lang-{lang}-settings", full=True)
+
+    films(browser, desk.storage_state())
 
     # The website's diagram, light and dark.
     site = "file://" + os.path.abspath(os.path.join(os.path.dirname(__file__), "../../site/index.html"))

@@ -115,6 +115,20 @@ jobs:
           s=${PIPESTATUS[0]}
           [ "$s" = 0 ] || tail -25 demo.log | sed 's/^/::error::/'
           exit $s
+      - name: promo videos as MP4, and frames to look at
+        run: |
+          sudo apt-get install -y -qq ffmpeg >/dev/null
+          cd shots
+          for f in promo-*.webm; do
+            [ -f "$f" ] || continue
+            b=${f%.webm}
+            ffmpeg -y -loglevel error -i "$f" -c:v libx264 -pix_fmt yuv420p -crf 23 -movflags +faststart "$b.mp4"
+            for t in 2 8 14 20 27 34 41; do
+              ffmpeg -y -loglevel error -ss "$t" -i "$b.mp4" -frames:v 1 -vf scale=640:-1 "$b-at-$t.png" || true
+            done
+            rm -f "$f"
+          done
+          ls -la
       - name: push to screenshots-preview
         run: |
           cd shots
