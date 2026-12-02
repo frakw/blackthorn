@@ -1001,8 +1001,8 @@ hub grep -q '"selectedType": "oauth-personal"' "$GH/.gemini/settings.json" && hu
 hub test -f "$GH/t1-gemini/GEMINI.md" && ok "its instructions are in GEMINI.md" || fail "GEMINI.md"
 web_get /space/t1-gemini | grep -q "Sign in to Gemini" && ok "the space page offers the Gemini sign-in" || fail "gemini sign-in card"
 C=$(csrf)
-page=$(admin curl -s -b /tmp/jar -c /tmp/jar --data-urlencode "csrf=$C" "http://$HUB:7180/space/t1-gemini/login")
-echo "$page" | grep -q 'https://accounts.google.com/o/oauth2/v2/auth' && ok "web sign-in shows the Google page" || fail "gemini sign-in page: $(echo "$page" | head -c 800)"
+page=$(admin curl -si -b /tmp/jar -c /tmp/jar --data-urlencode "csrf=$C" "http://$HUB:7180/space/t1-gemini/login")
+echo "$page" | grep -q 'https://accounts.google.com/o/oauth2/v2/auth' && ok "web sign-in shows the Google page" || fail "gemini sign-in page: $(echo "$page" | grep -i '^location:' | head -c 900) $(echo "$page" | head -c 300); screen: $(hub ls -la "$GH/.gemini" 2>&1 | tr '\n' ' ')"
 r=$(web_post /space/t1-gemini/login-finish --data-urlencode "csrf=$C" --data-urlencode "code=4/fake-code")
 case "$r" in *"ok=signed"*) ok "and finishes with the code Google gives";; *) fail "gemini sign-in: $r";; esac
 hub grep -q 'fake-4/fake-code' "$GH/.gemini/oauth_creds.json" && ok "Gemini kept the sign-in" || fail "gemini creds"
