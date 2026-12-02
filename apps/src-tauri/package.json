@@ -1,0 +1,11 @@
+{
+  "name": "blackthorn-app",
+  "private": true,
+  "description": "Tauri's command line, which the Android build calls as npm run tauri",
+  "scripts": {
+    "tauri": "tauri"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2"
+  }
+}

@@ -80,8 +80,9 @@ jobs:
           set +e
           export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
           {
-            npx --yes @tauri-apps/cli@2 android init --ci &&
-            npx --yes @tauri-apps/cli@2 android build --apk --debug --target aarch64 --ci
+            npm install --no-audit --no-fund &&
+            npm run tauri -- android init --ci &&
+            npm run tauri -- android build --apk --debug --target aarch64 --ci
           } > build.log 2>&1
           s=$?
           tail -n 60 build.log
