@@ -18,6 +18,9 @@ pub struct Config {
     /// The Codex binary Codex spaces run (`thorn codex install` puts it
     /// there). Spaces do not update it themselves.
     pub codex_bin: PathBuf,
+    /// The Gemini CLI Gemini spaces run (`thorn gemini install` puts it
+    /// there). Spaces do not update it themselves.
+    pub gemini_bin: PathBuf,
     /// Most chats one server-mode space runs at once.
     pub capacity: u32,
     /// This hub's addresses as managed machines see them. Used for the
@@ -31,8 +34,9 @@ pub struct Config {
     pub egress: Egress,
     pub inbound: Inbound,
     pub web: Web,
-    /// Agents other than Claude Code, run in a terminal only:
-    /// [agents.aider] bin = "/usr/local/bin/aider".
+    /// Agents of your own: run in a terminal ([agents.aider] bin =
+    /// "/usr/local/bin/aider"), or, with `acp = true`, behind the hub's ACP
+    /// bridge, their chats on the web page like Codex's.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub agents: BTreeMap<String, Agent>,
 }
@@ -123,6 +127,10 @@ pub struct Agent {
     /// The file the agent reads its instructions from, in its work directory.
     #[serde(default = "default_instructions")]
     pub instructions: String,
+    /// It speaks the Agent Client Protocol on its standard input and output
+    /// (with `args`, e.g. ["--acp"]): its chats are on the hub's web page.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub acp: bool,
 }
 
 fn default_instructions() -> String {
@@ -135,6 +143,7 @@ impl Default for Config {
             claude_bin: PathBuf::from("/usr/local/bin/claude"),
             claude_args: Vec::new(),
             codex_bin: PathBuf::from(CODEX_BIN),
+            gemini_bin: PathBuf::from(GEMINI_BIN),
             capacity: 8,
             ssh_from: Vec::new(),
             never_manage: Vec::new(),
@@ -171,16 +180,31 @@ pub const CLAUDE: &str = "claude";
 /// from the web UI (a device code or an API key).
 pub const CODEX: &str = "codex";
 pub const CODEX_BIN: &str = "/usr/local/bin/codex";
+/// Google's Gemini CLI, built in since v0.25: behind the hub's ACP bridge,
+/// signed in with a Google account or a Gemini API key.
+pub const GEMINI: &str = "gemini";
+pub const GEMINI_BIN: &str = "/usr/local/bin/gemini";
 
 impl Config {
     pub fn agent_exists(&self, name: &str) -> bool {
-        name == CLAUDE || name == CODEX || self.agents.contains_key(name)
+        Self::built_in(name) || self.agents.contains_key(name)
     }
 
-    /// Whether an agent is one of blackthorn's own (Claude Code, Codex),
-    /// rather than one configured under [agents].
+    /// Whether an agent is one of blackthorn's own (Claude Code, Codex,
+    /// Gemini CLI), rather than one configured under [agents].
     pub fn built_in(agent: &str) -> bool {
-        agent == CLAUDE || agent == CODEX
+        agent == CLAUDE || agent == CODEX || agent == GEMINI
+    }
+
+    /// Whether an agent speaks ACP behind the hub's bridge (`thorn _acp`).
+    pub fn acp(&self, agent: &str) -> bool {
+        agent == GEMINI || (!Self::built_in(agent) && self.agents.get(agent).is_some_and(|a| a.acp))
+    }
+
+    /// Whether an agent's chats are on the hub's web page, behind a bridge:
+    /// Codex, or an ACP agent. A space has at most one such agent.
+    pub fn bridged(&self, agent: &str) -> bool {
+        agent == CODEX || self.acp(agent)
     }
 
     /// The file an agent reads its instructions from.
@@ -188,15 +212,26 @@ impl Config {
         match self.agents.get(agent) {
             _ if agent == CLAUDE => "CLAUDE.md".into(),
             _ if agent == CODEX => "AGENTS.md".into(),
+            _ if agent == GEMINI => "GEMINI.md".into(),
             Some(a) => a.instructions.clone(),
             None => "CLAUDE.md".into(),
         }
     }
 
     pub fn agent_names(&self) -> Vec<String> {
-        let mut v = vec![CLAUDE.to_string(), CODEX.to_string()];
+        let mut v = vec![CLAUDE.to_string(), CODEX.to_string(), GEMINI.to_string()];
         v.extend(self.agents.keys().filter(|k| !Self::built_in(k)).cloned());
         v
+    }
+}
+
+/// An agent's name to show: "Claude", "Codex", "Gemini", or its own.
+pub fn agent_title(agent: &str) -> String {
+    match agent {
+        CLAUDE => "Claude".into(),
+        CODEX => "Codex".into(),
+        GEMINI => "Gemini".into(),
+        other => other.to_string(),
     }
 }
 
@@ -270,14 +305,22 @@ mod tests {
         let c: Config = toml::from_str(
             "never_manage = [\"100.64.0.4\"]\n[inbound]\nadmin_from = [\"100.64.0.2\"]\n\
              [web]\nlisten = [\"100.64.0.10:7180\"]\n\
-             [agents.aider]\nbin = \"/usr/local/bin/aider\"\n",
+             [agents.aider]\nbin = \"/usr/local/bin/aider\"\n\
+             [agents.goose]\nbin = \"/usr/local/bin/goose\"\nargs = [\"acp\"]\nacp = true\n",
         )
         .unwrap();
         assert!(c.agent_exists("claude"));
         assert!(c.agent_exists("aider"));
         assert_eq!(c.instructions_file("aider"), "AGENTS.md");
         assert_eq!(c.instructions_file("claude"), "CLAUDE.md");
-        assert_eq!(c.agent_names(), vec!["claude", "codex", "aider"]);
+        assert_eq!(
+            c.agent_names(),
+            vec!["claude", "codex", "gemini", "aider", "goose"]
+        );
+        assert!(c.bridged("codex") && c.bridged("gemini") && c.bridged("goose"));
+        assert!(!c.bridged("aider") && !c.bridged("claude"));
+        assert!(c.acp("goose") && !c.acp("codex"));
+        assert_eq!(c.instructions_file("gemini"), "GEMINI.md");
         assert!(c.agent_exists("codex"));
         assert_eq!(c.instructions_file("codex"), "AGENTS.md");
         assert_eq!(c.web.listen[0].port(), 7180);

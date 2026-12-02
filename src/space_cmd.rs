@@ -53,6 +53,13 @@ pub fn new(o: NewSpace) -> Result<()> {
             println!("  sudo thorn login {name}{flag}");
             println!("or an OpenAI API key, read from standard input:");
             println!("  sudo thorn login {name}{flag} --api-key");
+        } else if r.agent == crate::config::GEMINI {
+            println!(
+                "\nnext: sign Gemini in (once; it starts right after), with a Google account:"
+            );
+            println!("  sudo thorn login {name}{flag}");
+            println!("or a Gemini API key, read from standard input:");
+            println!("  sudo thorn login {name}{flag} --api-key");
         } else {
             println!("\nnext: sign {} in (once; it starts right after):", r.agent);
             println!("  sudo thorn login {name}{flag}");
@@ -65,14 +72,22 @@ pub fn login(name: &str, agent: Option<&str>, api_key: bool) -> Result<()> {
     sys::require_root()?;
     let (cfg, state) = ctx::read_only()?;
     let sp = state.space(name)?.clone();
-    // An API key is Codex's.
-    let agent = agent.or(api_key.then_some(crate::config::CODEX));
+    // An API key is Codex's or Gemini's.
+    let keyed = sp
+        .agents
+        .iter()
+        .find(|r| r.agent == crate::config::CODEX || r.agent == crate::config::GEMINI)
+        .map(|r| r.agent.as_str());
+    let agent = agent.or(if api_key { keyed } else { None });
     let s = sp.pick(agent)?.clone();
     if s.agent == crate::config::CODEX {
         return codex_login(name, &s, &cfg, api_key);
     }
+    if s.agent == crate::config::GEMINI {
+        return gemini_login(name, api_key);
+    }
     if api_key {
-        bail!("only Codex signs in with an API key");
+        bail!("only Codex and Gemini sign in with an API key");
     }
     if s.agent != crate::config::CLAUDE {
         bail!(
@@ -137,6 +152,37 @@ fn codex_login(
     ops::start_after_login(name, &s.agent)?;
     println!("\nCodex of space {name} is running");
     Ok(())
+}
+
+/// Gemini: a Google account (the hub runs the sign-in; this prints its
+/// page and takes the code it gives), or an API key read from standard
+/// input.
+fn gemini_login(name: &str, api_key: bool) -> Result<()> {
+    if api_key {
+        let key = crate::seal::read_password("Gemini API key (not shown): ")?;
+        ops::login_api_key(name, &key)?;
+        println!("signed in; Gemini of space {name} is starting");
+        return Ok(());
+    }
+    let started = ops::login_start(name, Some(crate::config::GEMINI))?;
+    println!("Signing in Gemini of space {name}. Open this page on any device and sign in with Google:\n");
+    println!("{}\n", sys::for_terminal(&started.url));
+    print!("Then paste the code it shows: ");
+    std::io::Write::flush(&mut std::io::stdout())?;
+    let mut code = String::new();
+    std::io::stdin().read_line(&mut code)?;
+    if let Err(e) = ops::login_finish(name, Some(crate::config::GEMINI), code.trim()) {
+        ops::login_cancel(&sp_key(name, crate::config::GEMINI)?);
+        return Err(e);
+    }
+    println!("\nGemini of space {name} is running");
+    Ok(())
+}
+
+/// The key of a space's agent.
+fn sp_key(name: &str, agent: &str) -> Result<String> {
+    let (_, state) = ctx::read_only()?;
+    Ok(state.space(name)?.pick(Some(agent))?.key.clone())
 }
 
 pub fn rm(name: &str, purge: bool, purge_data: bool) -> Result<()> {
@@ -623,14 +669,22 @@ fn by_cli() -> String {
 
 /// A chat's whole id from its start.
 fn codex_chat(space: &str, chat: &str) -> Result<String> {
-    if crate::codex::id_ok(chat) {
+    // A whole Codex id is taken as it is (an archived chat is not listed).
+    if chat.len() == 36 && uuid::Uuid::parse_str(chat).is_ok() {
         return Ok(chat.to_string());
     }
-    let chat = chat.trim().to_ascii_lowercase();
-    let found: Vec<String> = crate::codex::chats(space)?
+    let chat = chat.trim();
+    let ids: Vec<String> = crate::codex::chats(space)?
         .into_iter()
         .map(|c| c.id)
-        .filter(|id| !chat.is_empty() && id.starts_with(&chat))
+        .collect();
+    if ids.iter().any(|id| id == chat) {
+        return Ok(chat.to_string());
+    }
+    let lower = chat.to_ascii_lowercase();
+    let found: Vec<String> = ids
+        .into_iter()
+        .filter(|id| !chat.is_empty() && (id.starts_with(chat) || id.starts_with(&lower)))
         .collect();
     match found.as_slice() {
         [one] => Ok(one.clone()),
@@ -642,7 +696,10 @@ fn codex_chat(space: &str, chat: &str) -> Result<String> {
 pub fn codex_chats(space: &str) -> Result<()> {
     let chats = crate::codex::chats(space)?;
     if chats.is_empty() {
-        println!("no chats in {space} yet: thorn codex new {space} MESSAGE");
+        println!(
+            "no chats in {space} yet: thorn {} new {space} MESSAGE",
+            crate::codex::agent(space)?
+        );
     }
     let now = crate::state::now();
     for c in chats {
@@ -705,7 +762,7 @@ pub fn codex_show(space: &str, chat: &str, turns: u32) -> Result<()> {
     }
     for a in &f.asks {
         p!(
-            "\nCodex asks ({}), number {}:\n{}\n{}",
+            "\nasks ({}), number {}:\n{}\n{}",
             a.kind,
             a.key,
             a.text,
@@ -716,8 +773,9 @@ pub fn codex_show(space: &str, chat: &str, turns: u32) -> Result<()> {
             p!("  {}: {} [{}]", q.id, q.question, opts.join(" / "));
         }
         p!(
-            "answer: sudo thorn codex answer {space} {} {} accept|session|decline|cancel",
-            &id[..8],
+            "answer: sudo thorn {} answer {space} {} {} accept|session|decline|cancel",
+            crate::codex::agent(space).unwrap_or_else(|_| "codex".into()),
+            crate::codex::short_id(&id),
             a.key
         );
     }
@@ -935,13 +993,13 @@ pub fn codex_unpair(space: &str, device: &str) -> Result<()> {
 pub fn codex_delete(space: &str, chat: &str) -> Result<()> {
     let id = codex_chat(space, chat)?;
     crate::codex::delete(space, &id, &hub_by())?;
-    println!("deleted chat {}", &id[..8]);
+    println!("deleted chat {}", crate::codex::short_id(&id));
     Ok(())
 }
 
 pub fn codex_archive(space: &str, chat: &str) -> Result<()> {
     let id = codex_chat(space, chat)?;
     crate::codex::archive(space, &id)?;
-    println!("archived chat {}", &id[..8]);
+    println!("archived chat {}", crate::codex::short_id(&id));
     Ok(())
 }

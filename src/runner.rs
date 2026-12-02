@@ -53,8 +53,14 @@ pub fn run(key: &str) -> Result<()> {
         } else {
             launch.workdir.clone().into()
         };
-        // Codex runs behind the hub's bridge, which starts it.
-        let (prog, args) = if launch.kind == LaunchKind::Codex {
+        // Codex and ACP agents run behind the hub's bridge, which starts
+        // them.
+        let (prog, args) = if matches!(launch.kind, LaunchKind::Codex | LaunchKind::Acp) {
+            let bridge = if launch.kind == LaunchKind::Codex {
+                "_codex"
+            } else {
+                "_acp"
+            };
             // Once thorn is updated, this one's file is gone ("… (deleted)"):
             // the bridge starts from the new one.
             let me = std::env::current_exe()
@@ -62,7 +68,7 @@ pub fn run(key: &str) -> Result<()> {
                 .ok()
                 .filter(|p| !p.ends_with(" (deleted)") && std::path::Path::new(p).exists())
                 .unwrap_or_else(|| "/usr/local/bin/thorn".into());
-            (me, vec!["_codex".to_string(), key.to_string()])
+            (me, vec![bridge.to_string(), key.to_string()])
         } else {
             (launch.bin.clone(), args)
         };
@@ -130,7 +136,7 @@ pub fn agent_args(launch: &Launch, resume: bool) -> Vec<String> {
             args.push("--remote-control".into());
             args.extend(remote_control_prefix(launch));
         }
-        LaunchKind::Command | LaunchKind::Codex => {}
+        LaunchKind::Command | LaunchKind::Codex | LaunchKind::Acp => {}
     }
     args.extend(launch.args.iter().cloned());
     args

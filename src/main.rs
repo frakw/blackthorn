@@ -1,5 +1,6 @@
 //! thorn: the command-line interface of blackthorn.
 
+mod acp_bridge;
 mod activity;
 mod api;
 mod apply;
@@ -342,9 +343,12 @@ enum Cmd {
     /// Claude Code on the hub, for Claude spaces: install or update it.
     #[command(subcommand)]
     Claude(ClaudeCmd),
-    /// OpenAI's Codex on the hub, for Codex spaces.
+    /// OpenAI's Codex on the hub, for Codex spaces, and their chats.
     #[command(subcommand)]
     Codex(CodexCmd),
+    /// Google's Gemini CLI on the hub, for Gemini spaces, and their chats.
+    #[command(subcommand)]
+    Gemini(GeminiCmd),
     /// SSH certificates: what machines trust, the recovery key, a new CA.
     #[command(subcommand)]
     Ca(CaCmd),
@@ -374,6 +378,8 @@ enum Cmd {
     Run { key: String },
     #[command(name = "_codex", hide = true)]
     CodexBridge { key: String },
+    #[command(name = "_acp", hide = true)]
+    AcpBridge { key: String },
     #[command(name = "_load-keys", hide = true)]
     LoadKeys { key: String },
     #[command(name = "_tick", hide = true)]
@@ -533,61 +539,10 @@ enum CodexCmd {
     /// Install or update it with OpenAI's installer (into /opt/codex).
     /// Codex spaces use the new version once restarted.
     Install,
-    /// List a Codex space's chats, latest first. CHAT below may be the
-    /// start of a chat's id.
-    Chats { space: String },
-    /// Print a chat: its messages, commands and what Codex waits on.
-    Show {
-        space: String,
-        chat: String,
-        /// How many of its latest turns.
-        #[arg(long, default_value_t = 20)]
-        turns: u32,
-    },
-    /// Start a chat with its first message.
-    New {
-        space: String,
-        text: String,
-        /// Its name (default: Codex names it).
-        #[arg(long)]
-        name: Option<String>,
-        #[command(flatten)]
-        with: CodexWith,
-    },
-    /// Send a message to a chat (while Codex works: more for what it is
-    /// doing).
-    Send {
-        space: String,
-        chat: String,
-        text: String,
-        #[command(flatten)]
-        with: CodexWith,
-    },
+    #[command(flatten)]
+    Chat(ChatCmd),
     /// The models Codex offers in a space, and their efforts.
     Models { space: String },
-    /// Stop what Codex is doing in a chat.
-    Stop { space: String, chat: String },
-    /// Answer what Codex asks (see `show` for its number): accept, session
-    /// (and the same again in this chat), decline, or cancel (and stop).
-    Answer {
-        space: String,
-        chat: String,
-        ask: u64,
-        decision: String,
-        /// For questions: ID=ANSWER, repeated.
-        #[arg(long = "answer")]
-        answers: Vec<String>,
-    },
-    /// Name a chat.
-    Rename {
-        space: String,
-        chat: String,
-        name: String,
-    },
-    /// Archive a chat: Codex keeps it, out of the list.
-    Archive { space: String, chat: String },
-    /// Delete a chat for good (here and in the Codex app).
-    Rm { space: String, chat: String },
     /// Remote Control: the space's Codex in the Codex app on your phone or
     /// computer (Settings > Connections), through OpenAI's relay. With no
     /// on or off: how it stands.
@@ -603,6 +558,78 @@ enum CodexCmd {
     Devices { space: String },
     /// Remove a paired device (its id, from `devices`).
     Unpair { space: String, device: String },
+}
+
+#[derive(Subcommand)]
+enum GeminiCmd {
+    /// Its version, and whether an install is running.
+    Status,
+    /// Install or update it: Node.js from nodejs.org and @google/gemini-cli
+    /// from npm, into /opt/gemini. Gemini spaces use the new version once
+    /// restarted.
+    Install,
+    #[command(flatten)]
+    Chat(ChatCmd),
+}
+
+/// The chats of a space whose agent works behind the hub's bridge (Codex,
+/// Gemini, an ACP agent): the same under `thorn codex` and `thorn gemini`.
+#[derive(Subcommand)]
+enum ChatCmd {
+    /// List a space's chats, latest first. CHAT below may be the start of
+    /// a chat's id.
+    Chats { space: String },
+    /// Print a chat: its messages, commands and what the agent waits on.
+    Show {
+        space: String,
+        chat: String,
+        /// How many of its latest turns.
+        #[arg(long, default_value_t = 20)]
+        turns: u32,
+    },
+    /// Start a chat with its first message.
+    New {
+        space: String,
+        text: String,
+        /// Its name (default: the agent names it).
+        #[arg(long)]
+        name: Option<String>,
+        #[command(flatten)]
+        with: CodexWith,
+    },
+    /// Send a message to a chat (Codex, while it works: more for what it is
+    /// doing).
+    Send {
+        space: String,
+        chat: String,
+        text: String,
+        #[command(flatten)]
+        with: CodexWith,
+    },
+    /// Stop what the agent is doing in a chat.
+    Stop { space: String, chat: String },
+    /// Answer what the agent asks (see `show` for its number): accept,
+    /// session (and the same again in this chat), decline, or cancel (and
+    /// stop).
+    Answer {
+        space: String,
+        chat: String,
+        ask: u64,
+        decision: String,
+        /// For questions: ID=ANSWER, repeated.
+        #[arg(long = "answer")]
+        answers: Vec<String>,
+    },
+    /// Name a chat.
+    Rename {
+        space: String,
+        chat: String,
+        name: String,
+    },
+    /// Archive a chat: kept, out of the list.
+    Archive { space: String, chat: String },
+    /// Delete a chat for good (Codex: in the Codex app too).
+    Rm { space: String, chat: String },
 }
 
 /// What goes with a message to Codex besides its text.
@@ -925,6 +952,46 @@ fn main() {
     }
 }
 
+/// The chat commands, for whichever agent of the space's is behind the
+/// hub's bridge.
+fn chat_cmd(c: ChatCmd) -> Result<()> {
+    use space_cmd as s;
+    match c {
+        ChatCmd::Chats { space } => s::codex_chats(&space),
+        ChatCmd::Show { space, chat, turns } => s::codex_show(&space, &chat, turns),
+        ChatCmd::New {
+            space,
+            text,
+            name,
+            with,
+        } => s::codex_new(
+            &space,
+            &text,
+            name.as_deref(),
+            &with.files,
+            with.model,
+            with.effort,
+        ),
+        ChatCmd::Send {
+            space,
+            chat,
+            text,
+            with,
+        } => s::codex_send(&space, &chat, &text, &with.files, with.model, with.effort),
+        ChatCmd::Stop { space, chat } => s::codex_stop(&space, &chat),
+        ChatCmd::Answer {
+            space,
+            chat,
+            ask,
+            decision,
+            answers,
+        } => s::codex_answer(&space, &chat, ask, &decision, &answers),
+        ChatCmd::Rename { space, chat, name } => s::codex_rename(&space, &chat, &name),
+        ChatCmd::Archive { space, chat } => s::codex_archive(&space, &chat),
+        ChatCmd::Rm { space, chat } => s::codex_delete(&space, &chat),
+    }
+}
+
 fn run(cli: Cli) -> Result<()> {
     use space_cmd as s;
     match cli.cmd {
@@ -1191,43 +1258,17 @@ fn run(cli: Cli) -> Result<()> {
         Cmd::Codex(c) => match c {
             CodexCmd::Status => config_cmd::codex_status(),
             CodexCmd::Install => config_cmd::codex_install(),
-            CodexCmd::Chats { space } => s::codex_chats(&space),
-            CodexCmd::Show { space, chat, turns } => s::codex_show(&space, &chat, turns),
-            CodexCmd::New {
-                space,
-                text,
-                name,
-                with,
-            } => s::codex_new(
-                &space,
-                &text,
-                name.as_deref(),
-                &with.files,
-                with.model,
-                with.effort,
-            ),
-            CodexCmd::Send {
-                space,
-                chat,
-                text,
-                with,
-            } => s::codex_send(&space, &chat, &text, &with.files, with.model, with.effort),
+            CodexCmd::Chat(c) => chat_cmd(c),
             CodexCmd::Models { space } => s::codex_models(&space),
-            CodexCmd::Stop { space, chat } => s::codex_stop(&space, &chat),
-            CodexCmd::Answer {
-                space,
-                chat,
-                ask,
-                decision,
-                answers,
-            } => s::codex_answer(&space, &chat, ask, &decision, &answers),
-            CodexCmd::Rename { space, chat, name } => s::codex_rename(&space, &chat, &name),
-            CodexCmd::Archive { space, chat } => s::codex_archive(&space, &chat),
-            CodexCmd::Rm { space, chat } => s::codex_delete(&space, &chat),
             CodexCmd::Remote { space, state } => s::codex_remote(&space, state.as_deref()),
             CodexCmd::Pair { space } => s::codex_pair(&space),
             CodexCmd::Devices { space } => s::codex_devices(&space),
             CodexCmd::Unpair { space, device } => s::codex_unpair(&space, &device),
+        },
+        Cmd::Gemini(c) => match c {
+            GeminiCmd::Status => config_cmd::gemini_status(),
+            GeminiCmd::Install => config_cmd::gemini_install(),
+            GeminiCmd::Chat(c) => chat_cmd(c),
         },
         Cmd::Tailscale(t) => match t {
             TailscaleCmd::Status => config_cmd::tailscale_status(),
@@ -1353,6 +1394,7 @@ fn run(cli: Cli) -> Result<()> {
         Cmd::Apply => init_cmd::apply_all(),
         Cmd::Run { key } => runner::run(&key),
         Cmd::CodexBridge { key } => codex_bridge::run(&key),
+        Cmd::AcpBridge { key } => acp_bridge::run(&key),
         Cmd::LoadKeys { key } => init_cmd::load_keys(&key),
         Cmd::Tick => init_cmd::tick(),
         Cmd::Certs => init_cmd::certs_tick(),
@@ -1480,6 +1522,8 @@ mod tests {
             ("host_drop_key", &["host", "drop-key"]),
             ("claude_show", &["claude", "status"]),
             ("claude_install", &["claude", "install"]),
+            ("gemini_show", &["gemini", "status"]),
+            ("gemini_install", &["gemini", "install"]),
             ("codex_show", &["codex", "status"]),
             ("codex_install", &["codex", "install"]),
             ("codex_chats", &["codex", "chats"]),

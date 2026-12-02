@@ -140,6 +140,35 @@ pub fn claude_install() -> Result<()> {
     Ok(())
 }
 
+pub fn gemini_status() -> Result<()> {
+    let v = ops::gemini_view()?;
+    match &v.version {
+        Some(ver) => println!("installed: {ver}"),
+        None => println!("not installed (sudo thorn gemini install)"),
+    }
+    if v.running {
+        println!(
+            "an install is running: journalctl -u {} -f",
+            ops::GEMINI_UNIT
+        );
+    } else if v.failed {
+        println!(
+            "the last install failed: journalctl -u {}",
+            ops::GEMINI_UNIT
+        );
+    }
+    Ok(())
+}
+
+pub fn gemini_install() -> Result<()> {
+    ops::gemini_install()?;
+    println!(
+        "installing Gemini CLI; follow it with: journalctl -u {} -f",
+        ops::GEMINI_UNIT
+    );
+    Ok(())
+}
+
 pub fn codex_status() -> Result<()> {
     let v = ops::codex_view()?;
     match &v.version {

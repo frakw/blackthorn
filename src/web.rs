@@ -570,6 +570,16 @@ fn route(
             )
             .map(|_| "installing Claude Code; this takes a minute".into()),
         ),
+        ("POST", ["gemini", "install"]) => back(
+            "/settings#gemini",
+            get::<serde_json::Value>(
+                &c,
+                Op::GeminiInstall {
+                    code: f(form, "code").into(),
+                },
+            )
+            .map(|_| "installing Gemini CLI; this takes a minute or two".into()),
+        ),
         ("POST", ["codex", "install"]) => back(
             "/settings#codex",
             get::<serde_json::Value>(
@@ -863,12 +873,17 @@ fn pop_dialog(
     )
 }
 
-/// The fields of a new chat, the same for Claude and Codex: its name, then
-/// its first message. Codex starts a chat with one; Claude's is optional,
-/// and offered only where this browser may type into chats.
+/// The fields of a new chat, the same for every agent: its name, then its
+/// first message. An agent behind the hub's bridge (Codex, Gemini) starts
+/// a chat with one; Claude's is optional, and offered only where this
+/// browser may type into chats. `agent` empty: whichever the space runs.
 fn new_chat_fields(agent: &str, message: bool) -> String {
-    let codex = agent == crate::config::CODEX;
-    let who = if codex { "Codex" } else { "Claude" };
+    let codex = agent != crate::config::CLAUDE;
+    let who = if agent.is_empty() {
+        "the agent".to_string()
+    } else {
+        crate::config::agent_title(agent)
+    };
     let mut out = format!(
         "<label>Name <input name=\"title\" maxlength=\"100\" autocomplete=\"off\" \
          placeholder=\"optional: {who} names it otherwise\"></label>"
@@ -877,9 +892,9 @@ fn new_chat_fields(agent: &str, message: bool) -> String {
         out.push_str(&format!(
             "<label>Message <textarea name=\"text\" rows=\"3\"{}></textarea></label>",
             if codex {
-                " required placeholder=\"What should Codex do?\""
+                format!(" required placeholder=\"What should {} do?\"", esc(&who))
             } else {
-                " placeholder=\"optional: what Claude should do first\""
+                " placeholder=\"optional: what Claude should do first\"".to_string()
             }
         ));
     }
@@ -1165,7 +1180,7 @@ fn reach_badge(s: &SpaceView) -> &'static str {
         } else {
             "<span class=\"badge local\">local only</span>"
         }
-    } else if s.has(crate::config::CODEX) {
+    } else if s.bridged.is_some() {
         "<span class=\"badge\">chats on the hub</span>"
     } else {
         "<span class=\"badge\">terminal</span>"
@@ -1489,6 +1504,7 @@ fn new_space_form(c: &Ctx, o: &Overview) -> String {
             let title = match a.as_str() {
                 crate::config::CLAUDE => "Claude Code options".to_string(),
                 crate::config::CODEX => "Codex options".to_string(),
+                crate::config::GEMINI => "Gemini CLI options".to_string(),
                 other => format!("{other} options"),
             };
             let only_claude = if claude {
@@ -1575,7 +1591,7 @@ fn space_page(c: &Ctx, name: &str, flash: &Flash) -> Reply {
     };
     let n = url_encode(&s.name);
     let claude = s.has(crate::config::CLAUDE);
-    let codex = s.has(crate::config::CODEX);
+    let codex = s.bridged.is_some();
     let several = s.agents.len() > 1;
     use crate::state::Level;
     let lvl = s.level.unwrap_or(Level::Owner);
@@ -1653,6 +1669,18 @@ fn space_page(c: &Ctx, name: &str, flash: &Flash) -> Reply {
                 button(c, &format!("/space/{n}/login"), "Start sign-in", "primary", &hidden),
                 csrf(c)
             ));
+        } else if a.agent == crate::config::GEMINI {
+            b.push_str(&format!(
+                "<section class=\"card attention\" id=\"login\"><h2>Sign in to Gemini</h2><p>Gemini signs in once, \
+                 either way.</p><h3>With a Google account</h3><p class=\"hint\">Start, open the Google page on any \
+                 device, sign in, then paste the code it shows.</p>{}<h3>With a Gemini API key</h3><p class=\"hint\">\
+                 From Google AI Studio; billed to its project, or within the free tier's limits. Give the space a key \
+                 of its own, so it can be revoked alone.</p><form method=\"post\" action=\"/space/{n}/login-key\" \
+                 class=\"stack\">{}<label>API key <input name=\"key\" type=\"password\" required autocomplete=\"off\" \
+                 spellcheck=\"false\"></label><div><button>Sign in with the key</button></div></form></section>",
+                button(c, &format!("/space/{n}/login"), "Start sign-in", "primary", &hidden),
+                csrf(c)
+            ));
         } else if a.agent == crate::config::CLAUDE {
             b.push_str(&format!(
                 "<section class=\"card attention\" id=\"login\"><h2>Sign in to Claude</h2><p>Claude signs in once. \
@@ -1687,7 +1715,7 @@ fn space_page(c: &Ctx, name: &str, flash: &Flash) -> Reply {
         } else {
             String::new()
         };
-        let is_codex = a.agent == crate::config::CODEX;
+        let is_codex = s.bridged.as_deref() == Some(a.agent.as_str());
         let keys: String = SPECIAL_KEYS
             .iter()
             .map(|k| {
@@ -1698,8 +1726,10 @@ fn space_page(c: &Ctx, name: &str, flash: &Flash) -> Reply {
             })
             .collect();
         let where_chats = if is_codex {
-            "Codex runs here behind the hub's bridge, which logs what happens; talk to it in the chats above."
-                .to_string()
+            format!(
+                "{} runs here behind the hub's bridge, which logs what happens; talk to it in the chats above.",
+                esc(&crate::config::agent_title(&a.agent))
+            )
         } else if a.agent != crate::config::CLAUDE {
             "The agent runs here.".to_string()
         } else if s.remote_control {
@@ -3110,7 +3140,7 @@ fn space_post(c: &Ctx, name: &str, action: &str, form: &HashMap<String, String>)
                     "Sign in",
                     &format!(
                         "<section class=\"card narrow\"><h1>Sign in {}</h1><ol class=\"steps\">\
-                         <li><a class=\"btn primary\" href=\"{}\" target=\"_blank\" rel=\"noopener noreferrer\">Open the Claude sign-in page</a></li>\
+                         <li><a class=\"btn primary\" href=\"{}\" target=\"_blank\" rel=\"noopener noreferrer\">Open the sign-in page</a></li>\
                          <li>Sign in, then copy the code it shows.</li><li><form method=\"post\" \
                          action=\"/space/{}/login-finish\" class=\"stack\">{}{agent_field}<label>Code <input name=\"code\" required \
                          autocomplete=\"off\"></label><button class=\"primary\">Finish</button></form></li></ol>{}</section>",
@@ -3144,7 +3174,7 @@ fn space_post(c: &Ctx, name: &str, action: &str, form: &HashMap<String, String>)
                     key: f(form, "key").into(),
                 },
             );
-            back(&here, r.map(|_| "signed in; Codex is starting".into()))
+            back(&here, r.map(|_| "signed in; it is starting".into()))
         }
         "login-cancel" => {
             let r = get::<serde_json::Value>(
@@ -4282,10 +4312,11 @@ fn settings_page(c: &Ctx, flash: &Flash) -> Reply {
     let ts = get::<ops::TailscaleView>(c, Op::TailscaleShow).unwrap_or_default();
     let codex = get::<ops::CodexView>(c, Op::CodexShow).unwrap_or_default();
     let claude = get::<ops::CodexView>(c, Op::ClaudeShow).unwrap_or_default();
+    let gemini = get::<ops::CodexView>(c, Op::GeminiShow).unwrap_or_default();
     let ca = ca_card(c);
     let secrets = all_secrets_card(c);
     let b = format!(
-        "<h1>Settings</h1>{}{}{}{}{}{ca}{secrets}<section class=\"card\"><h2>Network and access</h2><p class=\"hint\">Saved to \
+        "<h1>Settings</h1>{}{}{}{}{}{}{ca}{secrets}<section class=\"card\"><h2>Network and access</h2><p class=\"hint\">Saved to \
          <code>/etc/blackthorn/config.toml</code> and applied at once.{you} A change that would shut you out is \
          refused.</p>{peers_note}<form method=\"post\" action=\"/settings\" class=\"stack settings\">{}{fields}{}\
          <div><button class=\"primary\">Save</button></div></form></section>\
@@ -4302,6 +4333,7 @@ fn settings_page(c: &Ctx, flash: &Flash) -> Reply {
         update_card(c),
         claude_card(c, &claude),
         codex_card(c, &codex),
+        gemini_card(c, &gemini),
         tailscale_card(c, &ts),
         notify_card(c),
         csrf(c),
@@ -4314,6 +4346,8 @@ fn settings_page(c: &Ctx, flash: &Flash) -> Reply {
         "<meta http-equiv=\"refresh\" content=\"5;url=/settings#claude\">"
     } else if codex.running {
         "<meta http-equiv=\"refresh\" content=\"5;url=/settings#codex\">"
+    } else if gemini.running {
+        "<meta http-equiv=\"refresh\" content=\"5;url=/settings#gemini\">"
     } else if ts.busy.is_some() {
         "<meta http-equiv=\"refresh\" content=\"5;url=/settings#tailscale\">"
     } else {
@@ -4480,6 +4514,26 @@ fn claude_card(c: &Ctx, v: &ops::CodexView) -> String {
          what spaces run unless they run Codex. It is installed with Anthropic's own installer, then copied to \
          <code>/usr/local/bin/claude</code>, where spaces can run it but not change it; new Claude sessions use a \
          new version, running ones once their space restarts. Each Claude space signs in on its own.</p>{state}</section>"
+    )
+}
+
+/// Google's Gemini CLI on the hub: installed, which version; install or
+/// update.
+fn gemini_card(c: &Ctx, v: &ops::CodexView) -> String {
+    let state = install_state(
+        c,
+        v,
+        "Gemini CLI",
+        "/gemini/install",
+        ops::GEMINI_UNIT,
+        "Spaces can run Gemini once it is.",
+    );
+    format!(
+        "<section class=\"card\" id=\"gemini\"><h2>Gemini CLI</h2><p class=\"hint\">Google's coding agent. It \
+         runs behind the hub's bridge (the Agent Client Protocol), so its chats are on this web page. Installing \
+         it fetches Node.js from nodejs.org and Gemini CLI from npm into <code>/opt/gemini</code>, where spaces \
+         can run it but not change it; spaces use a new version once restarted. Each Gemini space signs in on \
+         its own, with a Google account or a Gemini API key.</p>{state}</section>"
     )
 }
 
@@ -5053,11 +5107,7 @@ fn chats_page(c: &Ctx, flash: &Flash) -> Reply {
         .iter()
         .filter(|s| s.has(crate::config::CLAUDE))
         .collect();
-    let codex: Vec<&SpaceView> = o
-        .spaces
-        .iter()
-        .filter(|s| s.has(crate::config::CODEX))
-        .collect();
+    let codex: Vec<&SpaceView> = o.spaces.iter().filter(|s| s.bridged.is_some()).collect();
     // (space, link, title, last written, dot, what it is doing)
     let mut rows: Vec<(&SpaceView, String, String, u64, &str, String)> = Vec::new();
     let mut errors = String::new();
@@ -5095,10 +5145,11 @@ fn chats_page(c: &Ctx, flash: &Flash) -> Reply {
             Err(e) => error(s, &e),
         }
     }
-    for s in codex.iter().filter(|s| {
-        s.agent(crate::config::CODEX)
-            .is_some_and(|a| a.state == "running")
-    }) {
+    for s in codex
+        .iter()
+        .filter(|s| s.bridged_agent().is_some_and(|a| a.state == "running"))
+    {
+        let who = crate::config::agent_title(s.bridged.as_deref().unwrap_or(""));
         match get::<Vec<crate::codex::Chat>>(
             c,
             Op::CodexChats {
@@ -5122,13 +5173,13 @@ fn chats_page(c: &Ctx, flash: &Flash) -> Reply {
                     ch.updated,
                     // Listed only while the space runs, so every chat
                     // here can be typed into: ready, like a running
-                    // Claude chat, unless Codex waits or failed.
+                    // Claude chat, unless the agent waits or failed.
                     match ch.state.as_str() {
                         "waiting" => "warn",
                         "error" => "bad",
                         _ => "ok",
                     },
-                    format!("Codex · {}", if label.is_empty() { "ready" } else { label }),
+                    format!("{who} · {}", if label.is_empty() { "ready" } else { label }),
                 )
             })),
             Err(e) => error(s, &e),
@@ -5151,7 +5202,7 @@ fn chats_page(c: &Ctx, flash: &Flash) -> Reply {
     };
     let (claude_opts, codex_opts) = (usable(&claude), usable(&codex));
     if claude_opts.is_empty() && codex_opts.is_empty() {
-        b.push_str("<p class=\"hint\">No space here can have chats yet: make a Claude or Codex space under <a href=\"/spaces\">Spaces</a>.</p>");
+        b.push_str("<p class=\"hint\">No space here can have chats yet: make a Claude, Codex or Gemini space under <a href=\"/spaces\">Spaces</a>.</p>");
     }
     if !claude_opts.is_empty() {
         b.push_str(&format!(
@@ -5164,14 +5215,23 @@ fn chats_page(c: &Ctx, flash: &Flash) -> Reply {
         ));
     }
     if !codex_opts.is_empty() {
+        let mut kinds: Vec<&str> = codex.iter().filter_map(|s| s.bridged.as_deref()).collect();
+        kinds.sort_unstable();
+        kinds.dedup();
+        let whos: Vec<String> = kinds
+            .iter()
+            .map(|a| crate::config::agent_title(a))
+            .collect();
+        let one = if kinds.len() == 1 { kinds[0] } else { "" };
         b.push_str(&format!(
-            "<details class=\"card add\"{}><summary>+ New Codex chat</summary><form method=\"post\" action=\"/chats\" class=\"stack\">{}\
+            "<details class=\"card add\"{}><summary>+ New {} chat</summary><form method=\"post\" action=\"/chats\" class=\"stack\">{}\
              <input type=\"hidden\" name=\"agent\" value=\"codex\">\
              <label>Space <select name=\"space\" required>{codex_opts}</select></label>{}\
              <div><button class=\"primary\">Start chat</button></div></form></details>",
             if rows.is_empty() { " open" } else { "" },
+            esc(&whos.join(" or ")),
             csrf(c),
-            new_chat_fields(crate::config::CODEX, true),
+            new_chat_fields(one, true),
         ));
     }
     b.push_str(&errors);
@@ -5224,9 +5284,9 @@ fn codex_chats_card(c: &Ctx, s: &SpaceView) -> String {
     let n = url_encode(&s.name);
     let lvl = s.level.unwrap_or(crate::state::Level::Owner);
     let can_use = lvl >= crate::state::Level::Use;
-    let running = s
-        .agent(crate::config::CODEX)
-        .is_some_and(|a| a.state == "running");
+    let agent = s.bridged.clone().unwrap_or_default();
+    let who = esc(&crate::config::agent_title(&agent));
+    let running = s.bridged_agent().is_some_and(|a| a.state == "running");
     let list = if running {
         get::<Vec<crate::codex::Chat>>(
             c,
@@ -5242,7 +5302,7 @@ fn codex_chats_card(c: &Ctx, s: &SpaceView) -> String {
         Err(e) => format!("<p class=\"t-bad\">{}</p>", esc(e)),
         Ok(v) if v.is_empty() && running => "<p>No chats yet.</p>".to_string(),
         Ok(v) if v.is_empty() => {
-            "<p class=\"hint\">Start the space to see its chats and talk to Codex.</p>".to_string()
+            format!("<p class=\"hint\">Start the space to see its chats and talk to {who}.</p>")
         }
         Ok(v) => {
             let rows: String = v
@@ -5271,7 +5331,7 @@ fn codex_chats_card(c: &Ctx, s: &SpaceView) -> String {
     let start = if !can_use || !running {
         String::new()
     } else if !c.chat {
-        unlock_form(c, &format!("/space/{n}/codex-unlock"), "a Codex")
+        unlock_form(c, &format!("/space/{n}/codex-unlock"), &format!("a {who}"))
     } else {
         let models = get::<Vec<crate::codex::Model>>(
             c,
@@ -5288,7 +5348,7 @@ fn codex_chats_card(c: &Ctx, s: &SpaceView) -> String {
             "New chat",
             &format!(
                 "{}{}<p class=\"hint\">Add files and pictures in the chat, once it has started.</p>",
-                new_chat_fields(crate::config::CODEX, true),
+                new_chat_fields(&agent, true),
                 if models.is_empty() {
                     String::new()
                 } else {
@@ -5308,10 +5368,10 @@ fn codex_chats_card(c: &Ctx, s: &SpaceView) -> String {
     format!(
         "<section class=\"card\" id=\"{}\"><div class=\"page-head\"><h2>{}</h2>{button}</div>\
          <p class=\"hint\">Each chat is a conversation of its own. \
-         Codex runs commands in the space without asking for most; when it does ask, the chat shows what and waits \
+         {who} runs commands in the space without asking for most; when it does ask, the chat shows what and waits \
          for your answer.</p>{start}{rows}</section>",
         if s.has(crate::config::CLAUDE) { "codex-chats" } else { "chats" },
-        if s.agents.len() > 1 { "Codex chats" } else { "Chats" },
+        if s.agents.len() > 1 { format!("{who} chats") } else { "Chats".to_string() },
     )
 }
 
@@ -5595,14 +5655,19 @@ fn codex_items_html(items: &[crate::codex::Item]) -> String {
 /// What Codex waits on, and whether it works, with what can be done.
 fn codex_state_html(c: &Ctx, n: &str, id: &str, feed: &crate::codex::Feed) -> String {
     let may = c.chat && may_use_level(feed.level);
+    let who = esc(if feed.who.is_empty() {
+        "Codex"
+    } else {
+        &feed.who
+    });
     let action = format!("/space/{n}/codex/{}/answer", esc(id));
     let mut out = String::new();
     for a in &feed.asks {
         let what = match a.kind.as_str() {
-            "command" => "Codex asks to run",
-            "files" => "Codex asks to change files",
-            "permissions" => "Codex asks for more access",
-            _ => "Codex asks",
+            "command" => format!("{who} asks to run"),
+            "files" => format!("{who} asks to change files"),
+            "permissions" => format!("{who} asks for more access"),
+            _ => format!("{who} asks"),
         };
         let body = match a.kind.as_str() {
             "command" => format!(
@@ -5699,7 +5764,7 @@ fn codex_state_html(c: &Ctx, n: &str, id: &str, feed: &crate::codex::Feed) -> St
     }
     match feed.state.as_str() {
         "working" => out.push_str(&format!(
-            "<div class=\"chat-state busy\"><span class=\"dot\"></span>Codex is working{}</div>",
+            "<div class=\"chat-state busy\"><span class=\"dot\"></span>{who} is working{}</div>",
             if may {
                 format!(
                     "<form method=\"post\" action=\"/space/{n}/codex/{}/stop\" class=\"inline codex-stop\">{}\
@@ -5711,7 +5776,9 @@ fn codex_state_html(c: &Ctx, n: &str, id: &str, feed: &crate::codex::Feed) -> St
                 String::new()
             }
         )),
-        "error" => out.push_str("<div class=\"chat-state\">Codex hit an error in this chat; a new message tries again.</div>"),
+        "error" => out.push_str(&format!(
+            "<div class=\"chat-state\">{who} hit an error in this chat; a new message tries again.</div>"
+        )),
         _ => {}
     }
     if !feed.notice.is_empty() && !feed.state.is_empty() {
@@ -5760,10 +5827,15 @@ fn codex_page(
     };
     let here = format!("/space/{n}/codex/{}", esc(id));
     let may = may_use_level(feed.level);
+    let who = esc(if feed.who.is_empty() {
+        "Codex"
+    } else {
+        &feed.who
+    });
     let composer = if !may {
         "<p class=\"hint\">You may read this chat; typing into it needs <b>use</b> of the space.</p>".to_string()
     } else if !c.chat {
-        unlock_form(c, &format!("{here}/unlock"), "a Codex")
+        unlock_form(c, &format!("{here}/unlock"), &format!("a {who}"))
     } else {
         let models = get::<Vec<crate::codex::Model>>(c, Op::CodexModels { name: name.into() })
             .unwrap_or_default();
@@ -5773,7 +5845,7 @@ fn codex_page(
              <div class=\"composer-row\">\
              <button type=\"button\" class=\"plus\" id=\"attach\" aria-label=\"Add files or pictures\" \
              title=\"Add files or pictures\" hidden>+</button>\
-             <textarea name=\"text\" id=\"chat-text\" rows=\"1\" placeholder=\"Message Codex\"></textarea>\
+             <textarea name=\"text\" id=\"chat-text\" rows=\"1\" placeholder=\"Message {who}\"></textarea>\
              <button class=\"primary send\">Send</button></div>\
              <div class=\"composer-foot\">{}</div>\
              <input type=\"file\" id=\"chat-file\" multiple hidden></form>",
@@ -5802,10 +5874,10 @@ fn codex_page(
         .map_or(true, |l| l >= crate::state::Level::Manage)
     {
         format!(
-            "<form method=\"post\" action=\"{here}/archive\" class=\"inline\" data-confirm=\"Archive this chat? Codex keeps it; it leaves this list.\">\
+            "<form method=\"post\" action=\"{here}/archive\" class=\"inline\" data-confirm=\"Archive this chat? It is kept; it leaves this list.\">\
              {}<button class=\"link\">Archive</button></form>\
              <form method=\"post\" action=\"{here}/delete\" class=\"inline\" data-confirm=\"Delete this chat for good? \
-             It goes from the Codex app too, and cannot be brought back.\">{}<button class=\"link danger-text\">Delete</button></form>",
+             It cannot be brought back.\">{}<button class=\"link danger-text\">Delete</button></form>",
             csrf(c),
             csrf(c)
         )

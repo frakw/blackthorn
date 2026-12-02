@@ -3,7 +3,7 @@
 //! things. Functions that change state open (and lock) the context
 //! themselves and never print; they return what happened.
 
-use crate::config::{Config, CLAUDE, CODEX};
+use crate::config::{Config, CLAUDE, CODEX, GEMINI};
 use crate::ctx::{self, Ctx};
 use crate::state::{
     now, validate_name, validate_rc_name, Access, Block, Host, Level, Mode, Os, Run, Space, State,
@@ -71,6 +71,9 @@ pub struct SpaceView {
     /// Codex: reachable from the Codex app.
     #[serde(default)]
     pub codex_remote: bool,
+    /// Its agent whose chats are on the hub (Codex, or one speaking ACP).
+    #[serde(default)]
+    pub bridged: Option<String>,
     pub rc_name: String,
     /// Its agents together: "running" when each runs, else how the first
     /// that does not stands ("stopped", "failed", "needs login", ...).
@@ -124,6 +127,11 @@ impl SpaceView {
 
     pub fn has(&self, agent: &str) -> bool {
         self.agent(agent).is_some()
+    }
+
+    /// Its agent whose chats are on the hub, if any.
+    pub fn bridged_agent(&self) -> Option<&AgentView> {
+        self.bridged.as_deref().and_then(|a| self.agent(a))
     }
 
     /// "claude", "claude and codex".
@@ -342,6 +350,11 @@ pub fn overview(with_version: bool) -> Result<Overview> {
                 mode: s.mode,
                 remote_control: s.remote_control,
                 codex_remote: s.codex_remote,
+                bridged: s
+                    .agents
+                    .iter()
+                    .find(|r| cfg.bridged(&r.agent))
+                    .map(|r| r.agent.clone()),
                 rc_name: s.rc_name.clone(),
                 state: state_str,
                 memory_mb,
@@ -608,6 +621,78 @@ fn installer_free(unit: &str, what: &str) -> Result<()> {
     }
     let _ = sys::systemctl(&["reset-failed", unit]);
     Ok(())
+}
+
+// ---------------------------------------------------------------- gemini
+
+pub const GEMINI_UNIT: &str = "blackthorn-gemini-install.service";
+/// Where Node.js and Gemini CLI go: root-owned, so spaces run them but
+/// cannot change them.
+const GEMINI_DIR: &str = "/opt/gemini";
+
+pub fn gemini_version(cfg: &Config) -> Option<String> {
+    if !cfg.gemini_bin.exists() {
+        return None;
+    }
+    sys::output("timeout", &["20", cfg.gemini_bin.to_str()?, "--version"])
+        .ok()
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+}
+
+/// Gemini CLI on the hub, for the Settings page: as for Codex.
+pub fn gemini_view() -> Result<CodexView> {
+    let (cfg, _) = ctx::read_only()?;
+    let st = sys::unit_state(GEMINI_UNIT);
+    Ok(CodexView {
+        version: gemini_version(&cfg),
+        running: matches!(st.as_str(), "active" | "activating"),
+        failed: st == "failed",
+    })
+}
+
+/// Installs or updates Gemini CLI, in its own systemd unit: the newest
+/// long-term Node.js from nodejs.org (checked against its SHASUMS256),
+/// then @google/gemini-cli from npm (without running packages' scripts),
+/// both into /opt/gemini, swapped in whole; `gemini_bin` starts it with
+/// that Node.js. Gemini spaces use the new version once restarted.
+pub fn gemini_install() -> Result<()> {
+    sys::require_root()?;
+    let (cfg, _) = ctx::read_only()?;
+    installer_free(GEMINI_UNIT, "Gemini CLI")?;
+    let bin = cfg.gemini_bin.to_str().context("gemini_bin path")?;
+    if !bin.starts_with('/') || bin.contains(|c: char| c == '\'' || c.is_whitespace()) {
+        bail!("gemini_bin must be a plain absolute path");
+    }
+    let d = GEMINI_DIR;
+    let script = format!(
+        "set -eu; umask 022; t=$(mktemp -d); trap 'rm -rf \"$t\"' EXIT; \
+         case $(uname -m) in x86_64) a=x64 ;; aarch64|arm64) a=arm64 ;; \
+           *) echo \"no Node.js for $(uname -m)\" >&2; exit 1 ;; esac; \
+         curl -fsSL --proto '=https' -o \"$t/index.json\" https://nodejs.org/dist/index.json; \
+         v=$(tr '{{' '\\n' < \"$t/index.json\" | grep '\"lts\":\"' | head -1 | \
+           sed 's/.*\"version\":\"\\(v[0-9.]*\\)\".*/\\1/'); \
+         case $v in v[0-9]*) ;; *) echo 'no long-term Node.js release found' >&2; exit 1 ;; esac; \
+         f=node-$v-linux-$a.tar.gz; echo \"Node.js $v\"; \
+         curl -fsSL --proto '=https' -o \"$t/$f\" https://nodejs.org/dist/$v/$f; \
+         curl -fsSL --proto '=https' -o \"$t/SHASUMS256.txt\" https://nodejs.org/dist/$v/SHASUMS256.txt; \
+         (cd \"$t\" && grep \" $f\\$\" SHASUMS256.txt | sha256sum -c --quiet -); \
+         mkdir -p {d}; rm -rf {d}/node.new {d}/pkg.new {d}/node.old {d}/pkg.old; \
+         mkdir {d}/node.new {d}/pkg.new; \
+         tar -xzf \"$t/$f\" -C {d}/node.new --strip-components=1 --no-same-owner; \
+         HOME=\"$t\" npm_config_cache=\"$t/npm\" PATH={d}/node.new/bin:$PATH \
+           {d}/node.new/bin/npm install --prefix {d}/pkg.new --ignore-scripts --no-audit --no-fund \
+           --omit=dev @google/gemini-cli; \
+         test -e {d}/pkg.new/node_modules/.bin/gemini; \
+         if [ -d {d}/node ]; then mv {d}/node {d}/node.old; fi; mv {d}/node.new {d}/node; \
+         if [ -d {d}/pkg ]; then mv {d}/pkg {d}/pkg.old; fi; mv {d}/pkg.new {d}/pkg; \
+         rm -rf {d}/node.old {d}/pkg.old; chown -R root:root {d}; chmod -R go+rX,go-w {d}; \
+         printf '#!/bin/sh\\n# Written by blackthorn: Gemini CLI with its own Node.js.\\n\
+PATH={d}/node/bin:$PATH exec {d}/pkg/node_modules/.bin/gemini \"$@\"\\n' > '{bin}.new'; \
+         chmod 755 '{bin}.new'; mv -Tf '{bin}.new' '{bin}'; \
+         '{bin}' --version"
+    );
+    run_installer(GEMINI_UNIT, "blackthorn: install Gemini CLI", &script)
 }
 
 // ---------------------------------------------------------------- claude
@@ -909,6 +994,10 @@ pub fn rename_in_shares(old: &str, new: &str) -> Result<()> {
 }
 
 pub fn logged_in(r: &Run) -> bool {
+    // Gemini: a Google account, or an API key.
+    if r.agent == GEMINI && r.home().join(".gemini/.env").exists() {
+        return true;
+    }
     match credentials_file(r) {
         Some(f) => f.exists(),
         None => true,
@@ -916,14 +1005,55 @@ pub fn logged_in(r: &Run) -> bool {
 }
 
 /// Where an agent keeps its sign-in, for the agents blackthorn signs in
-/// (Claude Code, Codex).
+/// (Claude Code, Codex, Gemini CLI with a Google account).
 fn credentials_file(r: &Run) -> Option<PathBuf> {
     let home = r.home();
     match r.agent.as_str() {
         CLAUDE => Some(home.join(".claude/.credentials.json")),
         CODEX => Some(home.join(".codex/auth.json")),
+        GEMINI => Some(home.join(".gemini/oauth_creds.json")),
         _ => None,
     }
+}
+
+/// Gemini CLI's sign-in methods (its settings' security.auth.selectedType).
+pub const GEMINI_GOOGLE: &str = "oauth-personal";
+pub const GEMINI_KEY: &str = "gemini-api-key";
+
+/// Writes a file in a space's home as the space's user, so a link it put
+/// there leads nowhere it may not write: `dir` (made if missing) and
+/// `name` are under its home. The file is replaced whole.
+fn write_as_space(key: &str, dir: &str, name: &str, content: &str) -> Result<()> {
+    use std::io::Write as _;
+    let home = paths::space_home(key);
+    let mut child = sys::command_as(&paths::unix_user(key), "sh")?
+        .arg("-c")
+        .arg(
+            "umask 077 && cd \"$1\" && mkdir -p \"$2\" && cd \"$2\" && rm -f \"$3.new\" && \
+             set -C && cat > \"$3.new\" && mv -f \"$3.new\" \"$3\"",
+        )
+        .arg("sh")
+        .arg(&home)
+        .arg(dir)
+        .arg(name)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .context("running sh as the space")?;
+    child
+        .stdin
+        .take()
+        .context("stdin")?
+        .write_all(content.as_bytes())?;
+    let out = child.wait_with_output()?;
+    if !out.status.success() {
+        bail!(
+            "could not write {dir}/{name}: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
+    }
+    Ok(())
 }
 
 /// The longest root is given for at a time, and how long by default.
@@ -1019,6 +1149,17 @@ pub fn space_new(o: NewSpace) -> Result<NewDone> {
     }
     for agent in &agents {
         check_agent(&ctx.cfg, agent)?;
+    }
+    let bridged: Vec<&String> = agents.iter().filter(|a| ctx.cfg.bridged(a)).collect();
+    if bridged.len() > 1 {
+        bail!(
+            "a space has one agent whose chats are on the hub; {} cannot share one",
+            bridged
+                .iter()
+                .map(|a| a.as_str())
+                .collect::<Vec<_>>()
+                .join(" and ")
+        );
     }
     if agents.len() > 1 && !o.args.is_empty() {
         bail!("extra arguments are for a space of one agent");
@@ -1185,6 +1326,12 @@ fn check_agent(cfg: &Config, agent: &str) -> Result<()> {
              sudo thorn codex install"
         );
     }
+    if agent == GEMINI && !cfg.gemini_bin.is_file() {
+        bail!(
+            "Gemini CLI is not installed on the hub yet: install it under Settings, or with \
+             sudo thorn gemini install"
+        );
+    }
     Ok(())
 }
 
@@ -1222,6 +1369,17 @@ fn make_run(agent: &str, key: &str, dir: &str) -> Result<Run> {
         sys::write_file(
             &home.join(".claude.json"),
             &render::initial_claude_json(workdir.to_str().context("workdir path")?),
+            0o600,
+            Some((ids.uid, ids.gid)),
+        )?;
+    }
+    if agent == GEMINI {
+        let dir = home.join(".gemini");
+        sys::mkdir(&dir, 0o700)?;
+        sys::chown(&dir, ids.uid, ids.gid)?;
+        sys::write_file(
+            &dir.join("settings.json"),
+            &render::gemini_settings(GEMINI_GOOGLE),
             0o600,
             Some((ids.uid, ids.gid)),
         )?;
@@ -1326,6 +1484,14 @@ pub fn agent_add(name: &str, agent: &str) -> Result<String> {
     let s = ctx.state.space(name)?.clone();
     if s.has(agent) {
         bail!("{name} runs {agent} already");
+    }
+    if ctx.cfg.bridged(agent) {
+        if let Some(r) = s.agents.iter().find(|r| ctx.cfg.bridged(&r.agent)) {
+            bail!(
+                "{name} runs {} already, whose chats are on the hub: a space has one such agent",
+                r.agent
+            );
+        }
     }
     let key = fresh_key(&ctx.state);
     let r = make_run(agent, &key, &s.rc_name)?;
@@ -2962,6 +3128,9 @@ pub fn login_start(name: &str, agent: Option<&str>) -> Result<LoginStarted> {
     if s.agent == CODEX {
         return codex_login_start(&cfg, &s);
     }
+    if s.agent == GEMINI {
+        return gemini_login_start(&cfg, &s);
+    }
     if s.agent != CLAUDE {
         bail!(
             "space {name} runs {}, which signs in on its own terminal",
@@ -3039,6 +3208,57 @@ fn login_session(s: &Run, bin: &Path, args: &[&str]) -> Result<PathBuf> {
     Ok(sock)
 }
 
+/// Gemini CLI with a Google account: its terminal interface, told there
+/// is no browser, prints a Google page to open and waits for the code that
+/// page gives; `login_finish` types it in. The settings name the Google
+/// sign-in first, so it asks for nothing else.
+fn gemini_login_start(cfg: &Config, s: &Run) -> Result<LoginStarted> {
+    if !cfg.gemini_bin.is_file() {
+        bail!("Gemini CLI is not installed on the hub (Settings, or sudo thorn gemini install)");
+    }
+    write_as_space(
+        &s.key,
+        ".gemini",
+        "settings.json",
+        &render::gemini_settings(GEMINI_GOOGLE),
+    )?;
+    login_cancel(&s.key);
+    let user = paths::unix_user(&s.key);
+    let ids = sys::lookup_user(&user).with_context(|| format!("user {user} is missing"))?;
+    let sock = paths::login_socket(&s.key);
+    let dir = sock.parent().expect("socket has a directory");
+    sys::mkdir(Path::new("/run/blackthorn-login"), 0o755)?;
+    sys::mkdir(dir, 0o700)?;
+    sys::chown(dir, ids.uid, ids.gid)?;
+    let home = paths::space_home(&s.key);
+    // Wide, so the long Google link is on one line.
+    let status = Command::new("timeout")
+        .args(["-k", "2", "30", "runuser", "-u", &user, "--", "env"])
+        .arg(format!("HOME={}", home.display()))
+        .arg("NO_BROWSER=true")
+        .arg("tmux")
+        .arg("-S")
+        .arg(&sock)
+        .args(["new-session", "-d", "-s", "main", "-x", "2000", "-y", "50"])
+        .arg(&cfg.gemini_bin)
+        .current_dir(s.workdir())
+        .status()
+        .context("starting gemini")?;
+    if !status.success() {
+        bail!("could not start gemini");
+    }
+    for _ in 0..90 {
+        std::thread::sleep(Duration::from_millis(500));
+        let screen = capture(&s.key, &sock).unwrap_or_default();
+        if let Some(url) = find_login_url(&screen) {
+            return Ok(LoginStarted { url, code: None });
+        }
+    }
+    let screen = capture(&s.key, &sock).unwrap_or_default();
+    login_cancel(&s.key);
+    bail!("gemini did not print a sign-in link:\n{}", screen.trim())
+}
+
 /// `codex login --device-auth`: it prints a page and a one-time code, and
 /// finishes by itself once the code is entered there.
 fn codex_login_start(cfg: &Config, s: &Run) -> Result<LoginStarted> {
@@ -3098,9 +3318,12 @@ pub fn find_device_code(screen: &str) -> Option<LoginStarted> {
 pub fn login_api_key(name: &str, api_key: &str) -> Result<()> {
     sys::require_root()?;
     let (cfg, state) = ctx::read_only()?;
-    let s = state.space(name)?.clone();
-    let Some(s) = s.run(CODEX).cloned() else {
-        bail!("only Codex signs in with an API key, and space {name} runs no Codex");
+    let space = state.space(name)?.clone();
+    if let Some(g) = space.run(GEMINI).cloned() {
+        return gemini_api_key(name, &g, api_key);
+    }
+    let Some(s) = space.run(CODEX).cloned() else {
+        bail!("only Codex and Gemini sign in with an API key, and space {name} runs neither");
     };
     let api_key = api_key.trim();
     if api_key.len() < 20 || api_key.len() > 512 || !api_key.chars().all(|c| c.is_ascii_graphic()) {
@@ -3137,6 +3360,31 @@ pub fn login_api_key(name: &str, api_key: &str) -> Result<()> {
         );
     }
     start_after_login(name, CODEX)?;
+    Ok(())
+}
+
+/// Signs a Gemini space in with a Gemini API key: GEMINI_API_KEY in
+/// ~/.gemini/.env (Gemini CLI reads it there), the settings naming that
+/// sign-in; then (re)starts it.
+fn gemini_api_key(name: &str, r: &Run, api_key: &str) -> Result<()> {
+    let api_key = api_key.trim();
+    if api_key.len() < 20 || api_key.len() > 512 || !api_key.chars().all(|c| c.is_ascii_graphic()) {
+        bail!("that does not look like a Gemini API key");
+    }
+    login_cancel(&r.key);
+    write_as_space(
+        &r.key,
+        ".gemini",
+        ".env",
+        &format!("GEMINI_API_KEY={api_key}\n"),
+    )?;
+    write_as_space(
+        &r.key,
+        ".gemini",
+        "settings.json",
+        &render::gemini_settings(GEMINI_KEY),
+    )?;
+    start_after_login(name, GEMINI)?;
     Ok(())
 }
 

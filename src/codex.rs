@@ -207,11 +207,24 @@ pub struct Feed {
     /// How far the account asking may go with the space (set by the API).
     #[serde(default)]
     pub level: Option<crate::state::Level>,
+    /// The agent's name to show, "Codex", "Gemini" (set by the hub).
+    #[serde(default)]
+    pub who: String,
 }
 
-/// A thread id: Codex makes UUIDs.
+/// A chat id: Codex makes UUIDs; ACP agents their own session ids, taken
+/// when they are short, plain, and safe as a file name.
 pub fn id_ok(id: &str) -> bool {
-    id.len() == 36 && uuid::Uuid::parse_str(id).is_ok()
+    (1..=100).contains(&id.len())
+        && id.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+}
+
+/// The start of a chat id, to show.
+pub fn short_id(id: &str) -> &str {
+    id.get(..8).unwrap_or(id)
 }
 
 pub fn clip(s: &str, max: usize) -> String {
@@ -502,7 +515,7 @@ fn connect(key: &str) -> Result<UnixStream> {
         )
     };
     if fd < 0 {
-        bail!("Codex is not running in this space: start the space");
+        bail!("its agent is not running in this space: start the space");
     }
     // SAFETY: fd was just opened and is not owned elsewhere.
     let f = unsafe { std::fs::File::from_raw_fd(fd) };
@@ -511,7 +524,7 @@ fn connect(key: &str) -> Result<UnixStream> {
         bail!("{} is not the space's own socket", path.display());
     }
     let stream = UnixStream::connect(format!("/proc/self/fd/{}", f.as_raw_fd()))
-        .map_err(|_| anyhow::anyhow!("Codex is not running in this space: start the space"))?;
+        .map_err(|_| anyhow::anyhow!("its agent is not running in this space: start the space"))?;
     Ok(stream)
 }
 
@@ -531,12 +544,12 @@ pub fn call(key: &str, req: Value, wait: Duration) -> Result<Value> {
     loop {
         let left = deadline.saturating_duration_since(std::time::Instant::now());
         if left.is_zero() {
-            bail!("no answer from the space's Codex bridge in time");
+            bail!("no answer from the space's bridge in time");
         }
         stream.set_read_timeout(Some(left))?;
         let n = stream
             .read(&mut buf)
-            .context("no answer from the space's Codex bridge")?;
+            .context("no answer from the space's bridge")?;
         if n == 0 {
             break;
         }
@@ -545,7 +558,7 @@ pub fn call(key: &str, req: Value, wait: Duration) -> Result<Value> {
             break;
         }
         if reply.len() as u64 > MAX_REPLY {
-            bail!("the space's Codex bridge answered too much");
+            bail!("the space's bridge answered too much");
         }
     }
     let line = reply.split(|b| *b == b'\n').next().unwrap_or_default();
@@ -563,8 +576,11 @@ pub fn call(key: &str, req: Value, wait: Duration) -> Result<Value> {
 /// waiting on an answer. Every minute, from the tick.
 pub fn tick(state: &crate::state::State) {
     let ours = env!("CARGO_PKG_VERSION");
+    let Ok((cfg, _)) = ctx::read_only() else {
+        return;
+    };
     for (name, _, r) in state.runs() {
-        if r.agent != crate::config::CODEX {
+        if !cfg.bridged(&r.agent) {
             continue;
         }
         let old = match call(&r.key, json!({"op": "version"}), Duration::from_secs(5)) {
@@ -586,31 +602,46 @@ pub fn tick(state: &crate::state::State) {
             continue;
         }
         match sys::systemctl(&["try-restart", &paths::space_unit(&r.key)]) {
-            Ok(()) => println!("codex: restarted space {name} on thorn {ours}"),
-            Err(e) => eprintln!("codex: restarting space {name}: {e:#}"),
+            Ok(()) => println!("bridge: restarted space {name} on thorn {ours}"),
+            Err(e) => eprintln!("bridge: restarting space {name}: {e:#}"),
         }
     }
 }
 
-/// The space, which must run Codex.
-/// `key` names its activity log; `run` is its Codex, whose bridge is
-/// asked.
+/// The space, which must run an agent behind a bridge (Codex, or one
+/// speaking ACP). `key` names its activity log; `run` is that agent,
+/// whose bridge is asked.
 struct Target {
     key: String,
     run: crate::state::Run,
 }
 
+impl Target {
+    /// The agent's name, to show ("Codex", "Gemini").
+    fn who(&self) -> String {
+        crate::config::agent_title(&self.run.agent)
+    }
+}
+
 fn space(name: &str) -> Result<Target> {
     sys::require_root()?;
-    let (_, state) = ctx::read_only()?;
+    let (cfg, state) = ctx::read_only()?;
     let s = state.space(name)?;
-    match s.run(crate::config::CODEX) {
+    match s.agents.iter().find(|r| cfg.bridged(&r.agent)) {
         Some(r) => Ok(Target {
             key: s.key.clone(),
             run: r.clone(),
         }),
-        None => bail!("space {name} runs {}, not Codex", s.agents_text()),
+        None => bail!(
+            "space {name} runs {}, whose chats are not on the hub",
+            s.agents_text()
+        ),
     }
+}
+
+/// The space's agent whose chats are on the hub ("codex", "gemini").
+pub fn agent(name: &str) -> Result<String> {
+    Ok(space(name)?.run.agent)
 }
 
 const QUICK: Duration = Duration::from_secs(20);
@@ -660,6 +691,7 @@ pub fn feed(name: &str, id: &str, since: u64, turns: u32) -> Result<Feed> {
         QUICK,
     )?;
     let mut f: Feed = serde_json::from_value(v)?;
+    f.who = s.who();
     if f.items.iter().any(|i| i.kind == "user") {
         let mut sent = crate::activity::sent_to(&s.key, id);
         for it in f.items.iter_mut().filter(|i| i.kind == "user") {
@@ -806,7 +838,7 @@ pub fn stop(name: &str, id: &str, by: &str) -> Result<()> {
     check_id(id)?;
     let s = space(name)?;
     call(&s.run.key, json!({"op": "stop", "id": id}), QUICK)?;
-    crate::activity::record(&s.key, id, by, "", "stopped Codex")?;
+    crate::activity::record(&s.key, id, by, "", &format!("stopped {}", s.who()))?;
     Ok(())
 }
 
@@ -837,7 +869,7 @@ pub fn answer(
         "decline" => "declined",
         _ => "declined and stopped",
     };
-    crate::activity::record(&s.key, id, by, "", &format!("Codex asked: {what}"))?;
+    crate::activity::record(&s.key, id, by, "", &format!("{} asked: {what}", s.who()))?;
     Ok(())
 }
 
@@ -872,7 +904,7 @@ pub fn delete(name: &str, id: &str, by: &str) -> Result<()> {
         "",
         by,
         "",
-        &format!("deleted Codex chat {}", &id[..8]),
+        &format!("deleted {} chat {}", s.who(), short_id(id)),
     )?;
     Ok(())
 }

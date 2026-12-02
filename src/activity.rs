@@ -99,15 +99,18 @@ fn copy_all(state: &State) -> Result<()> {
     let mut leaks = Vec::new();
     for (space_name, s, r) in state
         .runs()
-        .filter(|(_, _, r)| r.agent == CLAUDE || r.agent == CODEX)
+        .filter(|(_, _, r)| r.agent == CLAUDE || r.agent == CODEX || acp_dir(&r.key).is_dir())
     {
         let space_name = space_name.to_string();
         let codex = r.agent == CODEX;
+        let acp = !codex && r.agent != CLAUDE;
         let Ok(uid) = crate::ops::space_uid(&r.key) else {
             continue;
         };
         let files = if codex {
             codex_files(&r.key)
+        } else if acp {
+            acp_files(&r.key)
         } else {
             crate::ops::chat_files(&r.key)
         };
@@ -131,6 +134,8 @@ fn copy_all(state: &State) -> Result<()> {
                     }
                     new.extend(if codex {
                         codex_commands(&text, &chat)
+                    } else if acp {
+                        acp_commands(&text, &chat)
                     } else {
                         commands(&text, &chat)
                     });
@@ -269,6 +274,67 @@ pub fn codex_files(key: &str) -> Vec<(String, std::path::PathBuf)> {
         uid,
         &mut out,
     );
+    out
+}
+
+/// Where an ACP agent's bridge keeps its chats (see acp_bridge.rs).
+fn acp_dir(key: &str) -> std::path::PathBuf {
+    crate::acp_bridge::store(&paths::space_home(key))
+}
+
+/// An ACP space's chat files, `<id>.jsonl` in the bridge's folder, with
+/// the chat id: only the space's own files, no links followed.
+pub fn acp_files(key: &str) -> Vec<(String, std::path::PathBuf)> {
+    use std::os::unix::fs::MetadataExt;
+    let Ok(uid) = crate::ops::space_uid(key) else {
+        return Vec::new();
+    };
+    let Ok(entries) = std::fs::read_dir(acp_dir(key)) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for e in entries.flatten() {
+        let Ok(t) = e.file_type() else { continue };
+        if !t.is_file() || !e.metadata().is_ok_and(|m| m.uid() == uid) {
+            continue;
+        }
+        let p = e.path();
+        if let Some(id) = p
+            .file_name()
+            .and_then(|n| n.to_str())
+            .and_then(|n| n.strip_suffix(".jsonl"))
+            .filter(|id| crate::codex::id_ok(id))
+        {
+            out.push((id.to_string(), p));
+        }
+    }
+    out
+}
+
+/// The commands in an ACP chat file: its "command" items.
+pub fn acp_commands(text: &str, chat: &str) -> Vec<Entry> {
+    let mut out = Vec::new();
+    for line in text.lines().filter(|l| l.contains("\"command\"")) {
+        let Ok(l) = serde_json::from_str::<crate::acp_bridge::Line>(line) else {
+            continue;
+        };
+        if l.item.kind != "command" {
+            continue;
+        }
+        let mut cmd = l.item.text.trim().to_string();
+        if cmd.is_empty() {
+            continue;
+        }
+        if cmd.chars().count() > CMD_MAX {
+            cmd = cmd.chars().take(CMD_MAX).collect::<String>() + "…";
+        }
+        out.push(Entry {
+            t: l.t,
+            chat: chat.to_string(),
+            cmd,
+            ..Default::default()
+        });
+    }
     out
 }
 
@@ -572,6 +638,18 @@ mod tests {
             .map(|e| e.cmd)
             .collect();
         assert_eq!(cmds, vec!["touch approved.txt"], "once, from the event");
+    }
+
+    #[test]
+    fn finds_acp_commands() {
+        let text = concat!(
+            "{\"t\":5,\"kind\":\"user\",\"id\":\"m1\",\"text\":\"run \\\"command\\\" please\"}\n",
+            "{\"t\":6,\"kind\":\"command\",\"id\":\"c1\",\"text\":\"ssh t1 uptime\",\"status\":\"completed\"}\n",
+            "not json \"command\"\n"
+        );
+        let v = acp_commands(text, "s1");
+        assert_eq!(v.len(), 1);
+        assert_eq!((v[0].t, v[0].cmd.as_str()), (6, "ssh t1 uptime"));
     }
 
     #[test]

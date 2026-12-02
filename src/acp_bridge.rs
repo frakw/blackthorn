@@ -1,0 +1,1469 @@
+//! `thorn _acp <key>`: like `thorn _codex`, for an agent that speaks the
+//! Agent Client Protocol (ACP, version 1): Gemini CLI (`gemini --acp`), or
+//! one with `acp = true` in config.toml. It runs in the space's tmux pane,
+//! as the space user, starts the agent with its standard input and output
+//! as the connection (JSON-RPC, a message a line), and answers the hub on
+//! the same socket, with the same requests, as the Codex bridge: so the
+//! hub's chat pages, Approvals and `thorn codex`-style commands work alike.
+//!
+//! The bridge is the agent's only client, so it keeps the chats itself, in
+//! the space's home (STORE): an index, and each chat's items a line each.
+//! It offers the agent neither files nor terminals of its own: the agent
+//! uses its own tools, in the space, which is the sandbox. What the agent
+//! asks permission for waits for an answer on the hub.
+
+use crate::codex::{self, Ask, Chat, Feed, Item, With};
+use crate::paths;
+use crate::render::Launch;
+use anyhow::{bail, Context, Result};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::{Path, PathBuf};
+use std::process::{ChildStdin, Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{mpsc, Arc, Mutex};
+use std::time::Duration;
+
+/// Where the bridge keeps its chats, in the space's home.
+pub const STORE: &str = ".local/share/blackthorn-acp";
+/// The sign-in method to name to the agent (`authenticate`), written by
+/// the hub when it signs the space in.
+pub const AUTH_FILE: &str = "auth";
+/// The longest request the hub sends.
+const MAX_REQUEST: u64 = 1 << 20;
+/// What a running command or a message keeps while it grows.
+const MAX_LIVE: usize = 64 << 10;
+const MAX_TEXT: usize = 40_000;
+const MAX_OUTPUT: usize = 8_000;
+const MAX_DIFF: usize = 30_000;
+/// The largest picture sent to the agent as such (else it is named).
+const MAX_PICTURE: u64 = 8 << 20;
+const QUICK: Duration = Duration::from_secs(15);
+const SLOW: Duration = Duration::from_secs(90);
+/// A turn may go on a long time; the bridge waits.
+const TURN: Duration = Duration::from_secs(48 * 3600);
+/// ACP's "authentication required" error.
+const AUTH_REQUIRED: i64 = -32000;
+
+pub fn store(home: &Path) -> PathBuf {
+    home.join(STORE)
+}
+
+/// A chat, as the bridge keeps it.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+struct Session {
+    id: String,
+    /// What the agent called it, else the start of its first message.
+    #[serde(default)]
+    title: String,
+    /// The name given on the hub, which wins.
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    created: u64,
+    #[serde(default)]
+    updated: u64,
+    #[serde(default)]
+    archived: bool,
+}
+
+/// One line of a chat's file: when, and the item.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Line {
+    pub t: u64,
+    #[serde(flatten)]
+    pub item: Item,
+}
+
+/// A chat's turn in progress.
+#[derive(Default)]
+struct Live {
+    version: u64,
+    working: bool,
+    items: Vec<Item>,
+    /// The message or thought chunks go on with (an index in `items`).
+    open: Option<usize>,
+    /// Each tool call as the agent has told it so far.
+    tools: HashMap<String, Value>,
+    notice: String,
+}
+
+/// A request of the agent's waiting on a person.
+struct Pending {
+    key: u64,
+    rpc: Value,
+    session: String,
+    params: Value,
+}
+
+#[derive(Default)]
+struct State {
+    sessions: BTreeMap<String, Session>,
+    live: HashMap<String, Live>,
+    pending: Vec<Pending>,
+    next_ask: u64,
+    next_item: u64,
+    version: u64,
+    /// Chats the agent has open now (made, resumed or loaded since it
+    /// started).
+    open: HashSet<String>,
+    /// Chats the agent is replaying (session/load): what it says of them is
+    /// history the bridge has already.
+    replaying: HashSet<String>,
+}
+
+impl State {
+    fn live(&mut self, id: &str) -> &mut Live {
+        self.version += 1;
+        let v = self.version;
+        let l = self.live.entry(id.to_string()).or_default();
+        l.version = v;
+        l
+    }
+}
+
+#[derive(Debug)]
+struct RpcError {
+    code: i64,
+    message: String,
+}
+
+type Waiter = mpsc::Sender<std::result::Result<Value, RpcError>>;
+
+struct Bridge {
+    out: Mutex<ChildStdin>,
+    next: AtomicU64,
+    waiting: Mutex<HashMap<u64, Waiter>>,
+    state: Mutex<State>,
+    workdir: String,
+    dir: PathBuf,
+    /// What the agent can do (`agentCapabilities`).
+    caps: Mutex<Value>,
+    /// Its name, for messages ("gemini").
+    who: String,
+}
+
+impl Bridge {
+    fn write(&self, v: &Value) -> Result<()> {
+        let mut line = v.to_string();
+        line.push('\n');
+        let mut out = self.out.lock().expect("stdin lock");
+        out.write_all(line.as_bytes())?;
+        out.flush()?;
+        Ok(())
+    }
+
+    /// A request to the agent, and its result or error.
+    fn call_raw(
+        &self,
+        method: &str,
+        params: Value,
+        wait: Duration,
+    ) -> std::result::Result<Value, RpcError> {
+        let id = self.next.fetch_add(1, Ordering::SeqCst);
+        let (tx, rx) = mpsc::channel();
+        self.waiting.lock().expect("lock").insert(id, tx);
+        if let Err(e) =
+            self.write(&json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}))
+        {
+            self.waiting.lock().expect("lock").remove(&id);
+            return Err(RpcError {
+                code: 0,
+                message: format!("{e:#}"),
+            });
+        }
+        match rx.recv_timeout(wait) {
+            Ok(r) => r,
+            Err(_) => {
+                self.waiting.lock().expect("lock").remove(&id);
+                Err(RpcError {
+                    code: 0,
+                    message: format!("no answer to {method} in time"),
+                })
+            }
+        }
+    }
+
+    fn call(&self, method: &str, params: Value, wait: Duration) -> Result<Value> {
+        self.call_raw(method, params, wait)
+            .map_err(|e| anyhow::anyhow!("{}: {}", self.who, e.message))
+    }
+
+    fn notify(&self, method: &str, params: Value) -> Result<()> {
+        self.write(&json!({"jsonrpc": "2.0", "method": method, "params": params}))
+    }
+
+    fn can(&self, what: &str) -> bool {
+        let caps = self.caps.lock().expect("lock");
+        match what {
+            "load" => caps["loadSession"].as_bool().unwrap_or(false),
+            "image" => caps["promptCapabilities"]["image"]
+                .as_bool()
+                .unwrap_or(false),
+            w => !caps["sessionCapabilities"][w].is_null(),
+        }
+    }
+
+    fn file(&self, id: &str) -> PathBuf {
+        self.dir.join(format!("{id}.jsonl"))
+    }
+
+    fn save(&self, st: &State) {
+        let list: Vec<&Session> = st.sessions.values().collect();
+        let Ok(text) = serde_json::to_string_pretty(&list) else {
+            return;
+        };
+        let tmp = self.dir.join("sessions.json.new");
+        let res = std::fs::write(&tmp, text)
+            .and_then(|_| std::fs::rename(&tmp, self.dir.join("sessions.json")));
+        if let Err(e) = res {
+            log(&format!("saving the chat list: {e}"));
+        }
+    }
+
+    /// Adds lines to a chat's file.
+    fn append(&self, id: &str, lines: &[Line]) {
+        let mut text = String::new();
+        for l in lines {
+            if let Ok(s) = serde_json::to_string(l) {
+                text.push_str(&s);
+                text.push('\n');
+            }
+        }
+        let res = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(self.file(id))
+            .and_then(|mut f| f.write_all(text.as_bytes()));
+        if let Err(e) = res {
+            log(&format!("chat {}: saving: {e}", short(id)));
+        }
+    }
+}
+
+fn log(msg: &str) {
+    let now = humantime::format_rfc3339_seconds(std::time::SystemTime::now());
+    println!("{now} {msg}");
+}
+
+fn now() -> u64 {
+    crate::state::now()
+}
+
+fn short(id: &str) -> &str {
+    id.get(..8).unwrap_or(id)
+}
+
+pub fn run(key: &str) -> Result<()> {
+    let text = std::fs::read_to_string(paths::launch_file(key))?;
+    let launch: Launch = toml::from_str(&text)?;
+    let home = paths::space_home(key);
+    let workdir = if launch.workdir.is_empty() {
+        home.join("work").display().to_string()
+    } else {
+        launch.workdir.clone()
+    };
+    let dir = store(&home);
+    std::fs::create_dir_all(&dir).with_context(|| format!("making {}", dir.display()))?;
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
+    }
+    let who = Path::new(&launch.bin)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("the agent")
+        .to_string();
+    let mut cmd = Command::new(&launch.bin);
+    cmd.args(&launch.args)
+        .current_dir(&workdir)
+        .env("HOME", &home)
+        .env("SSH_AUTH_SOCK", paths::agent_socket(key))
+        .env("NO_COLOR", "1")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    {
+        use std::os::unix::process::CommandExt;
+        // SAFETY: prctl is async-signal-safe. The agent ends with the bridge.
+        unsafe {
+            cmd.pre_exec(|| {
+                libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
+                Ok(())
+            });
+        }
+    }
+    let mut child = cmd
+        .spawn()
+        .with_context(|| format!("starting {}", launch.bin))?;
+    let mut state = State::default();
+    if let Ok(text) = std::fs::read_to_string(dir.join("sessions.json")) {
+        let list: Vec<Session> = serde_json::from_str(&text).unwrap_or_default();
+        for s in list.into_iter().filter(|s| codex::id_ok(&s.id)) {
+            state.sessions.insert(s.id.clone(), s);
+        }
+    }
+    let bridge = Arc::new(Bridge {
+        out: Mutex::new(child.stdin.take().context("agent stdin")?),
+        next: AtomicU64::new(1),
+        waiting: Mutex::new(HashMap::new()),
+        state: Mutex::new(state),
+        workdir,
+        dir,
+        caps: Mutex::new(Value::Null),
+        who,
+    });
+    let stdout = child.stdout.take().context("agent stdout")?;
+    let stderr = child.stderr.take().context("agent stderr")?;
+    std::thread::spawn(move || {
+        for line in BufReader::new(stderr).lines() {
+            let Ok(line) = line else { break };
+            eprintln!("{line}");
+        }
+    });
+    {
+        let b = bridge.clone();
+        std::thread::spawn(move || {
+            read_agent(&b, stdout);
+            log(&format!("{} ended", b.who));
+            std::process::exit(1);
+        });
+    }
+    let version = env!("CARGO_PKG_VERSION");
+    let init = bridge.call(
+        "initialize",
+        json!({
+            "protocolVersion": 1,
+            "clientCapabilities": {"fs": {"readTextFile": false, "writeTextFile": false}, "terminal": false},
+            "clientInfo": {"name": "blackthorn", "title": "blackthorn", "version": version},
+        }),
+        Duration::from_secs(120),
+    )?;
+    *bridge.caps.lock().expect("lock") = init["agentCapabilities"].clone();
+    log(&format!(
+        "{} {} speaks ACP {}",
+        init["agentInfo"]["title"]
+            .as_str()
+            .or_else(|| init["agentInfo"]["name"].as_str())
+            .unwrap_or(&bridge.who),
+        init["agentInfo"]["version"].as_str().unwrap_or(""),
+        init["protocolVersion"]
+    ));
+    authenticate(&bridge);
+
+    let sock = paths::codex_socket(key);
+    let _ = std::fs::remove_file(&sock);
+    let listener =
+        UnixListener::bind(&sock).with_context(|| format!("listening on {}", sock.display()))?;
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&sock, std::fs::Permissions::from_mode(0o600))?;
+    }
+    log(&format!(
+        "{} is ready: start and continue its chats on the hub's web page (in {})",
+        bridge.who, bridge.workdir
+    ));
+    for conn in listener.incoming() {
+        let Ok(conn) = conn else { continue };
+        let b = bridge.clone();
+        std::thread::spawn(move || {
+            if let Err(e) = serve(&b, conn) {
+                log(&format!("a request failed: {e:#}"));
+            }
+        });
+    }
+    Ok(())
+}
+
+/// Names the sign-in method the hub set up, if any, to the agent.
+fn authenticate(b: &Bridge) {
+    let Ok(method) = std::fs::read_to_string(b.dir.join(AUTH_FILE)) else {
+        return;
+    };
+    let method = method.trim();
+    if method.is_empty() || method.len() > 100 {
+        return;
+    }
+    match b.call("authenticate", json!({"methodId": method}), SLOW) {
+        Ok(_) => log(&format!("signed in ({method})")),
+        Err(e) => log(&format!("signing in ({method}): {e:#}")),
+    }
+}
+
+/// What the agent says: answers, its own requests, and news.
+fn read_agent(b: &Bridge, stdout: std::process::ChildStdout) {
+    for line in BufReader::new(stdout).lines() {
+        let Ok(line) = line else { break };
+        let Ok(v) = serde_json::from_str::<Value>(&line) else {
+            continue;
+        };
+        let method = v["method"].as_str().map(str::to_string);
+        match (method, v.get("id")) {
+            (Some(m), Some(id)) => request(b, &m, id.clone(), v["params"].clone()),
+            (Some(m), None) => {
+                if m == "session/update" {
+                    update(b, &v["params"]);
+                }
+            }
+            (None, Some(id)) => {
+                let Some(id) = id.as_u64() else { continue };
+                if let Some(tx) = b.waiting.lock().expect("lock").remove(&id) {
+                    let r = if v.get("error").is_some() {
+                        Err(RpcError {
+                            code: v["error"]["code"].as_i64().unwrap_or(0),
+                            message: v["error"]["message"]
+                                .as_str()
+                                .unwrap_or("error")
+                                .to_string(),
+                        })
+                    } else {
+                        Ok(v["result"].clone())
+                    };
+                    let _ = tx.send(r);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// A request from the agent: permission waits for a person; the bridge
+/// offers nothing else (no files, no terminals).
+fn request(b: &Bridge, method: &str, rpc: Value, params: Value) {
+    if method == "session/request_permission" {
+        let session = params["sessionId"].as_str().unwrap_or("").to_string();
+        let mut st = b.state.lock().expect("lock");
+        st.next_ask += 1;
+        let key = st.next_ask;
+        st.live(&session);
+        st.pending.push(Pending {
+            key,
+            rpc,
+            session: session.clone(),
+            params,
+        });
+        drop(st);
+        log(&format!(
+            "chat {}: {} asks permission; answer on the hub",
+            short(&session),
+            b.who
+        ));
+        return;
+    }
+    let _ = b.write(&json!({"jsonrpc": "2.0", "id": rpc,
+        "error": {"code": -32601, "message": "blackthorn does not offer this"}}));
+}
+
+/// The text of a content block.
+fn text_of(c: &Value) -> String {
+    match c["type"].as_str().unwrap_or("") {
+        "text" => c["text"].as_str().unwrap_or("").to_string(),
+        "resource_link" => format!("[{}]", c["name"].as_str().unwrap_or("file")),
+        "resource" => c["resource"]["text"].as_str().unwrap_or("").to_string(),
+        "image" => "[picture]".into(),
+        _ => String::new(),
+    }
+}
+
+/// News of a chat from the agent.
+fn update(b: &Bridge, p: &Value) {
+    let id = p["sessionId"].as_str().unwrap_or("").to_string();
+    if id.is_empty() {
+        return;
+    }
+    let u = &p["update"];
+    let mut st = b.state.lock().expect("lock");
+    if st.replaying.contains(&id) {
+        return;
+    }
+    match u["sessionUpdate"].as_str().unwrap_or("") {
+        "agent_message_chunk" => {
+            let n = next_item(&mut st);
+            chunk(st.live(&id), "agent", &text_of(&u["content"]), n);
+        }
+        "agent_thought_chunk" => {
+            let n = next_item(&mut st);
+            chunk(st.live(&id), "reasoning", &text_of(&u["content"]), n);
+        }
+        "tool_call" | "tool_call_update" => {
+            let call = u["toolCallId"].as_str().unwrap_or("").to_string();
+            if call.is_empty() {
+                return;
+            }
+            let l = st.live(&id);
+            l.open = None;
+            let merged = l.tools.entry(call.clone()).or_insert_with(|| json!({}));
+            if let (Some(m), Some(fields)) = (merged.as_object_mut(), u.as_object()) {
+                for (k, v) in fields {
+                    if k != "sessionUpdate" && !v.is_null() {
+                        m.insert(k.clone(), v.clone());
+                    }
+                }
+            }
+            let it = tool_item(merged);
+            match l.items.iter_mut().find(|i| i.id == call) {
+                Some(i) => *i = it,
+                None => l.items.push(it),
+            }
+        }
+        "plan" => {
+            let l = st.live(&id);
+            l.open = None;
+            let it = plan_item(&u["entries"]);
+            match l.items.iter_mut().find(|i| i.id == "plan") {
+                Some(i) => *i = it,
+                None => l.items.push(it),
+            }
+        }
+        "session_info_update" => {
+            if let Some(t) = u["title"].as_str().filter(|t| !t.trim().is_empty()) {
+                let t = one_line(t, 100);
+                if let Some(s) = st.sessions.get_mut(&id) {
+                    s.title = t;
+                }
+                st.live(&id);
+                b.save(&st);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn next_item(st: &mut State) -> u64 {
+    st.next_item += 1;
+    st.next_item
+}
+
+/// A message or thought arriving in chunks.
+fn chunk(l: &mut Live, kind: &str, text: &str, n: u64) {
+    if text.is_empty() {
+        return;
+    }
+    if let Some(i) = l
+        .open
+        .filter(|&i| l.items.get(i).is_some_and(|x| x.kind == kind))
+    {
+        let s = &mut l.items[i].text;
+        if s.len() < MAX_LIVE * 4 {
+            s.push_str(text);
+        }
+        return;
+    }
+    l.items.push(Item {
+        kind: kind.into(),
+        id: format!("m{n}"),
+        text: text.to_string(),
+        ..Default::default()
+    });
+    l.open = Some(l.items.len() - 1);
+}
+
+fn one_line(s: &str, max: usize) -> String {
+    let first = s
+        .lines()
+        .find(|l| !l.trim().is_empty())
+        .unwrap_or("")
+        .trim();
+    let mut t: String = first.chars().take(max).collect();
+    if first.chars().count() > max {
+        t.push('…');
+    }
+    t
+}
+
+/// The end of a long output, where the outcome is.
+fn tail(s: &str, max: usize) -> String {
+    if s.len() <= max {
+        return s.to_string();
+    }
+    let mut start = s.len() - max;
+    while !s.is_char_boundary(start) {
+        start += 1;
+    }
+    format!("… ({start} characters before)\n{}", &s[start..])
+}
+
+/// A command a tool call runs, from its input: {"command": "…"} or
+/// {"command": [argv]}.
+fn command_of(input: &Value) -> Option<String> {
+    match &input["command"] {
+        Value::String(s) => Some(codex::unwrap_shell(s)),
+        v @ Value::Array(_) => crate::activity::argv_text(v),
+        _ => None,
+    }
+}
+
+/// The lines that differ between two texts, as - and + lines.
+fn diff(old: &str, new: &str) -> String {
+    let a: Vec<&str> = old.lines().collect();
+    let b: Vec<&str> = new.lines().collect();
+    let pre = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
+    let suf = a[pre..]
+        .iter()
+        .rev()
+        .zip(b[pre..].iter().rev())
+        .take_while(|(x, y)| x == y)
+        .count();
+    let mut out = String::new();
+    for l in &a[pre..a.len() - suf] {
+        out.push_str(&format!("-{l}\n"));
+    }
+    for l in &b[pre..b.len() - suf] {
+        out.push_str(&format!("+{l}\n"));
+    }
+    out
+}
+
+/// A tool call, as an item: a command, files changed, a search, or another
+/// tool.
+fn tool_item(v: &Value) -> Item {
+    let status = match v["status"].as_str().unwrap_or("pending") {
+        "completed" => "completed",
+        "failed" => "failed",
+        _ => "inProgress",
+    };
+    let title = v["title"].as_str().unwrap_or("").to_string();
+    let mut texts = Vec::new();
+    let mut files = Vec::new();
+    let mut diffs = String::new();
+    for c in v["content"].as_array().into_iter().flatten() {
+        match c["type"].as_str().unwrap_or("") {
+            "content" => {
+                let t = text_of(&c["content"]);
+                if !t.is_empty() {
+                    texts.push(t);
+                }
+            }
+            "diff" => {
+                let path = c["path"].as_str().unwrap_or("?");
+                let old = c["oldText"].as_str();
+                files.push(format!(
+                    "{} {path}",
+                    if old.is_none() { "add" } else { "update" }
+                ));
+                diffs.push_str(&format!(
+                    "--- {path}\n{}",
+                    diff(old.unwrap_or(""), c["newText"].as_str().unwrap_or(""))
+                ));
+            }
+            _ => {}
+        }
+    }
+    let output = || {
+        if !texts.is_empty() {
+            return texts.join("\n");
+        }
+        match &v["rawOutput"] {
+            Value::String(s) => s.clone(),
+            Value::Null => String::new(),
+            o => o["output"]
+                .as_str()
+                .or_else(|| o["stdout"].as_str())
+                .map(str::to_string)
+                .unwrap_or_else(|| o.to_string()),
+        }
+    };
+    let mut it = Item {
+        id: v["toolCallId"].as_str().unwrap_or("").to_string(),
+        status: status.into(),
+        ..Default::default()
+    };
+    match v["kind"].as_str().unwrap_or("other") {
+        "execute" => {
+            it.kind = "command".into();
+            it.text = codex::clip(
+                &command_of(&v["rawInput"]).unwrap_or_else(|| title.clone()),
+                MAX_OUTPUT,
+            );
+            it.detail = tail(&output(), MAX_OUTPUT);
+            it.exit = v["rawOutput"]["exitCode"]
+                .as_i64()
+                .or_else(|| v["rawOutput"]["exit_code"].as_i64());
+        }
+        "edit" | "delete" | "move" if !files.is_empty() || v["locations"].is_array() => {
+            it.kind = "files".into();
+            if files.is_empty() {
+                for l in v["locations"].as_array().into_iter().flatten() {
+                    files.push(format!("update {}", l["path"].as_str().unwrap_or("?")));
+                }
+            }
+            it.text = if files.is_empty() {
+                title
+            } else {
+                files.join("\n")
+            };
+            it.detail = codex::clip(&diffs, MAX_DIFF);
+        }
+        "search" | "fetch" => {
+            it.kind = "search".into();
+            it.text = title;
+        }
+        _ => {
+            it.kind = "tool".into();
+            it.text = title;
+            let mut d = String::new();
+            if !v["rawInput"].is_null() {
+                d.push_str(&format!("{}\n", v["rawInput"]));
+            }
+            let out = output();
+            if !out.is_empty() {
+                d.push_str(&format!("\n{out}"));
+            }
+            it.detail = codex::clip(&d, MAX_OUTPUT);
+        }
+    }
+    it
+}
+
+/// The agent's plan, as a list.
+fn plan_item(entries: &Value) -> Item {
+    let lines: Vec<String> = entries
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|e| {
+            let mark = match e["status"].as_str().unwrap_or("") {
+                "completed" => "[x]",
+                "in_progress" => "[~]",
+                _ => "[ ]",
+            };
+            format!("- {mark} {}", e["content"].as_str().unwrap_or(""))
+        })
+        .collect();
+    Item {
+        kind: "plan".into(),
+        id: "plan".into(),
+        text: codex::clip(&lines.join("\n"), MAX_TEXT),
+        ..Default::default()
+    }
+}
+
+/// One request from the hub.
+fn serve(b: &Arc<Bridge>, conn: UnixStream) -> Result<()> {
+    conn.set_read_timeout(Some(Duration::from_secs(10)))?;
+    let mut line = String::new();
+    BufReader::new((&conn).take(MAX_REQUEST)).read_line(&mut line)?;
+    let req: Value = serde_json::from_str(&line).context("not JSON")?;
+    let reply = match handle(b, &req) {
+        Ok(v) => json!({"ok": v}),
+        Err(e) => json!({"error": format!("{e:#}")}),
+    };
+    let mut out = reply.to_string();
+    out.push('\n');
+    (&conn).write_all(out.as_bytes())?;
+    Ok(())
+}
+
+fn chat_id(req: &Value) -> Result<String> {
+    let id = req["id"].as_str().unwrap_or("");
+    if !codex::id_ok(id) {
+        bail!("no such chat: {id}");
+    }
+    Ok(id.to_string())
+}
+
+fn known(b: &Bridge, id: &str) -> Result<()> {
+    if !b.state.lock().expect("lock").sessions.contains_key(id) {
+        bail!("no such chat: {id}");
+    }
+    Ok(())
+}
+
+fn handle(b: &Arc<Bridge>, req: &Value) -> Result<Value> {
+    let op = req["op"].as_str().unwrap_or("");
+    match op {
+        "list" => Ok(serde_json::to_value(list(b))?),
+        "feed" => Ok(serde_json::to_value(feed(b, req)?)?),
+        // Models are the agent's to choose (its arguments in the space).
+        "models" => Ok(json!([])),
+        "version" => Ok(json!({"version": env!("CARGO_PKG_VERSION")})),
+        "remote" => bail!("Remote Control is Codex's; {} has none", b.who),
+        "new" => {
+            let with = with_of(req);
+            let (prompt, text, files) = prompt_of(b, req, &with)?;
+            let id = new_session(b)?;
+            {
+                let mut st = b.state.lock().expect("lock");
+                let t = now();
+                st.sessions.insert(
+                    id.clone(),
+                    Session {
+                        id: id.clone(),
+                        title: one_line(&text, 80),
+                        created: t,
+                        updated: t,
+                        ..Default::default()
+                    },
+                );
+                st.open.insert(id.clone());
+                b.save(&st);
+            }
+            start_turn(b, &id, prompt, text, files)?;
+            log(&format!("chat {}: started from the hub", short(&id)));
+            Ok(json!({"id": id}))
+        }
+        "send" => {
+            let id = chat_id(req)?;
+            known(b, &id)?;
+            let with = with_of(req);
+            let (prompt, text, files) = prompt_of(b, req, &with)?;
+            open_session(b, &id)?;
+            start_turn(b, &id, prompt, text, files)?;
+            Ok(json!({}))
+        }
+        "stop" => {
+            let id = chat_id(req)?;
+            let working = b
+                .state
+                .lock()
+                .expect("lock")
+                .live
+                .get(&id)
+                .is_some_and(|l| l.working);
+            if !working {
+                bail!("{} is not working in this chat", b.who);
+            }
+            stop(b, &id)?;
+            Ok(json!({}))
+        }
+        "answer" => {
+            let id = chat_id(req)?;
+            answer(b, &id, req)?;
+            Ok(json!({}))
+        }
+        "name" => {
+            let id = chat_id(req)?;
+            let name = req["name"].as_str().unwrap_or("").trim().to_string();
+            if name.is_empty() {
+                bail!("no name");
+            }
+            let mut st = b.state.lock().expect("lock");
+            let Some(s) = st.sessions.get_mut(&id) else {
+                bail!("no such chat: {id}");
+            };
+            s.name = one_line(&name, 100);
+            st.live(&id);
+            b.save(&st);
+            Ok(json!({}))
+        }
+        "archive" => {
+            let id = chat_id(req)?;
+            known(b, &id)?;
+            if b.can("close") && b.state.lock().expect("lock").open.contains(&id) {
+                if let Err(e) = b.call("session/close", json!({"sessionId": id}), QUICK) {
+                    log(&format!("chat {}: closing: {e:#}", short(&id)));
+                }
+            }
+            let mut st = b.state.lock().expect("lock");
+            if let Some(s) = st.sessions.get_mut(&id) {
+                s.archived = true;
+            }
+            st.open.remove(&id);
+            st.live.remove(&id);
+            st.version += 1;
+            b.save(&st);
+            Ok(json!({}))
+        }
+        "delete" => {
+            let id = chat_id(req)?;
+            known(b, &id)?;
+            if b.can("delete") {
+                if let Err(e) = b.call("session/delete", json!({"sessionId": id}), QUICK) {
+                    log(&format!(
+                        "chat {}: deleting at {}: {e:#}",
+                        short(&id),
+                        b.who
+                    ));
+                }
+            }
+            let mut st = b.state.lock().expect("lock");
+            st.sessions.remove(&id);
+            st.open.remove(&id);
+            st.live.remove(&id);
+            st.pending.retain(|p| p.session != id);
+            st.version += 1;
+            b.save(&st);
+            drop(st);
+            let _ = std::fs::remove_file(b.file(&id));
+            Ok(json!({}))
+        }
+        _ => bail!("unknown request {op:?}"),
+    }
+}
+
+/// What comes with a message (see codex::With).
+fn with_of(req: &Value) -> With {
+    serde_json::from_value(req["with"].clone()).unwrap_or_default()
+}
+
+fn mime(path: &str) -> &'static str {
+    let p = path.to_ascii_lowercase();
+    if p.ends_with(".png") {
+        "image/png"
+    } else if p.ends_with(".gif") {
+        "image/gif"
+    } else if p.ends_with(".webp") {
+        "image/webp"
+    } else {
+        "image/jpeg"
+    }
+}
+
+/// A message for the agent: its text, then each file (a picture shown to
+/// the model where the agent takes pictures, else a link to it in the
+/// space); and the text and file names to keep.
+fn prompt_of(b: &Bridge, req: &Value, with: &With) -> Result<(Value, String, Vec<String>)> {
+    let text = req["text"].as_str().unwrap_or("");
+    if (text.trim().is_empty() && with.files.is_empty()) || text.len() > codex::MAX_MESSAGE {
+        bail!("nothing to send, or too much");
+    }
+    let mut prompt = Vec::new();
+    if !text.trim().is_empty() {
+        prompt.push(json!({"type": "text", "text": text}));
+    }
+    let mut names = Vec::new();
+    for f in &with.files {
+        if !codex::upload_ok(f) {
+            bail!("not a file added here: {f}");
+        }
+        let path = Path::new(&b.workdir).join(f);
+        let meta = std::fs::symlink_metadata(&path)
+            .ok()
+            .filter(|m| m.is_file())
+            .with_context(|| format!("{f} is not there any more"))?;
+        names.push(f.rsplit('/').next().unwrap_or(f).to_string());
+        if codex::is_picture(f) && b.can("image") && meta.len() <= MAX_PICTURE {
+            use base64::Engine;
+            let data = std::fs::read(&path)?;
+            prompt.push(json!({"type": "image", "mimeType": mime(f),
+                "data": base64::engine::general_purpose::STANDARD.encode(data)}));
+        } else {
+            prompt.push(json!({"type": "resource_link", "name": f,
+                "uri": format!("file://{}", path.display())}));
+        }
+    }
+    Ok((Value::Array(prompt), text.to_string(), names))
+}
+
+/// A new chat at the agent, signing in first if it asks and the hub set a
+/// way up.
+fn new_session(b: &Bridge) -> Result<String> {
+    let params = json!({"cwd": b.workdir, "mcpServers": []});
+    let r = match b.call_raw("session/new", params.clone(), SLOW) {
+        Ok(r) => r,
+        Err(e) if e.code == AUTH_REQUIRED => {
+            if !b.dir.join(AUTH_FILE).exists() {
+                bail!(
+                    "{} needs signing in: sign the space in on the hub ({})",
+                    b.who,
+                    e.message
+                );
+            }
+            authenticate(b);
+            b.call("session/new", params, SLOW)?
+        }
+        Err(e) => bail!("{}: {}", b.who, e.message),
+    };
+    let id = r["sessionId"].as_str().unwrap_or("").to_string();
+    if !codex::id_ok(&id) {
+        bail!("{} did not start a chat", b.who);
+    }
+    Ok(id)
+}
+
+/// Opens a chat made before the agent last started: resumed, or loaded
+/// (the agent replays it, which the bridge has already).
+fn open_session(b: &Bridge, id: &str) -> Result<()> {
+    if b.state.lock().expect("lock").open.contains(id) {
+        return Ok(());
+    }
+    let params = json!({"sessionId": id, "cwd": b.workdir, "mcpServers": []});
+    if b.can("resume") {
+        b.call("session/resume", params, SLOW)?;
+    } else if b.can("load") {
+        b.state
+            .lock()
+            .expect("lock")
+            .replaying
+            .insert(id.to_string());
+        let r = b.call("session/load", params, Duration::from_secs(300));
+        b.state.lock().expect("lock").replaying.remove(id);
+        r?;
+    } else {
+        bail!(
+            "{} cannot go on with a chat from before it last started: start a new chat",
+            b.who
+        );
+    }
+    b.state.lock().expect("lock").open.insert(id.to_string());
+    Ok(())
+}
+
+/// Sends a message: the agent works on it until the prompt returns, in a
+/// thread of its own; the bridge keeps what it says.
+fn start_turn(
+    b: &Arc<Bridge>,
+    id: &str,
+    prompt: Value,
+    text: String,
+    files: Vec<String>,
+) -> Result<()> {
+    let n = {
+        let mut st = b.state.lock().expect("lock");
+        if st.live.get(id).is_some_and(|l| l.working) {
+            bail!("{} is working in this chat: wait for it, or stop it", b.who);
+        }
+        let n = next_item(&mut st);
+        let l = st.live(id);
+        l.working = true;
+        l.items.clear();
+        l.tools.clear();
+        l.open = None;
+        l.notice.clear();
+        if let Some(s) = st.sessions.get_mut(id) {
+            s.updated = now();
+            if s.title.is_empty() {
+                s.title = one_line(&text, 80);
+            }
+        }
+        b.save(&st);
+        n
+    };
+    b.append(
+        id,
+        &[Line {
+            t: now(),
+            item: Item {
+                kind: "user".into(),
+                id: format!("m{n}"),
+                text: codex::clip(&text, MAX_TEXT),
+                files,
+                ..Default::default()
+            },
+        }],
+    );
+    let b2 = b.clone();
+    let id2 = id.to_string();
+    std::thread::spawn(move || {
+        let r = b2.call_raw(
+            "session/prompt",
+            json!({"sessionId": id2, "prompt": prompt}),
+            TURN,
+        );
+        finish(&b2, &id2, r);
+    });
+    Ok(())
+}
+
+/// A turn ended: what it said goes to the chat's file, with how it ended
+/// if not well.
+fn finish(b: &Bridge, id: &str, r: std::result::Result<Value, RpcError>) {
+    let mut st = b.state.lock().expect("lock");
+    let n = next_item(&mut st);
+    let Some(l) = st.live.get_mut(id) else {
+        return;
+    };
+    let mut items = std::mem::take(&mut l.items);
+    l.working = false;
+    l.open = None;
+    l.tools.clear();
+    let end = |kind: &str, text: String| Item {
+        kind: kind.into(),
+        id: format!("m{n}-end"),
+        text,
+        ..Default::default()
+    };
+    let how = match &r {
+        Ok(v) => v["stopReason"].as_str().unwrap_or("end_turn").to_string(),
+        Err(e) => {
+            items.push(end("error", codex::clip(&e.message, MAX_OUTPUT)));
+            l.notice = e.message.clone();
+            "error".into()
+        }
+    };
+    match how.as_str() {
+        "cancelled" => items.push(end("note", "stopped".into())),
+        "refusal" => items.push(end("note", format!("{} declined to go on", b.who))),
+        "max_tokens" | "max_turn_requests" => items.push(end(
+            "note",
+            format!("{} stopped: it reached its limit ({how})", b.who),
+        )),
+        _ => {}
+    }
+    // A tool call left running when the turn ended did not finish.
+    for it in &mut items {
+        if it.status == "inProgress" {
+            it.status = if how == "cancelled" {
+                "declined"
+            } else {
+                "failed"
+            }
+            .into();
+        }
+        it.text = codex::clip(&it.text, MAX_TEXT);
+    }
+    st.pending.retain(|p| p.session != id);
+    if let Some(s) = st.sessions.get_mut(id) {
+        s.updated = now();
+    }
+    st.live(id);
+    b.save(&st);
+    drop(st);
+    let t = now();
+    let lines: Vec<Line> = items.into_iter().map(|item| Line { t, item }).collect();
+    b.append(id, &lines);
+    log(&format!("chat {}: turn ended ({how})", short(id)));
+}
+
+/// Stops a turn: the agent is told, and what it waits on is cancelled.
+fn stop(b: &Bridge, id: &str) -> Result<()> {
+    let waiting: Vec<Pending> = {
+        let mut st = b.state.lock().expect("lock");
+        let (mine, rest): (Vec<Pending>, Vec<Pending>) = std::mem::take(&mut st.pending)
+            .into_iter()
+            .partition(|p| p.session == id);
+        st.pending = rest;
+        st.live(id);
+        mine
+    };
+    for p in waiting {
+        let _ = b.write(&json!({"jsonrpc": "2.0", "id": p.rpc,
+            "result": {"outcome": {"outcome": "cancelled"}}}));
+    }
+    b.notify("session/cancel", json!({"sessionId": id}))
+}
+
+/// The option of the first kind the agent offers.
+fn option_of(params: &Value, kinds: &[&str]) -> Option<String> {
+    let opts = params["options"].as_array()?;
+    kinds.iter().find_map(|k| {
+        opts.iter()
+            .find(|o| o["kind"] == *k)
+            .and_then(|o| o["optionId"].as_str().map(str::to_string))
+    })
+}
+
+/// Answers a permission request: accept (once), session (always, in this
+/// chat as the agent sees it), decline, or cancel (and stop the turn).
+fn answer(b: &Bridge, id: &str, req: &Value) -> Result<()> {
+    let key = req["ask"].as_u64().unwrap_or(0);
+    let decision = req["decision"].as_str().unwrap_or("");
+    let p = {
+        let mut st = b.state.lock().expect("lock");
+        let Some(at) = st
+            .pending
+            .iter()
+            .position(|p| p.key == key && p.session == id)
+        else {
+            bail!("{} is not waiting on that any more", b.who);
+        };
+        let p = st.pending.remove(at);
+        st.live(id);
+        p
+    };
+    let chosen = match decision {
+        "accept" => option_of(&p.params, &["allow_once", "allow_always"]),
+        "session" => option_of(&p.params, &["allow_always", "allow_once"]),
+        "decline" => option_of(&p.params, &["reject_once", "reject_always"]),
+        _ => None,
+    };
+    let outcome = match chosen {
+        Some(o) => json!({"outcome": "selected", "optionId": o}),
+        None => json!({"outcome": "cancelled"}),
+    };
+    b.write(&json!({"jsonrpc": "2.0", "id": p.rpc, "result": {"outcome": outcome}}))?;
+    if decision == "cancel" {
+        stop(b, id)?;
+    }
+    log(&format!("chat {}: answered ({decision})", short(id)));
+    Ok(())
+}
+
+fn ask_of(p: &Pending, workdir: &str) -> Ask {
+    let call = &p.params["toolCall"];
+    let title = call["title"].as_str().unwrap_or("").to_string();
+    let mut a = Ask {
+        key: p.key,
+        ..Default::default()
+    };
+    let it = tool_item(call);
+    match call["kind"].as_str().unwrap_or("") {
+        "execute" => {
+            a.kind = "command".into();
+            a.text = command_of(&call["rawInput"]).unwrap_or(title);
+            a.detail = format!("in {workdir}");
+        }
+        "edit" | "delete" | "move" => {
+            a.kind = "files".into();
+            a.text = title;
+            a.detail = if it.detail.is_empty() {
+                it.text
+            } else {
+                format!("{}\n\n{}", it.text, it.detail)
+            };
+        }
+        _ => {
+            a.kind = "permissions".into();
+            a.text = title;
+            a.detail = if call["rawInput"].is_null() {
+                String::new()
+            } else {
+                serde_json::to_string_pretty(&call["rawInput"]).unwrap_or_default()
+            };
+        }
+    }
+    a.text = codex::clip(&a.text, MAX_OUTPUT);
+    a.detail = codex::clip(&a.detail, MAX_DIFF);
+    a
+}
+
+/// What a chat is doing, for the list.
+fn state_of(st: &State, id: &str) -> String {
+    if st.pending.iter().any(|p| p.session == id) {
+        return "waiting".into();
+    }
+    match st.live.get(id) {
+        Some(l) if l.working => "working".into(),
+        Some(l) if !l.notice.is_empty() => "error".into(),
+        _ => String::new(),
+    }
+}
+
+fn title_of(s: &Session) -> String {
+    if !s.name.is_empty() {
+        s.name.clone()
+    } else {
+        s.title.clone()
+    }
+}
+
+fn list(b: &Bridge) -> Vec<Chat> {
+    let st = b.state.lock().expect("lock");
+    let mut out: Vec<Chat> = st
+        .sessions
+        .values()
+        .filter(|s| !s.archived)
+        .map(|s| Chat {
+            id: s.id.clone(),
+            title: title_of(s),
+            created: s.created,
+            updated: s.updated,
+            state: state_of(&st, &s.id),
+        })
+        .collect();
+    out.sort_by(|a, b| b.updated.cmp(&a.updated));
+    out
+}
+
+/// A chat's items in its file, a turn starting at each message sent.
+fn read_turns(path: &Path) -> Vec<Vec<Item>> {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    let mut turns: Vec<Vec<Item>> = Vec::new();
+    for line in text.lines() {
+        let Ok(l) = serde_json::from_str::<Line>(line) else {
+            continue;
+        };
+        if l.item.kind == "user" || turns.is_empty() {
+            turns.push(Vec::new());
+        }
+        if let Some(t) = turns.last_mut() {
+            t.push(l.item);
+        }
+    }
+    turns
+}
+
+fn feed(b: &Bridge, req: &Value) -> Result<Feed> {
+    let id = chat_id(req)?;
+    let since = req["since"].as_u64().unwrap_or(0);
+    let turns = usize::try_from(req["turns"].as_u64().unwrap_or(30).clamp(1, 500)).unwrap_or(30);
+    {
+        let st = b.state.lock().expect("lock");
+        if !st.sessions.contains_key(&id) {
+            bail!("no such chat: {id}");
+        }
+        let v = st.live.get(&id).map_or(0, |l| l.version);
+        if v > 0 && v == since {
+            return Ok(Feed {
+                version: v,
+                same: true,
+                ..Default::default()
+            });
+        }
+    }
+    let all = read_turns(&b.file(&id));
+    let skip = all.len().saturating_sub(turns);
+    let mut items: Vec<Item> = all[skip..].iter().flatten().cloned().collect();
+    let st = b.state.lock().expect("lock");
+    let live = st.live.get(&id);
+    if let Some(l) = live.filter(|l| l.working) {
+        items.extend(l.items.iter().cloned());
+    }
+    let session = st.sessions.get(&id).cloned().unwrap_or_default();
+    Ok(Feed {
+        version: live.map_or(0, |l| l.version),
+        same: false,
+        title: title_of(&session),
+        state: state_of(&st, &id),
+        items,
+        more: skip > 0,
+        asks: st
+            .pending
+            .iter()
+            .filter(|p| p.session == id)
+            .map(|p| ask_of(p, &b.workdir))
+            .collect(),
+        notice: live.map(|l| l.notice.clone()).unwrap_or_default(),
+        model: String::new(),
+        effort: String::new(),
+        level: None,
+        who: String::new(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chunks_join_until_something_else() {
+        let mut l = Live::default();
+        chunk(&mut l, "agent", "Hel", 1);
+        chunk(&mut l, "agent", "lo", 2);
+        chunk(&mut l, "reasoning", "hmm", 3);
+        assert_eq!(l.items.len(), 2);
+        assert_eq!(l.items[0].text, "Hello");
+        l.open = None;
+        chunk(&mut l, "agent", "again", 4);
+        assert_eq!(l.items.len(), 3);
+        assert_eq!(l.items[2].id, "m4");
+    }
+
+    #[test]
+    fn tool_calls() {
+        let c = tool_item(
+            &json!({"toolCallId": "t1", "kind": "execute", "status": "completed",
+            "title": "Run ls", "rawInput": {"command": "ls -la"},
+            "content": [{"type": "content", "content": {"type": "text", "text": "a\nb"}}]}),
+        );
+        assert_eq!(
+            (c.kind.as_str(), c.text.as_str(), c.detail.as_str()),
+            ("command", "ls -la", "a\nb")
+        );
+        assert_eq!(c.status, "completed");
+        let f = tool_item(
+            &json!({"toolCallId": "t2", "kind": "edit", "status": "in_progress",
+            "content": [{"type": "diff", "path": "/w/a.txt", "oldText": "x\ny\nz", "newText": "x\nY\nz"}]}),
+        );
+        assert_eq!(f.kind, "files");
+        assert_eq!(f.text, "update /w/a.txt");
+        assert_eq!(f.detail, "--- /w/a.txt\n-y\n+Y\n");
+        assert_eq!(f.status, "inProgress");
+        let n = tool_item(&json!({"toolCallId": "t3", "kind": "edit",
+            "content": [{"type": "diff", "path": "/w/new", "newText": "hi"}]}));
+        assert_eq!(n.text, "add /w/new");
+        let s = tool_item(&json!({"toolCallId": "t4", "kind": "fetch", "title": "example.com"}));
+        assert_eq!(
+            (s.kind.as_str(), s.text.as_str()),
+            ("search", "example.com")
+        );
+        let o = tool_item(
+            &json!({"toolCallId": "t5", "kind": "read", "title": "Read a.txt",
+            "rawInput": {"path": "a.txt"}}),
+        );
+        assert_eq!(o.kind, "tool");
+        assert!(o.detail.contains("a.txt"));
+    }
+
+    #[test]
+    fn permission_options() {
+        let p = json!({"options": [
+            {"optionId": "yes", "name": "Allow", "kind": "allow_once"},
+            {"optionId": "always", "name": "Always", "kind": "allow_always"},
+            {"optionId": "no", "name": "Reject", "kind": "reject_once"}]});
+        assert_eq!(
+            option_of(&p, &["allow_once", "allow_always"]).as_deref(),
+            Some("yes")
+        );
+        assert_eq!(
+            option_of(&p, &["allow_always", "allow_once"]).as_deref(),
+            Some("always")
+        );
+        assert_eq!(
+            option_of(&p, &["reject_once", "reject_always"]).as_deref(),
+            Some("no")
+        );
+        let only = json!({"options": [{"optionId": "ok", "name": "OK", "kind": "allow_once"}]});
+        assert_eq!(
+            option_of(&only, &["allow_always", "allow_once"]).as_deref(),
+            Some("ok")
+        );
+        assert_eq!(option_of(&only, &["reject_once", "reject_always"]), None);
+    }
+
+    #[test]
+    fn asks() {
+        let p = Pending {
+            key: 3,
+            rpc: json!(7),
+            session: "s".into(),
+            params: json!({"sessionId": "s", "toolCall": {"toolCallId": "t", "kind": "execute",
+                "title": "Run", "rawInput": {"command": "bash -lc 'rm -rf /tmp/x'"}},
+                "options": []}),
+        };
+        let a = ask_of(&p, "/w");
+        assert_eq!(
+            (a.kind.as_str(), a.text.as_str(), a.detail.as_str()),
+            ("command", "rm -rf /tmp/x", "in /w")
+        );
+        let mut st = State::default();
+        st.pending.push(p);
+        assert_eq!(state_of(&st, "s"), "waiting");
+        assert_eq!(state_of(&st, "other"), "");
+    }
+
+    #[test]
+    fn turns_from_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("s.jsonl");
+        let line = |kind: &str, text: &str| {
+            serde_json::to_string(&Line {
+                t: 1,
+                item: Item {
+                    kind: kind.into(),
+                    text: text.into(),
+                    ..Default::default()
+                },
+            })
+            .unwrap()
+        };
+        let text = [
+            line("user", "one"),
+            line("agent", "1"),
+            line("user", "two"),
+            line("command", "ls"),
+            line("agent", "2"),
+            "not json".to_string(),
+        ]
+        .join("\n");
+        std::fs::write(&path, text).unwrap();
+        let turns = read_turns(&path);
+        assert_eq!(turns.len(), 2);
+        assert_eq!(turns[1].len(), 3);
+        assert_eq!(turns[1][1].text, "ls");
+    }
+
+    #[test]
+    fn plans_and_lines() {
+        let p = plan_item(&json!([{"content": "read", "status": "completed"},
+            {"content": "write", "status": "in_progress"}, {"content": "test", "status": "pending"}]));
+        assert_eq!(p.text, "- [x] read\n- [~] write\n- [ ] test");
+        assert_eq!(one_line("\n  Fix the build \nmore", 100), "Fix the build");
+        assert_eq!(diff("a\nb", "a\nb\nc"), "+c\n");
+    }
+}

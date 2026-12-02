@@ -342,6 +342,9 @@ pub enum LaunchKind {
     /// Codex behind the hub's bridge (`thorn _codex`), its chats on the
     /// web page.
     Codex,
+    /// An agent speaking ACP behind the hub's bridge (`thorn _acp`): Gemini
+    /// CLI, or one with `acp = true` in config.toml.
+    Acp,
 }
 
 /// The launch file of one of a space's agents.
@@ -362,10 +365,20 @@ pub fn launch(name: &str, space: &Space, run: &Run, cfg: &Config) -> Launch {
             cfg.codex_bin.display().to_string(),
             Vec::new(),
         )
+    } else if run.agent == crate::config::GEMINI {
+        (
+            LaunchKind::Acp,
+            cfg.gemini_bin.display().to_string(),
+            vec!["--acp".to_string()],
+        )
     } else {
         match cfg.agents.get(&run.agent) {
             Some(a) => (
-                LaunchKind::Command,
+                if a.acp {
+                    LaunchKind::Acp
+                } else {
+                    LaunchKind::Command
+                },
                 a.bin.display().to_string(),
                 a.args.clone(),
             ),
@@ -402,6 +415,18 @@ pub fn initial_codex_config(workdir: &str) -> String {
          trust_level = \"trusted\"\n",
         json_string(workdir)
     )
+}
+
+/// ~/.gemini/settings.json for a Gemini space: no update checks (the hub
+/// updates Gemini CLI), no folder-trust question (the space is the
+/// boundary), and the sign-in it uses: "oauth-personal" (a Google
+/// account) or "gemini-api-key" (GEMINI_API_KEY in ~/.gemini/.env).
+pub fn gemini_settings(auth: &str) -> String {
+    let v = serde_json::json!({
+        "general": {"enableAutoUpdate": false, "enableAutoUpdateNotification": false},
+        "security": {"folderTrust": {"enabled": false}, "auth": {"selectedType": auth}},
+    });
+    format!("{}\n", serde_json::to_string_pretty(&v).expect("json"))
 }
 
 pub fn yes() -> bool {
