@@ -3231,15 +3231,17 @@ fn gemini_login_start(cfg: &Config, s: &Run) -> Result<LoginStarted> {
     sys::mkdir(dir, 0o700)?;
     sys::chown(dir, ids.uid, ids.gid)?;
     let home = paths::space_home(&s.key);
-    // Wide, so the long Google link is on one line.
+    // Wide, so the long Google link is on one line. The command is given
+    // as several words, which tmux runs as they are: one word it would run
+    // with the user's shell, which for a space is nologin.
     let status = Command::new("timeout")
         .args(["-k", "2", "30", "runuser", "-u", &user, "--", "env"])
         .arg(format!("HOME={}", home.display()))
-        .arg("NO_BROWSER=true")
         .arg("tmux")
         .arg("-S")
         .arg(&sock)
-        .args(["new-session", "-d", "-s", "main", "-x", "2000", "-y", "50"])
+        .args(["new-session", "-d", "-s", "main", "-x", "1000", "-y", "50"])
+        .args(["/usr/bin/env", "NO_BROWSER=true"])
         .arg(&cfg.gemini_bin)
         .current_dir(s.workdir())
         .status()
