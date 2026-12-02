@@ -112,6 +112,14 @@ pub enum Op {
         #[serde(default)]
         before: Option<u64>,
     },
+    /// A chat, whole, to export: Claude's, or (bridged) Codex's or an ACP
+    /// agent's.
+    ChatExport {
+        name: String,
+        id: String,
+        #[serde(default)]
+        bridged: bool,
+    },
     /// The slash commands a space's chats know.
     ChatCommands {
         name: String,
@@ -580,6 +588,7 @@ impl Op {
                 | Op::SessionList
                 | Op::AccountNames
                 | Op::ChatFeed { .. }
+                | Op::ChatExport { .. }
                 | Op::ChatCommands { .. }
                 | Op::CodexChats { .. }
                 | Op::CodexFeed { .. }
@@ -609,7 +618,11 @@ impl Op {
     /// What the journal keeps: changes and logins. Reads (pages polling
     /// screens, feeds and lists) only when they fail.
     fn worth_logging(&self) -> bool {
-        self.changes_state() || matches!(self, Op::Login { .. } | Op::PasskeyLogin { .. })
+        self.changes_state()
+            || matches!(
+                self,
+                Op::Login { .. } | Op::PasskeyLogin { .. } | Op::ChatExport { .. }
+            )
     }
 
     /// Typing into a chat needs this browser's chat unlock.
@@ -1036,6 +1049,7 @@ fn dispatch(req: Request, server: &Mutex<Server>) -> Out {
     let shows_chats = matches!(
         req.op,
         Op::ChatFeed { .. }
+            | Op::ChatExport { .. }
             | Op::CodexFeed { .. }
             | Op::SpaceScreen { .. }
             | Op::Activity { .. }
@@ -1126,6 +1140,7 @@ fn need(op: &Op) -> Need {
         Op::SecretList { name } => one(name, View),
         Op::SecretSet { name, .. } | Op::SecretRm { name, .. } => one(name, Manage),
         Op::ChatFeed { name, .. }
+        | Op::ChatExport { name, .. }
         | Op::ChatCommands { name }
         | Op::SpaceScreen { name, .. }
         | Op::ChatList { name }
@@ -1671,6 +1686,11 @@ fn run_op(
             json(crate::asks::decide(&id, approve, user, &reason)?)
         }
         Op::ChatCommands { name } => json(crate::chat::commands(&name)?),
+        Op::ChatExport { name, id, bridged } => json(if bridged {
+            crate::export::bridged(&name, &id)?
+        } else {
+            crate::export::claude(&name, &id)?
+        }),
         Op::CodexChats { name } => json(crate::codex::chats(&name)?),
         Op::CodexFeed {
             name,

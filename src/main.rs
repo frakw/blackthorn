@@ -14,6 +14,7 @@ mod codex_bridge;
 mod config;
 mod config_cmd;
 mod ctx;
+mod export;
 mod firewall;
 mod harden;
 mod highlight;
@@ -523,6 +524,24 @@ enum ChatCmd {
     },
     /// Go back to an earlier chat, the same way.
     Open { space: String, id: String },
+    /// Export a chat to one file (or print it): md (Markdown), html, json
+    /// (all of it), openai (the messages, in OpenAI's chat format).
+    Export {
+        space: String,
+        id: String,
+        #[command(flatten)]
+        to: ExportTo,
+    },
+}
+
+/// Where an exported chat goes, and as what.
+#[derive(clap::Args)]
+struct ExportTo {
+    #[arg(long, short = 'f', default_value = "md", value_parser = ["md", "html", "json", "openai"])]
+    format: String,
+    /// The file to write (default: print it).
+    #[arg(long, short = 'o')]
+    output: Option<std::path::PathBuf>,
 }
 
 #[derive(Subcommand)]
@@ -641,6 +660,14 @@ enum BridgeChatCmd {
     Archive { space: String, chat: String },
     /// Delete a chat for good (Codex: in the Codex app too).
     Rm { space: String, chat: String },
+    /// Export a chat to one file (or print it): md (Markdown), html, json
+    /// (all of it), openai (the messages, in OpenAI's chat format).
+    Export {
+        space: String,
+        chat: String,
+        #[command(flatten)]
+        to: ExportTo,
+    },
 }
 
 /// What goes with a message to Codex besides its text.
@@ -1000,6 +1027,9 @@ fn chat_cmd(c: BridgeChatCmd) -> Result<()> {
         BridgeChatCmd::Rename { space, chat, name } => s::codex_rename(&space, &chat, &name),
         BridgeChatCmd::Archive { space, chat } => s::codex_archive(&space, &chat),
         BridgeChatCmd::Rm { space, chat } => s::codex_delete(&space, &chat),
+        BridgeChatCmd::Export { space, chat, to } => {
+            s::chat_export(&space, &chat, true, &to.format, to.output.as_deref())
+        }
     }
 }
 
@@ -1129,6 +1159,9 @@ fn run(cli: Cli) -> Result<()> {
                 message,
             } => s::chat_new(&space, name.as_deref(), message.as_deref()),
             ChatCmd::Open { space, id } => s::chat_open(&space, Some(&id), None),
+            ChatCmd::Export { space, id, to } => {
+                s::chat_export(&space, &id, false, &to.format, to.output.as_deref())
+            }
         },
         Cmd::Export {
             file,
@@ -1501,6 +1534,7 @@ mod tests {
             ("chat_rm", &["chat", "rm"]),
             ("chat_stop", &["chat", "stop"]),
             ("chat_send", &["chat", "send"]),
+            ("chat_export", &["chat", "export"]),
             ("space_share", &["share"]),
             ("space_owner", &["owner"]),
             ("space_remote", &["remote"]),

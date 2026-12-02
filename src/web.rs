@@ -150,6 +150,8 @@ enum Reply {
     Svg(String),
     Asset(&'static str, &'static str),
     Redirect(String, Option<String>),
+    /// A file to save: its type, name and contents.
+    Download(&'static str, String, String),
 }
 
 fn handle(req: http::Request) -> http::Response {
@@ -203,6 +205,15 @@ fn handle(req: http::Request) -> http::Response {
         Reply::Asset(kind, body) => {
             add("Content-Type", kind);
             (200, body.as_bytes().to_vec())
+        }
+        Reply::Download(kind, name, body) => {
+            add("Content-Type", kind);
+            // The name is plain ASCII (export::file_name).
+            add(
+                "Content-Disposition",
+                &format!("attachment; filename=\"{}\"", name.replace(['"', '\\'], "")),
+            );
+            (200, body.into_bytes())
         }
         Reply::Redirect(to, set_cookie) => {
             add("Location", &to);
@@ -492,6 +503,8 @@ fn route(
         ("POST", ["space", _, action]) => space_post(&c, &name, action, form),
         ("GET", ["space", _, "chat", id]) => chat_page(&c, &name, id, &flash),
         ("GET", ["space", _, "chat", id, "feed"]) => chat_feed(&c, &name, id, query),
+        ("GET", ["space", _, "chat", id, "export"]) => chat_export(&c, &name, id, false, query),
+        ("GET", ["space", _, "codex", id, "export"]) => chat_export(&c, &name, id, true, query),
         ("POST", ["space", _, "chat", id, action]) => chat_post(&c, &name, id, action, form),
         ("GET", ["space", _, "codex", id]) => codex_page(&c, &name, id, query, &flash),
         ("GET", ["space", _, "codex", id, "feed"]) => codex_feed(&c, &name, id, query),
@@ -2452,13 +2465,14 @@ fn chat_page(c: &Ctx, name: &str, id: &str, flash: &Flash) -> Reply {
     let body = format!(
         "<div class=\"chat-page\" data-feed=\"/space/{n}/chat/{id}/feed\" data-offset=\"{}\" data-csrf=\"{}\">\
          <div class=\"page-head\"><div><p class=\"crumbs\"><a href=\"/space/{n}#chats\">← {}</a></p>\
-         <h1 class=\"chat-h\">{}</h1></div><code class=\"hint\">{}</code></div>\
+         <h1 class=\"chat-h\">{}</h1></div><div class=\"buttons\">{}<code class=\"hint\">{}</code></div></div>\
          <div class=\"chat-log\" id=\"chat-log\" aria-live=\"polite\">{}{}</div>\
          <div id=\"chat-state\">{}</div>{composer}</div>",
         feed.offset,
         esc(&c.csrf),
         esc(name),
         esc(if feed.title.is_empty() { "Chat" } else { feed.title.as_str() }),
+        export_pop(&format!("/space/{n}/chat/{id}")),
         esc(&id[..8.min(id.len())]),
         if feed.cut {
             format!(
@@ -2485,6 +2499,66 @@ fn chat_page(c: &Ctx, name: &str, id: &str, flash: &Flash) -> Reply {
             flash,
         ),
     )
+}
+
+/// A button that pops up the export formats; the file comes from `here`/export.
+fn export_pop(here: &str) -> String {
+    let options: String = crate::export::FORMATS
+        .iter()
+        .enumerate()
+        .map(|(i, f)| {
+            format!(
+                "<label class=\"check\"><input type=\"radio\" name=\"format\" value=\"{}\"{}> {}</label>",
+                f.0,
+                if i == 0 { " checked" } else { "" },
+                esc(f.1)
+            )
+        })
+        .collect();
+    format!(
+        "<details class=\"pop\"><summary class=\"btn\">Export</summary>\
+         <form method=\"get\" action=\"{}/export\" class=\"stack pop-body\" role=\"dialog\" aria-label=\"Export\">\
+         <h2>Export this chat</h2><p class=\"hint\">The whole chat as one file. Secrets the hub knows are masked.</p>\
+         {options}<div class=\"buttons\"><button class=\"primary\">Download</button>\
+         <button type=\"button\" class=\"link\" data-close hidden>Cancel</button></div></form></details>",
+        esc(here)
+    )
+}
+
+fn chat_export(
+    c: &Ctx,
+    name: &str,
+    id: &str,
+    bridged: bool,
+    query: &HashMap<String, String>,
+) -> Reply {
+    let ok = if bridged {
+        crate::codex::id_ok(id)
+    } else {
+        chat_id_ok(id)
+    };
+    let format = query.get("format").map_or("md", |f| f.as_str());
+    let Ok((_, _, kind, _)) = crate::export::format(format) else {
+        return Reply::Text("no such format".into());
+    };
+    if !ok {
+        return Reply::Text("no such chat".into());
+    }
+    let t = match get::<crate::export::Transcript>(
+        c,
+        Op::ChatExport {
+            name: name.into(),
+            id: id.into(),
+            bridged,
+        },
+    ) {
+        Ok(t) => t,
+        Err(e) => return Reply::Text(e),
+    };
+    match crate::export::render(&t, format) {
+        Ok(body) => Reply::Download(kind, crate::export::file_name(&t, format), body),
+        Err(e) => Reply::Text(format!("{e:#}")),
+    }
 }
 
 fn chat_feed(c: &Ctx, name: &str, id: &str, query: &HashMap<String, String>) -> Reply {
@@ -5865,6 +5939,7 @@ fn codex_page(
             codex_model_picker(&models, &feed.model, &feed.effort, true),
         )
     };
+    let export = export_pop(&here);
     let rename = if may {
         pop_dialog(
             c,
@@ -5907,7 +5982,7 @@ fn codex_page(
     let body = format!(
         "<div class=\"codex-page\" data-feed=\"{here}/feed?turns={turns}\" data-version=\"{}\" data-csrf=\"{}\">\
          <div class=\"page-head\"><div><p class=\"crumbs\"><a href=\"/space/{n}#chats\">← {}</a></p>\
-         <h1 class=\"chat-h\" id=\"chat-title\">{}</h1></div><div class=\"buttons\">{rename}{archive}<code class=\"hint\">{}</code></div></div>\
+         <h1 class=\"chat-h\" id=\"chat-title\">{}</h1></div><div class=\"buttons\">{rename}{archive}{export}<code class=\"hint\">{}</code></div></div>\
          {older}<div class=\"chat-log\" id=\"chat-log\" aria-live=\"polite\">{}</div>\
          <div id=\"chat-state\">{}</div>{composer}</div>",
         feed.version,

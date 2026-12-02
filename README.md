@@ -322,6 +322,7 @@ restores the old settings at any time.
 | `thorn share SPACE ACCOUNT view\|use\|manage\|none` / `thorn owner SPACE ACCOUNT` | Share a space; give it away |
 | `thorn chat ls SPACE` / `chat new SPACE [--name N]` / `chat send SPACE ID TEXT` / `chat stop SPACE ID` / `chat rm SPACE ID` | A space's Claude chats |
 | `thorn chat new SPACE [--name N]` / `chat open SPACE ID` | Start a new chat, or go back to one |
+| `thorn chat export SPACE ID [-f md\|html\|json\|openai] [-o FILE]` | Export a chat to one file (`thorn codex export` / `thorn antigravity export` for theirs) |
 | `thorn claude remote SPACE [on\|off]` | Claude's Remote Control (the Claude app, claude.ai/code): how it stands; on, or off: one local conversation, only from the hub (`thorn remote SPACE on\|off` does the same) |
 | `thorn rm SPACE [--purge] [--purge-data]` | Delete; files are archived unless `--purge`; its folder on the machine stays unless `--purge-data` |
 | `thorn host add NAME USER@IP [--port P]` | Register a machine and create its key |
@@ -737,6 +738,23 @@ Typing works for chats the hub runs: those started or continued from the
 hub, and a one-chat space's chat. A chat started in the Claude app can be
 read along; end it there and continue it from the hub to type. `thorn chat
 send SPACE ID TEXT` does the same from the hub.
+
+**Export** (on a chat's page, any agent's) saves the whole chat as one
+file, with the hub's secrets masked:
+
+- **Markdown**: what was said, and each tool used with what it gave back.
+- **HTML**: one page to keep or send, readable offline, light or dark.
+- **JSON**: all of it in blackthorn's shape (`blackthorn.chat/1`: the
+  space, agent, model, and each message with its role, the tool, its input
+  and output, who sent it from the hub).
+- **Chat messages (OpenAI format)**: `{"messages": [{"role", "content"}]}`,
+  only what you and the agent said: the form most AI tools import, and
+  fine-tuning data.
+
+From the hub: `sudo thorn chat export SPACE ID [-f md|html|json|openai]
+[-o FILE]` for Claude, `sudo thorn codex export` (or `thorn antigravity
+export`) for the others. A Claude chat longer than 64 MB, or a bridged
+chat older than its 500 latest turns, loses its start (the file says so).
 
 ### Sharing spaces
 

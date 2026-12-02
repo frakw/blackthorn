@@ -103,7 +103,7 @@ pub const MODELS: &[&str] = &["opus", "sonnet", "haiku", "fable"];
 pub const EFFORTS: &[&str] = &["low", "medium", "high", "xhigh", "max", "auto"];
 
 /// The model of the latest answer in transcript lines.
-fn last_model(text: &str) -> String {
+pub fn last_model(text: &str) -> String {
     text.lines()
         .rev()
         .filter(|l| l.contains("\"assistant\""))
@@ -224,7 +224,7 @@ pub fn feed(name: &str, id: &str, from: Option<u64>, before: Option<u64>) -> Res
 
 /// Marks the messages sent from the hub with who sent them, matching
 /// them in order with what the space's log recorded.
-fn senders(items: &mut [Item], key: &str, id: &str) {
+pub fn senders(items: &mut [Item], key: &str, id: &str) {
     if !items.iter().any(|i| i.kind == "user") {
         return;
     }

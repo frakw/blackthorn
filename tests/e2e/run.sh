@@ -274,6 +274,17 @@ hub runuser -u "bt-$k1" -- sh -c "mkdir -p '$dir' && echo '{\"type\":\"user\",\"
 hub runuser -u "bt-$k1" -- ln -s /etc/shadow "$dir/5b2e1d3f-1111-4222-8333-444455556666.jsonl"
 thorn chat ls t1-claude | grep -q "check the disks" && ok "thorn chat ls names a chat by its first message" || fail "chat ls"
 thorn chat ls t1-claude | grep -q "5b2e1d3f" && fail "chat ls followed a planted link" || ok "chat ls skips links the space user planted"
+say "exporting a chat"
+hub runuser -u "bt-$k1" -- sh -c "echo '{\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"model\":\"claude-fable-5-2\",\"content\":[{\"type\":\"text\",\"text\":\"Disks are **fine**\"},{\"type\":\"tool_use\",\"id\":\"tu1\",\"name\":\"Bash\",\"input\":{\"command\":\"df -h\"}}]}}' >> '$dir/$cid.jsonl'"
+hub runuser -u "bt-$k1" -- sh -c "echo '{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"tu1\",\"content\":\"/dev/sda1 42%\"}]}}' >> '$dir/$cid.jsonl'"
+md=$(thorn chat export t1-claude 4a1f 2>&1)
+echo "$md" | grep -q "^# check the disks" && echo "$md" | grep -q "^## Claude" && echo "$md" | grep -q "Disks are \*\*fine\*\*" && echo "$md" | grep -q "^/dev/sda1 42%" && ok "thorn chat export writes Markdown, with what the tools gave back" || fail "chat export md: $md"
+oa=$(thorn chat export t1-claude 4a1f -f openai 2>&1)
+echo "$oa" | grep -q '"content": "Disks are \*\*fine\*\*"' && echo "$oa" | grep -q '"model": "claude-fable-5-2"' && ok "and the chat messages in OpenAI's format" || fail "chat export openai: $oa"
+thorn chat export t1-claude 4a1f -f json -o /tmp/chat.json | grep -q "wrote /tmp/chat.json" && hub grep -q '"format": "blackthorn.chat/1"' /tmp/chat.json && ok "and all of it as JSON, to a file" || fail "chat export json"
+h=$(admin curl -s -D - -b /tmp/jar "http://$HUB:7180/space/t1-claude/chat/$cid/export?format=html")
+echo "$h" | grep -qi 'content-disposition: attachment; filename="t1-claude-check-the-disks-4a1f0c2e.html"' && echo "$h" | grep -q "<strong>fine</strong>" && ok "the web gives an HTML file to save" || fail "web chat export: $(echo "$h" | head -c 600)"
+web_get "/space/t1-claude/chat/$cid" | grep -q "Export this chat" && ok "from the chat page's Export button" || fail "export button"
 thorn chat rm t1-claude 5b2e1d3f 2>&1 | grep -q "no chat" && ok "and will not delete through one" || fail "rm through a link"
 thorn chat rm t1-claude 4a1f 2>&1 | grep -q "running" && ok "a chat in use is not deleted" || fail "chat rm while in use"
 hub touch -h -d '2 hours ago' "$dir/$cid.jsonl"
@@ -882,6 +893,9 @@ hub grep -q "thread/start approvalPolicy=on-request sandbox=danger-full-access" 
 for _ in $(seq 10); do thorn codex show t1-codex "$cid" | grep -q "You said" && break; sleep 1; done
 thorn codex show t1-codex "${cid%%-*}" | grep -q "You said: \*\*hello codex\*\*" && ok "and shows Codex's answer (by the start of its id too)" || fail "codex show: $(thorn codex show t1-codex "$cid" 2>&1)"
 thorn codex show t1-codex "$cid" | grep -q "sent by hub:" && ok "with who sent the message" || fail "codex sender: $(thorn codex show t1-codex "$cid" 2>&1)"
+md=$(thorn codex export t1-codex "${cid%%-*}" 2>&1)
+echo "$md" | grep -q "^## Codex" && echo "$md" | grep -q "You said: \*\*hello codex\*\*" && ok "thorn codex export writes the chat as Markdown" || fail "codex export: $md"
+admin curl -s -b /tmp/jar "http://$HUB:7180/space/t1-codex/codex/$cid/export?format=openai" | grep -q '"role": "assistant"' && ok "and the web as chat messages" || fail "codex web export: $(admin curl -s -b /tmp/jar "http://$HUB:7180/space/t1-codex/codex/$cid/export?format=openai" | head -c 500)"
 web_get /space/t1-codex | grep -q "/space/t1-codex/codex/$cid" && ok "the space page lists the chat" || fail "codex chats card: $(web_get /space/t1-codex | grep -o 'id="chats".\{0,800\}')"
 web_get "/space/t1-codex/codex/$cid" | grep -q "<strong>hello codex</strong>" && ok "the chat page shows Codex's answer as Markdown" || fail "codex page: $(web_get "/space/t1-codex/codex/$cid" | head -c 1500)"
 web_get "/space/t1-codex/codex/$cid/feed?turns=30&since=0" | grep -q '"version"' && ok "and its feed" || fail "codex feed: $(web_get "/space/t1-codex/codex/$cid/feed?turns=30&since=0")"

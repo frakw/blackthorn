@@ -741,6 +741,47 @@ fn codex_chat(space: &str, chat: &str) -> Result<String> {
     }
 }
 
+/// thorn chat export / thorn codex export
+pub fn chat_export(
+    space: &str,
+    chat: &str,
+    bridged: bool,
+    format: &str,
+    output: Option<&std::path::Path>,
+) -> Result<()> {
+    sys::require_root()?;
+    let t = if bridged {
+        crate::export::bridged(space, &codex_chat(space, chat)?)?
+    } else {
+        crate::export::claude(space, chat)?
+    };
+    let text = crate::export::render(&t, format)?;
+    match output {
+        Some(path) => {
+            std::fs::write(path, &text).with_context(|| format!("writing {}", path.display()))?;
+            println!(
+                "wrote {} ({} messages{})",
+                path.display(),
+                t.messages.len(),
+                if t.partial {
+                    ", its start left out"
+                } else {
+                    ""
+                }
+            );
+        }
+        None => {
+            use std::io::IsTerminal as _;
+            if std::io::stdout().is_terminal() {
+                print!("{}", sys::for_terminal(&text));
+            } else {
+                print!("{text}");
+            }
+        }
+    }
+    Ok(())
+}
+
 pub fn codex_chats(space: &str) -> Result<()> {
     let chats = crate::codex::chats(space)?;
     if chats.is_empty() {
