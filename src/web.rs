@@ -2492,7 +2492,7 @@ fn chat_page(c: &Ctx, name: &str, id: &str, flash: &Flash) -> Reply {
         esc(&c.csrf),
         esc(name),
         esc(if feed.title.is_empty() { "Chat" } else { feed.title.as_str() }),
-        (if feed.level >= Some(Level::Manage) {
+        (if feed.level >= Some(crate::state::Level::Manage) {
             move_pop(c, name, &format!("/space/{n}/chat/{id}"), true)
         } else {
             String::new()
@@ -2565,7 +2565,9 @@ fn move_pop(c: &Ctx, name: &str, here: &str, claude_chat: bool) -> String {
     let options: String = o
         .spaces
         .iter()
-        .filter(|s| s.name != name && !matches!(s.level, Some(l) if l < Level::Manage))
+        .filter(|s| {
+            s.name != name && !matches!(s.level, Some(l) if l < crate::state::Level::Manage)
+        })
         .filter(|s| s.has(crate::config::CLAUDE) || s.bridged.is_some())
         .map(|s| {
             let how = if claude_chat && s.has(crate::config::CLAUDE) {
@@ -6061,7 +6063,7 @@ fn codex_page(
             codex_model_picker(&models, &feed.model, &feed.effort, true),
         )
     };
-    let export = (if feed.level >= Some(Level::Manage) {
+    let export = (if feed.level >= Some(crate::state::Level::Manage) {
         move_pop(c, name, &here, false)
     } else {
         String::new()
