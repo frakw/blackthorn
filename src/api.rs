@@ -2317,6 +2317,11 @@ pub fn all_op_names() -> Vec<String> {
             from: None,
             before: None,
         },
+        Op::ChatExport {
+            name: s(),
+            id: s(),
+            bridged: false,
+        },
         Op::ChatCommands { name: s() },
         Op::ChatSend {
             name: s(),
@@ -2636,6 +2641,7 @@ pub fn all_op_names() -> Vec<String> {
             | Op::SessionEndOthers
             | Op::ChatUnlock { .. }
             | Op::ChatFeed { .. }
+            | Op::ChatExport { .. }
             | Op::ChatCommands { .. }
             | Op::ChatSend { .. }
             | Op::ChatKey { .. }
