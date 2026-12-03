@@ -498,9 +498,10 @@ pub fn sent_to(key: &str, chat: &str) -> Vec<(String, String)> {
     };
     let len = f.metadata().map(|m| m.len()).unwrap_or(0);
     let _ = f.seek(SeekFrom::Start(len.saturating_sub(4 << 20)));
-    let mut buf = String::new();
-    let _ = f.read_to_string(&mut buf);
-    buf.lines()
+    let mut buf = Vec::new();
+    let _ = f.read_to_end(&mut buf);
+    String::from_utf8_lossy(&buf)
+        .lines()
         .filter(|l| l.contains("\"msg\""))
         .filter_map(|l| serde_json::from_str::<Entry>(l).ok())
         .filter(|e| e.chat == chat && !e.msg.is_empty())
@@ -522,10 +523,11 @@ pub fn list(name: &str, limit: usize) -> Result<Vec<Entry>> {
     // The end of the file holds the newest.
     let len = f.metadata()?.len();
     let tail = (limit as u64 * 600).clamp(64 << 10, 4 << 20);
+    // The start may fall inside a character, so not read as UTF-8 whole.
     f.seek(SeekFrom::Start(len.saturating_sub(tail)))?;
-    let mut buf = String::new();
-    f.read_to_string(&mut buf)?;
-    let mut v: Vec<Entry> = buf
+    let mut buf = Vec::new();
+    f.read_to_end(&mut buf)?;
+    let mut v: Vec<Entry> = String::from_utf8_lossy(&buf)
         .lines()
         .rev()
         .filter_map(|l| serde_json::from_str(l).ok())
