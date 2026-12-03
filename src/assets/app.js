@@ -638,7 +638,9 @@ document.querySelectorAll("time[data-local]").forEach(function (t) {
   var d = new Date(t.getAttribute("datetime"));
   if (!isNaN(d)) {
     t.title = t.textContent + " UTC";
-    t.textContent = d.toLocaleString();
+    // In the page's language (the browser's own if it has none of it).
+    try { t.textContent = d.toLocaleString(document.documentElement.lang || undefined); }
+    catch (e) { t.textContent = d.toLocaleString(); }
   }
 });
 
