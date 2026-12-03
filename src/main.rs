@@ -1623,9 +1623,11 @@ mod tests {
             ("agent_rm", &["agent", "rm"]),
         ];
         // Operations that exist only because of the web: sessions.
-        // Passkeys are made and used in a browser.
+        // Passkeys are made and used in a browser, and an account's
+        // language is the web pages' (the hub's is `thorn config`).
         let web_only = [
             "web_config",
+            "lang_set",
             "login",
             "logout",
             "whoami",
