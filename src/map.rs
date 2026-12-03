@@ -8,6 +8,7 @@
 //! goes there; dashed red ones are blocked. Dotted wires are services a
 //! space uses, and the hub's way to the internet.
 
+use crate::i18n::{t, trt};
 use crate::ops::{HostView, Overview, SpaceView};
 use crate::state::Tier;
 use std::fmt::Write as _;
@@ -72,9 +73,9 @@ fn web_path(listen: &[String]) -> &'static str {
         .map(|a| a.ip())
         .collect();
     if !ips.is_empty() && ips.iter().all(is_tailnet) {
-        "over the tailnet"
+        t("over the tailnet")
     } else {
-        "over your network"
+        t("over your network")
     }
 }
 
@@ -281,14 +282,14 @@ fn host_node(h: &HostView, spaces: usize) -> Node {
     let mut rows = vec![(Tone::Dim, clip(&format!("{} · {}", h.address, h.os), 34))];
     rows.push((Tone::Dim, clip(&format!("blackthorn: {}", h.user), 34)));
     if h.setup.is_some() {
-        rows.push((Tone::Ok, "spaces: logins of their own".into()));
+        rows.push((Tone::Ok, t("spaces: logins of their own").into()));
     } else if let Some(u) = &h.readonly {
-        rows.push((Tone::Ok, clip(&format!("read-only: {u}"), 34)));
+        rows.push((Tone::Ok, clip(&trt!("read-only: {user}", user = u), 34)));
     }
     rows.push(if h.blocked {
         (Tone::Bad, clip(&h.status, 34))
     } else if spaces == 0 {
-        (Tone::Dim, "no space yet".into())
+        (Tone::Dim, t("no space yet").into())
     } else {
         (Tone::Ok, clip(&h.status, 34))
     });
@@ -356,9 +357,12 @@ pub fn svg(o: &Overview) -> String {
                 outs: vec!["Remote Control"],
                 icons: None,
                 rows: vec![
-                    (Tone::Dim, "your chats, from phone, desktop, web".into()),
-                    (Tone::Dim, format!("{remote} space(s) with Remote Control")),
-                    (Tone::Dim, "spaces connect out to it".into()),
+                    (Tone::Dim, t("your chats, from phone, desktop, web").into()),
+                    (
+                        Tone::Dim,
+                        trt!("{n} space(s) with Remote Control", n = remote),
+                    ),
+                    (Tone::Dim, t("spaces connect out to it").into()),
                 ],
                 x: COLS[1],
                 y: y_cloud,
@@ -376,7 +380,7 @@ pub fn svg(o: &Overview) -> String {
                 .iter()
                 .filter(|a| provider(&a.agent).is_some_and(|q| q.id == p.id))
                 .find_map(|a| a.model.clone())
-                .unwrap_or_else(|| "model not known yet".into());
+                .unwrap_or_else(|| t("model not known yet").into());
             match used.iter_mut().find(|(n, _)| *n == m) {
                 Some((_, v)) => v.push(&s.name),
                 None => used.push((m, vec![&s.name])),
@@ -405,7 +409,7 @@ pub fn svg(o: &Overview) -> String {
         api_of.push((p.id, id));
         frames.push(Frame {
             kind: "cloud",
-            title: format!("{} · cloud", p.company),
+            title: trt!("{company} · cloud", company = p.company),
             members,
             pad: PAD,
         });
@@ -418,13 +422,13 @@ pub fn svg(o: &Overview) -> String {
         nodes.push(Node {
             id: "devices".into(),
             kind: "devices",
-            title: "Your devices".into(),
+            title: t("Your devices").into(),
             dot: None,
             href: None,
             ins: vec![],
             outs: vec!["chats"],
             icons: Some(DEVICE_ICONS),
-            rows: vec![(Tone::Dim, "phone, laptop, desktop".into())],
+            rows: vec![(Tone::Dim, t("phone, laptop, desktop").into())],
             x: COLS[0],
             y,
         });
@@ -445,14 +449,15 @@ pub fn svg(o: &Overview) -> String {
         top += OUTER;
     }
     let admin = if hub.admin_from.is_empty() {
-        (Tone::Bad, "admin from: anywhere".to_string())
+        (Tone::Bad, t("admin from: anywhere").to_string())
     } else {
         (
             Tone::Dim,
             clip(
-                &format!(
-                    "admin from: {}",
-                    hub.admin_from
+                &trt!(
+                    "admin from: {addresses}",
+                    addresses = hub
+                        .admin_from
                         .iter()
                         .map(|a| a.to_string())
                         .collect::<Vec<_>>()
@@ -469,7 +474,7 @@ pub fn svg(o: &Overview) -> String {
     nodes.push(Node {
         id: "manage".into(),
         kind: "devices",
-        title: "Management device".into(),
+        title: t("Management device").into(),
         dot: None,
         href: None,
         ins: vec![],
@@ -477,7 +482,10 @@ pub fn svg(o: &Overview) -> String {
         icons: Some(MANAGE_ICONS),
         rows: vec![
             admin,
-            (Tone::Dim, format!("web UI {}", web_path(&hub.web_listen))),
+            (
+                Tone::Dim,
+                trt!("web UI {how}", how = web_path(&hub.web_listen)),
+            ),
         ],
         x: COLS[0],
         y: top,
@@ -502,18 +510,18 @@ pub fn svg(o: &Overview) -> String {
         icons: None,
         rows: vec![
             if hub.firewall_loaded {
-                (Tone::Ok, "firewall on".into())
+                (Tone::Ok, t("firewall on").into())
             } else {
-                (Tone::Bad, "FIREWALL NOT LOADED".into())
+                (Tone::Bad, t("FIREWALL NOT LOADED").into())
             },
             match &hub.claude_version {
                 Some(v) => (Tone::Dim, clip(&format!("claude {v}"), 34)),
-                None => (Tone::Dim, "claude: not installed".into()),
+                None => (Tone::Dim, t("claude: not installed").into()),
             },
             match hub.memory_available_mb {
                 Some(m) => (
                     if m > 300 { Tone::Dim } else { Tone::Bad },
-                    format!("{m} MB memory free"),
+                    trt!("{mb} MB memory free", mb = m),
                 ),
                 None => (Tone::Dim, String::new()),
             },
@@ -544,8 +552,8 @@ pub fn svg(o: &Overview) -> String {
         for s in &spaces {
             let chats = s.agent(crate::config::CLAUDE).and_then(|a| a.chats_24h);
             let detail = match (chats, s.memory_mb) {
-                (Some(n), Some(m)) => format!("{n} chat(s) today · {m} MB"),
-                (Some(n), None) => format!("{n} chat(s) today"),
+                (Some(n), Some(m)) => trt!("{n} chat(s) today · {mb} MB", n = n, mb = m),
+                (Some(n), None) => trt!("{n} chat(s) today", n = n),
                 (None, Some(m)) => format!("{m} MB"),
                 (None, None) => String::new(),
             };
@@ -554,36 +562,40 @@ pub fn svg(o: &Overview) -> String {
             let reach = if app && s.remote_control {
                 "Remote Control"
             } else if app {
-                "local only (no Remote Control)"
+                t("local only (no Remote Control)")
             } else if ps.is_empty() {
-                "terminal only"
+                t("terminal only")
             } else {
-                "chats on the hub"
+                t("chats on the hub")
             };
             let (ins, outs) = space_ports(s);
             let id = format!("space:{}", s.name);
             let mut rows = vec![(
                 Tone::Dim,
-                clip(&format!("{} · {}", s.agents_text(), s.state), 34),
+                clip(
+                    &format!("{} · {}", s.agents_text(), crate::i18n::t_dyn(&s.state)),
+                    34,
+                ),
             )];
             let several = s.machines.len() > 1;
             for m in &s.machines {
                 let login = if m.login.is_empty() {
-                    "no login yet".to_string()
+                    t("no login yet").to_string()
                 } else {
                     m.login.clone()
                 };
                 let (tone, text) = match (m.tier, m.root.as_ref().and_then(|r| r.until)) {
-                    (Tier::ReadOnly, _) => (Tone::Ok, format!("read-only as {login}")),
-                    (Tier::User, _) => (Tone::Dim, format!("user as {login}")),
+                    (Tier::ReadOnly, _) => (Tone::Ok, trt!("read-only as {login}", login = login)),
+                    (Tier::User, _) => (Tone::Dim, trt!("user as {login}", login = login)),
                     (Tier::Root, Some(u)) => (
                         Tone::Bad,
-                        format!(
-                            "root as {login} ({})",
-                            crate::ops::describe_left(u, crate::state::now())
+                        trt!(
+                            "root as {login} ({left})",
+                            login = login,
+                            left = crate::ops::describe_left(u, crate::state::now())
                         ),
                     ),
-                    (Tier::Root, None) => (Tone::Bad, format!("root as {login}")),
+                    (Tier::Root, None) => (Tone::Bad, trt!("root as {login}", login = login)),
                 };
                 let text = if several {
                     format!("{}: {text}", m.host)
@@ -594,7 +606,7 @@ pub fn svg(o: &Overview) -> String {
             }
             rows.push((Tone::Dim, detail));
             if let Some(m) = s.agents.iter().find_map(|a| a.model.as_ref()) {
-                rows.push((Tone::Dim, clip(&format!("model: {m}"), 34)));
+                rows.push((Tone::Dim, clip(&trt!("model: {model}", model = m), 34)));
             }
             rows.push((Tone::Dim, reach.into()));
             let n = Node {
@@ -689,7 +701,7 @@ pub fn svg(o: &Overview) -> String {
     });
     frames.push(Frame {
         kind: "machine",
-        title: format!("{} · this hub", clip(&hub.hostname, 30)),
+        title: trt!("{name} · this hub", name = clip(&hub.hostname, 30)),
         members: hub_members,
         pad: PAD,
     });
@@ -719,15 +731,18 @@ pub fn svg(o: &Overview) -> String {
             nodes.push(Node {
                 id: "router".into(),
                 kind: "net",
-                title: "Router".into(),
+                title: t("Router").into(),
                 dot: None,
                 href: None,
                 ins: vec![],
                 outs: vec!["internet"],
                 icons: None,
                 rows: vec![
-                    (Tone::Dim, format!("{r} · the hub's gateway")),
-                    (Tone::Dim, "its way to the internet".into()),
+                    (
+                        Tone::Dim,
+                        trt!("{address} · the hub's gateway", address = r),
+                    ),
+                    (Tone::Dim, t("its way to the internet").into()),
                 ],
                 x: COLS[0],
                 y: router_y,
@@ -930,10 +945,12 @@ pub fn svg(o: &Overview) -> String {
     if o.hosts.is_empty() {
         let _ = write!(
             out,
-            "<text class=\"t-dim\" x=\"{}\" y=\"{}\">No machines yet: add one under Machines, \
-             then create a space on it.</text>",
+            "<text class=\"t-dim\" x=\"{}\" y=\"{}\">{}</text>",
             COLS[2],
-            top + 20
+            top + 20,
+            esc(t(
+                "No machines yet: add one under Machines, then create a space on it."
+            ))
         );
     }
     out.push_str("</svg>");

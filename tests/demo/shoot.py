@@ -245,15 +245,18 @@ with sync_playwright() as p:
     shot(page, "/spaces", "phone-spaces")
 
     # Other languages, as a browser asking for them gets the pages.
-    for lang in ("zh-TW", "ja"):
+    for lang in ("zh-TW", "fr", "de"):
         ctx = browser.new_context(viewport={"width": 1440, "height": 900},
                                   device_scale_factor=1, color_scheme="light",
                                   extra_http_headers={"Accept-Language": lang},
                                   storage_state=desk.storage_state())
         page = ctx.new_page()
+        shot(page, "/", f"lang-{lang}-map", full=True, before=fit)
         shot(page, "/spaces", f"lang-{lang}-spaces", full=True)
         shot(page, "/space/web-claude", f"lang-{lang}-space", full=True)
+        shot(page, f"/space/nas-claude/chat/{nas_chat}", f"lang-{lang}-chat", settle=2500)
         shot(page, "/settings", f"lang-{lang}-settings", full=True)
+        shot(page, "/account", f"lang-{lang}-account", full=True)
 
     films(browser, desk.storage_state())
 

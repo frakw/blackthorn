@@ -9,6 +9,7 @@
 
 use crate::api::{self, Op, Request, Response};
 use crate::http;
+use crate::i18n::{nt, t, tr, trt};
 use crate::map::{self, esc};
 use crate::notify::NotifyView;
 use crate::ops::{
@@ -32,8 +33,32 @@ thread_local! {
     /// API with every call made for it.
     static META: std::cell::RefCell<(Option<String>, Option<String>)> =
         const { std::cell::RefCell::new((None, None)) };
-    /// The language this request's pages are in (see i18n.rs).
-    static LANG: std::cell::Cell<&'static str> = const { std::cell::Cell::new("en") };
+    /// This request's Accept-Language, for i18n::pick.
+    static ACCEPT: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The hub's default language (`web.language`), for pages before a login:
+/// from the API at start, and from each logged-in request after.
+static HUB_LANG: std::sync::RwLock<String> = std::sync::RwLock::new(String::new());
+
+fn hub_lang() -> String {
+    HUB_LANG.read().map(|l| l.clone()).unwrap_or_default()
+}
+
+fn set_hub_lang(l: &str) {
+    if let Ok(mut h) = HUB_LANG.write() {
+        if *h != l {
+            *h = l.to_string();
+        }
+    }
+}
+
+/// Sets the language of what this request renders: the account's choice
+/// (None before a login), else the hub's default, else the browser's.
+fn use_lang(account: Option<&str>) {
+    let hub = hub_lang();
+    let lang = ACCEPT.with(|a| crate::i18n::pick(account, Some(&hub), a.borrow().as_deref()));
+    crate::i18n::set(lang);
 }
 
 /// A request to the API, with this browser's User-Agent and chat token.
@@ -61,6 +86,9 @@ fn web_config() -> Result<(Vec<SocketAddr>, Option<crate::tls::Material>)> {
             .context("reading the web config from the API")?;
     let tls = serde_json::from_value(cfg.data.get("tls").cloned().unwrap_or_default())
         .context("reading the TLS settings from the API")?;
+    if let Some(l) = cfg.data.get("lang").and_then(|l| l.as_str()) {
+        set_hub_lang(l);
+    }
     Ok((listen, tls))
 }
 
@@ -143,6 +171,8 @@ struct Ctx {
     chat: bool,
     /// A hub admin (machines, settings, every space).
     admin: bool,
+    /// The account's language setting ("auto" or a code).
+    lang: String,
 }
 
 enum Reply {
@@ -169,11 +199,8 @@ fn handle(req: http::Request) -> http::Response {
     let token = cookie(&req, COOKIE);
     let agent = req.header("User-Agent").next().map(String::from);
     META.with(|m| *m.borrow_mut() = (agent, cookie(&req, CHAT_COOKIE)));
-    let lang = crate::i18n::pick(
-        cookie_text(&req, crate::i18n::COOKIE).as_deref(),
-        req.header("Accept-Language").next(),
-    );
-    LANG.with(|l| l.set(lang));
+    ACCEPT.with(|a| *a.borrow_mut() = req.header("Accept-Language").next().map(String::from));
+    use_lang(None);
     let form = if method == "POST" {
         parse_form(&req.body)
     } else {
@@ -244,16 +271,6 @@ fn handle(req: http::Request) -> http::Response {
         headers,
         body,
     }
-}
-
-/// A short plain cookie (a language code).
-fn cookie_text(req: &http::Request, name: &str) -> Option<String> {
-    req.header("Cookie")
-        .flat_map(|v| v.split(';'))
-        .filter_map(|kv| kv.trim().split_once('='))
-        .find(|(k, _)| *k == name)
-        .map(|(_, v)| v.to_string())
-        .filter(|v| v.len() <= 16 && v.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
 }
 
 fn cookie(req: &http::Request, name: &str) -> Option<String> {
@@ -349,29 +366,6 @@ fn route(
         ("GET", "/static/app.css") => return Reply::Asset("text/css; charset=utf-8", CSS),
         ("GET", "/static/app.js") => return Reply::Asset("text/javascript; charset=utf-8", JS),
         ("GET", "/static/logo.svg") => return Reply::Asset("image/svg+xml", LOGO_FILE),
-        // The language of the pages, kept in a cookie; back where it was.
-        ("GET", "/lang") => {
-            let to = query
-                .get("to")
-                .and_then(|l| crate::i18n::known(l))
-                .unwrap_or("en");
-            let back = query
-                .get("back")
-                .filter(|b| {
-                    b.starts_with('/')
-                        && !b.starts_with("//")
-                        && !b.chars().any(|c| c == '\\' || c.is_control())
-                })
-                .cloned()
-                .unwrap_or_else(|| "/".into());
-            return Reply::Redirect(
-                back,
-                Some(format!(
-                    "{}={to}; Path=/; Max-Age=31536000; SameSite=Lax",
-                    crate::i18n::COOKIE
-                )),
-            );
-        }
         ("GET", "/login") => return login_page(query.get("err").map(|s| s.as_str())),
         ("POST", "/login") => return login_post(form, client),
         ("POST", "/login/passkey") => return passkey_login_post(form, client),
@@ -392,6 +386,7 @@ fn route(
         session: String::new(),
         chat: false,
         admin: false,
+        lang: crate::i18n::AUTO.into(),
     };
     if c.token.is_none() {
         return Reply::Redirect("/login".into(), None);
@@ -404,11 +399,19 @@ fn route(
             c.session = v["session"].as_str().unwrap_or("").to_string();
             c.chat = v["chat"].as_bool().unwrap_or(false);
             c.admin = v["admin"].as_bool().unwrap_or(false);
+            c.lang = v["lang"].as_str().unwrap_or(crate::i18n::AUTO).to_string();
+            if let Some(l) = v["lang_default"].as_str() {
+                set_hub_lang(l);
+            }
+            use_lang(Some(&c.lang));
         }
         Err(_) => return Reply::Redirect("/login".into(), Some(clear_cookie())),
     }
     if method == "POST" && !crate::webauth::same(f(form, "csrf"), &c.csrf) {
-        return back("/", Err("stale form; reload the page and try again".into()));
+        return back(
+            "/",
+            Err(t("stale form; reload the page and try again").into()),
+        );
     }
     let flash = Flash {
         ok: query.get("ok").cloned(),
@@ -445,16 +448,11 @@ fn route(
             back(
                 &back_to,
                 r.map(|a| {
-                    format!(
-                        "{} on {}: {}",
-                        if a.state == "approved" {
-                            "approved; it runs now"
-                        } else {
-                            "refused"
-                        },
-                        a.host,
-                        a.cmd
-                    )
+                    if a.state == "approved" {
+                        trt!("approved; it runs now on {host}: {cmd}", host = a.host, cmd = a.cmd)
+                    } else {
+                        trt!("refused on {host}: {cmd}", host = a.host, cmd = a.cmd)
+                    }
                 }),
             )
         }
@@ -476,7 +474,10 @@ fn route(
             // The form names a space by hand (the command line may leave
             // it to blackthorn).
             if f(form, "name").trim().is_empty() {
-                return back("/spaces", Err(format!("give the space a name ({NAME_RULES})")));
+                return back(
+                    "/spaces",
+                    Err(trt!("give the space a name ({rules})", rules = t(NAME_RULES))),
+                );
             }
             let space = NewSpace {
                 host: f(form, "host").into(),
@@ -518,7 +519,7 @@ fn route(
             };
             match get::<ops::NewDone>(&c, Op::SpaceNew { space }) {
                 Ok(d) => {
-                    let mut m = format!("created {}", d.name);
+                    let mut m = trt!("created {name}", name = d.name);
                     for n in &d.notes {
                         m.push_str(&format!("; {n}"));
                     }
@@ -567,8 +568,9 @@ fn route(
             ) {
                 Ok(_) => back(
                     &format!("/host/{}", url_encode(&n)),
-                    Ok(format!(
-                        "added {n}; install the key line below on it, then press Check"
+                    Ok(trt!(
+                        "added {name}; install the key line below on it, then press Check",
+                        name = n
                     )),
                 ),
                 Err(e) => back("/hosts", Err(e)),
@@ -599,14 +601,17 @@ fn route(
                 200,
                 page(
                     &c,
-                    "Recovery key",
+                    t("Recovery key"),
                     &format!(
-                        "<h1>The recovery key</h1><section class=\"card\"><p>Save it now, away from this hub: in a \
-                         password manager, or on paper. <b>It is shown only this once</b> and not kept here.</p>\
-                         <pre class=\"secret\">{}</pre><p class=\"hint\">After a break-in: on a new hub, \
-                         <code>sudo thorn ca rotate --recovery-key FILE</code> makes a new hub CA and gets every machine \
-                         to trust it instead of the old one.</p><p><a href=\"/settings#ca\">Done</a></p></section>",
-                        esc(&key)
+                        "<h1>{}</h1><section class=\"card\"><p>{}</p>\
+                         <pre class=\"secret\">{}</pre><p class=\"hint\">{}</p><p><a href=\"/settings#ca\">{}</a></p></section>",
+                        t("The recovery key"),
+                        t("Save it now, away from this hub: in a password manager, or on paper. \
+                           <b>It is shown only this once</b> and not kept here."),
+                        esc(&key),
+                        t("After a break-in: on a new hub, <code>sudo thorn ca rotate --recovery-key FILE</code> \
+                           makes a new hub CA and gets every machine to trust it instead of the old one."),
+                        t("Done"),
                     ),
                     &Flash::default(),
                 ),
@@ -621,7 +626,7 @@ fn route(
                     code: f(form, "code").into(),
                 },
             )
-            .map(|_| "installing Claude Code; this takes a minute".into()),
+            .map(|_| t("installing Claude Code; this takes a minute").into()),
         ),
         ("POST", ["antigravity", "install"]) => back(
             "/settings#antigravity",
@@ -631,7 +636,7 @@ fn route(
                     code: f(form, "code").into(),
                 },
             )
-            .map(|_| "installing Antigravity; this takes a minute or two".into()),
+            .map(|_| t("installing Antigravity; this takes a minute or two").into()),
         ),
         ("POST", ["codex", "install"]) => back(
             "/settings#codex",
@@ -641,7 +646,7 @@ fn route(
                     code: f(form, "code").into(),
                 },
             )
-            .map(|_| "installing Codex; this takes a minute".into()),
+            .map(|_| t("installing Codex; this takes a minute").into()),
         ),
         ("POST", ["tailscale", action]) => {
             let code = f(form, "code").to_string();
@@ -650,7 +655,7 @@ fn route(
                 "up" => Op::TailscaleUp { code },
                 "web-on" => Op::TailscaleWeb { on: true, code },
                 "web-off" => Op::TailscaleWeb { on: false, code },
-                _ => return back("/settings#tailscale", Err("unknown action".into())),
+                _ => return back("/settings#tailscale", Err(t("unknown action").into())),
             };
             back("/settings#tailscale", get::<String>(&c, op))
         }
@@ -659,9 +664,9 @@ fn route(
             back(
                 "/settings#update",
                 r.map(|u| match (u.error, u.newer, u.latest) {
-                    (Some(e), _, _) => format!("could not check: {e}"),
-                    (None, true, Some(t)) => format!("{t} is available"),
-                    _ => "this is the latest release".into(),
+                    (Some(e), _, _) => trt!("could not check: {error}", error = e),
+                    (None, true, Some(tag)) => trt!("{tag} is available", tag = tag),
+                    _ => t("this is the latest release").into(),
                 }),
             )
         }
@@ -688,9 +693,9 @@ fn route(
                 )
                 .map(|v| {
                     if v.url.is_empty() {
-                        "notifications off".into()
+                        t("notifications off").into()
                     } else {
-                        "saved; press Send a test to check".into()
+                        t("saved; press Send a test to check").into()
                     }
                 }),
             )
@@ -698,7 +703,7 @@ fn route(
         ("POST", ["notify", "test"]) => back(
             "/settings#notify",
             get::<serde_json::Value>(&c, Op::NotifyTest)
-                .map(|_| "test sent; it should be on your phone".into()),
+                .map(|_| t("test sent; it should be on your phone").into()),
         ),
 
         ("POST", ["passkey", "begin"]) => passkey_begin(Some(&c), client, f(form, "purpose")),
@@ -711,7 +716,7 @@ fn route(
         ("POST", ["chats"]) => {
             let space = f(form, "space").to_string();
             if space.is_empty() {
-                back("/chats", Err("choose a space".into()))
+                back("/chats", Err(t("choose a space").into()))
             } else if f(form, "agent") == "codex" {
                 space_post(&c, &space, "codex-new", form)
             } else {
@@ -720,7 +725,12 @@ fn route(
         }
         _ => Reply::Html(
             404,
-            page(&c, "Not found", "<h1>Not found</h1>", &Flash::default()),
+            page(
+                &c,
+                t("Not found"),
+                &format!("<h1>{}</h1>", t("Not found")),
+                &Flash::default(),
+            ),
         ),
     }
 }
@@ -738,10 +748,10 @@ struct Flash {
 // ---------------------------------------------------------------- pages
 
 const MENU: &[(&str, &str)] = &[
-    ("/", "Map"),
-    ("/hosts", "Machines"),
-    ("/spaces", "Spaces"),
-    ("/chats", "Chats"),
+    ("/", nt("Map")),
+    ("/hosts", nt("Machines")),
+    ("/spaces", nt("Spaces")),
+    ("/chats", nt("Chats")),
 ];
 
 /// Which menu entry a page belongs to.
@@ -779,12 +789,13 @@ fn page_with(c: &Ctx, title: &str, body: &str, flash: &Flash, head: &str) -> Str
             .filter(|(href, _)| c.admin || matches!(*href, "/" | "/spaces" | "/chats"))
             .map(|(href, label)| {
                 format!(
-                    "<a href=\"{href}\"{}>{label}</a>",
+                    "<a href=\"{href}\"{}>{}</a>",
                     if *href == here {
                         " class=\"on\" aria-current=\"page\""
                     } else {
                         ""
-                    }
+                    },
+                    t(label)
                 )
             })
             .collect();
@@ -793,12 +804,13 @@ fn page_with(c: &Ctx, title: &str, body: &str, flash: &Flash, head: &str) -> Str
             .map(|v| v.len())
             .unwrap_or(0);
         let links = format!(
-            "{links}<a href=\"/approvals\"{}>Approvals{}</a>",
+            "{links}<a href=\"/approvals\"{}>{}{}</a>",
             if here == "/approvals" {
                 " class=\"on\" aria-current=\"page\""
             } else {
                 ""
             },
+            t("Approvals"),
             if waiting > 0 {
                 format!(" <span class=\"count\">{waiting}</span>")
             } else {
@@ -807,56 +819,49 @@ fn page_with(c: &Ctx, title: &str, body: &str, flash: &Flash, head: &str) -> Str
         );
         format!(
             "<nav class=\"menu\">{links}</nav><div class=\"me\">{}<a href=\"/account\"{}>{}</a>\
-             <form method=\"post\" action=\"/logout\" class=\"inline\">{}<button class=\"link\">Log out</button></form></div>",
+             <form method=\"post\" action=\"/logout\" class=\"inline\">{}<button class=\"link\">{}</button></form></div>",
             if c.admin {
                 format!(
-                    "<a href=\"/settings\"{}>Settings</a>",
+                    "<a href=\"/settings\"{}>{}</a>",
                     if here == "/settings" {
                         " class=\"on\" aria-current=\"page\""
                     } else {
                         ""
-                    }
+                    },
+                    t("Settings")
                 )
             } else {
                 String::new()
             },
             if here == "/account" { " class=\"on\"" } else { "" },
             esc(&c.user),
-            csrf(c)
+            csrf(c),
+            t("Log out")
         )
     };
-    let lang = LANG.with(|l| l.get());
-    let langs: String = crate::i18n::LANGS
-        .iter()
-        .map(|(code, label)| {
-            if *code == lang {
-                format!("<b lang=\"{code}\">{label}</b>")
-            } else {
-                format!(
-                    "<a href=\"/lang?to={code}&amp;back={}\" lang=\"{code}\" hreflang=\"{code}\">{label}</a>",
-                    url_encode(&c.path)
-                )
-            }
-        })
-        .collect();
-    let out = format!(
+    let lang = crate::i18n::current();
+    // The script's messages in this language (app.js reads them).
+    let messages = if lang == "en" {
+        String::new()
+    } else {
+        format!(
+            "<script type=\"application/json\" id=\"bt-i18n\">{}</script>",
+            crate::i18n::js_messages()
+        )
+    };
+    format!(
         "<!doctype html><html lang=\"{lang}\"><head><meta charset=\"utf-8\">\
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
          <title>{} · blackthorn</title><link rel=\"stylesheet\" href=\"/static/app.css\">\
-         <link rel=\"icon\" href=\"/static/logo.svg\" type=\"image/svg+xml\">{head}\
+         <link rel=\"icon\" href=\"/static/logo.svg\" type=\"image/svg+xml\">{head}{messages}\
          <script src=\"/static/app.js\" defer></script></head><body{}>\
          <header class=\"top\"><div class=\"bar\"><a class=\"brand\" href=\"/\">{LOGO}blackthorn</a>\
-         <span class=\"version\" title=\"blackthorn version\">v{VERSION}</span></div>{nav}</header>\
-         <main>{fl}{body}</main><footer class=\"langs\" translate=\"no\" aria-label=\"Language\">{langs}</footer>\
-         </body></html>",
+         <span class=\"version\" title=\"{}\">v{VERSION}</span></div>{nav}</header>\
+         <main>{fl}{body}</main></body></html>",
         esc(title),
         if c.passkey { " data-passkey=\"1\"" } else { "" },
-    );
-    if lang == "en" {
-        out
-    } else {
-        crate::i18n::html(lang, &out)
-    }
+        t("blackthorn version"),
+    )
 }
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -877,9 +882,12 @@ fn csrf(c: &Ctx) -> String {
     )
 }
 
-fn code_field() -> &'static str {
-    "<label>Authenticator code <input name=\"code\" inputmode=\"numeric\" autocomplete=\"one-time-code\" \
-     pattern=\"[0-9]{6}\" maxlength=\"6\" required class=\"code\"></label>"
+fn code_field() -> String {
+    format!(
+        "<label>{} <input name=\"code\" inputmode=\"numeric\" autocomplete=\"one-time-code\" \
+         pattern=\"[0-9]{{6}}\" maxlength=\"6\" required class=\"code\"></label>",
+        t("Authenticator code")
+    )
 }
 
 fn button(c: &Ctx, action: &str, label: &str, class: &str, extra: &str) -> String {
@@ -894,30 +902,35 @@ fn button(c: &Ctx, action: &str, label: &str, class: &str, extra: &str) -> Strin
 /// A Rename button that pops up a small form asking for the new name and
 /// a code. Plain HTML (an open <details> drawn as a dialog; clicking the
 /// dimmed backdrop closes it), so it works without the script too.
-/// `field` is the form field the new name goes in; `hidden` adds fields;
-/// `note` (HTML) goes under the name.
+/// `title` says what is renamed ("Rename machine"); `field` is the form
+/// field the new name goes in; `hidden` adds fields; `note` (HTML) goes
+/// under the name.
 fn rename_dialog(
     c: &Ctx,
     action: &str,
-    what: &str,
+    title: &str,
     field: &str,
     current: &str,
     hidden: &str,
     note: &str,
 ) -> String {
     format!(
-        "<details class=\"pop\"><summary class=\"btn\">Rename</summary>\
-         <form method=\"post\" action=\"{}\" class=\"stack pop-body\" role=\"dialog\" aria-label=\"Rename {}\">{}{hidden}\
-         <h2>Rename {}</h2><label>New name <input name=\"{field}\" value=\"{}\" required maxlength=\"100\" \
+        "<details class=\"pop\"><summary class=\"btn\">{}</summary>\
+         <form method=\"post\" action=\"{}\" class=\"stack pop-body\" role=\"dialog\" aria-label=\"{}\">{}{hidden}\
+         <h2>{}</h2><label>{} <input name=\"{field}\" value=\"{}\" required maxlength=\"100\" \
          autocomplete=\"off\" spellcheck=\"false\"></label>{note}{}\
-         <div class=\"buttons\"><button class=\"primary\">Save</button>\
-         <button type=\"button\" class=\"link\" data-close hidden>Cancel</button></div></form></details>",
+         <div class=\"buttons\"><button class=\"primary\">{}</button>\
+         <button type=\"button\" class=\"link\" data-close hidden>{}</button></div></form></details>",
+        t("Rename"),
         esc(action),
-        esc(what),
+        esc(title),
         csrf(c),
-        esc(what),
+        esc(title),
+        t("New name"),
         esc(current),
-        code_field()
+        code_field(),
+        t("Save"),
+        t("Cancel"),
     )
 }
 
@@ -936,13 +949,14 @@ fn pop_dialog(
         "<details class=\"pop\"><summary class=\"btn {summary_class}\">{}</summary>\
          <form method=\"post\" action=\"{}\" class=\"stack pop-body\" role=\"dialog\" aria-label=\"{}\">{}\
          <h2>{}</h2>{fields}<div class=\"buttons\"><button class=\"primary\">{}</button>\
-         <button type=\"button\" class=\"link\" data-close hidden>Cancel</button></div></form></details>",
+         <button type=\"button\" class=\"link\" data-close hidden>{}</button></div></form></details>",
         esc(label),
         esc(action),
         esc(title),
         csrf(c),
         esc(title),
-        esc(submit)
+        esc(submit),
+        t("Cancel"),
     )
 }
 
@@ -953,21 +967,30 @@ fn pop_dialog(
 fn new_chat_fields(agent: &str, message: bool) -> String {
     let codex = agent != crate::config::CLAUDE;
     let who = if agent.is_empty() {
-        "the agent".to_string()
+        t("the agent").to_string()
     } else {
         crate::config::agent_title(agent)
     };
     let mut out = format!(
-        "<label>Name <input name=\"title\" maxlength=\"100\" autocomplete=\"off\" \
-         placeholder=\"optional: {who} names it otherwise\"></label>"
+        "<label>{} <input name=\"title\" maxlength=\"100\" autocomplete=\"off\" \
+         placeholder=\"{}\"></label>",
+        t("Name"),
+        tr!("optional: {agent} names it otherwise", agent = who)
     );
     if message {
         out.push_str(&format!(
-            "<label>Message <textarea name=\"text\" rows=\"3\"{}></textarea></label>",
+            "<label>{} <textarea name=\"text\" rows=\"3\"{}></textarea></label>",
+            t("Message"),
             if codex {
-                format!(" required placeholder=\"What should {} do?\"", esc(&who))
+                format!(
+                    " required placeholder=\"{}\"",
+                    tr!("What should {agent} do?", agent = who)
+                )
             } else {
-                " placeholder=\"optional: what Claude should do first\"".to_string()
+                format!(
+                    " placeholder=\"{}\"",
+                    t("optional: what Claude should do first")
+                )
             }
         ));
     }
@@ -978,17 +1001,18 @@ fn new_chat_fields(agent: &str, message: bool) -> String {
 fn copyable(id: &str, text: &str) -> String {
     format!(
         "<div class=\"copyable\"><pre class=\"wrap\" id=\"{id}\">{}</pre>\
-         <button type=\"button\" class=\"copy\" data-copy=\"{id}\" hidden>Copy</button></div>",
-        esc(text)
+         <button type=\"button\" class=\"copy\" data-copy=\"{id}\" hidden>{}</button></div>",
+        esc(text),
+        t("Copy")
     )
 }
 
 fn ago(secs: u64) -> String {
     match secs {
-        0..=59 => "just now".into(),
-        60..=3599 => format!("{} min ago", secs / 60),
-        3600..=86_399 => format!("{} h ago", secs / 3600),
-        _ => format!("{} days ago", secs / 86_400),
+        0..=59 => t("just now").into(),
+        60..=3599 => trt!("{n} min ago", n = secs / 60),
+        3600..=86_399 => trt!("{n} h ago", n = secs / 3600),
+        _ => trt!("{n} days ago", n = secs / 86_400),
     }
 }
 
@@ -1003,28 +1027,40 @@ fn login_page(err: Option<&str>) -> Reply {
         session: String::new(),
         chat: false,
         admin: false,
+        lang: crate::i18n::AUTO.into(),
     };
     let passkey = if https() {
-        "<div class=\"passkey-login\" hidden><button type=\"button\" class=\"primary\" data-passkey-login>Log in with a passkey</button>\
-         <p class=\"hint\">or with your password and authenticator code:</p></div>\
-         <form method=\"post\" action=\"/login/passkey\" id=\"passkey-login\" hidden><input type=\"hidden\" name=\"answer\"></form>"
+        format!(
+            "<div class=\"passkey-login\" hidden><button type=\"button\" class=\"primary\" data-passkey-login>{}</button>\
+             <p class=\"hint\">{}</p></div>\
+             <form method=\"post\" action=\"/login/passkey\" id=\"passkey-login\" hidden><input type=\"hidden\" name=\"answer\"></form>",
+            t("Log in with a passkey"),
+            t("or with your password and authenticator code:")
+        )
     } else {
-        ""
+        String::new()
     };
-    let body = format!("<section class=\"card narrow\"><h1>Log in</h1>{passkey}\
-        <form method=\"post\" action=\"/login\" class=\"stack\">\
-        <label>Account <input name=\"user\" autocomplete=\"username\" required autofocus></label>\
-        <label>Password <input name=\"password\" type=\"password\" autocomplete=\"current-password\" required></label>\
-        <label>Authenticator code <input name=\"code\" inputmode=\"numeric\" autocomplete=\"one-time-code\" required class=\"code\"></label>\
-        <button class=\"primary\">Log in</button>\
-        <p class=\"hint\">Lost your phone? A recovery code works in place of the authenticator code.</p>\
-        <p class=\"hint\">No account yet? On the hub, run <code>sudo thorn web user add &lt;name&gt;</code>.</p>\
-        </form></section>");
+    let body = format!(
+        "<section class=\"card narrow\"><h1>{}</h1>{passkey}\
+         <form method=\"post\" action=\"/login\" class=\"stack\">\
+         <label>{} <input name=\"user\" autocomplete=\"username\" required autofocus></label>\
+         <label>{} <input name=\"password\" type=\"password\" autocomplete=\"current-password\" required></label>\
+         <label>{} <input name=\"code\" inputmode=\"numeric\" autocomplete=\"one-time-code\" required class=\"code\"></label>\
+         <button class=\"primary\">{}</button>\
+         <p class=\"hint\">{}</p><p class=\"hint\">{}</p></form></section>",
+        t("Log in"),
+        t("Account"),
+        t("Password"),
+        t("Authenticator code"),
+        t("Log in"),
+        t("Lost your phone? A recovery code works in place of the authenticator code."),
+        t("No account yet? On the hub, run <code>sudo thorn web user add &lt;name&gt;</code>."),
+    );
     let flash = Flash {
         ok: None,
         err: err.map(String::from),
     };
-    Reply::Html(200, page(&c, "Log in", &body, &flash))
+    Reply::Html(200, page(&c, t("Log in"), &body, &flash))
 }
 
 /// A WebAuthn challenge for the page's script, as JSON.
@@ -1053,7 +1089,12 @@ fn passkey_begin(c: Option<&Ctx>, client: Option<IpAddr>, purpose: &str) -> Repl
 fn passkey_login_post(form: &HashMap<String, String>, client: Option<IpAddr>) -> Reply {
     let answer = match serde_json::from_str(f(form, "answer")) {
         Ok(a) => a,
-        Err(_) => return Reply::Redirect("/login?err=no%20passkey%20answer".into(), None),
+        Err(_) => {
+            return Reply::Redirect(
+                format!("/login?err={}", url_encode(t("no passkey answer"))),
+                None,
+            )
+        }
     };
     login_reply(api::call(&request(
         None,
@@ -1091,7 +1132,7 @@ fn login_reply(r: Result<Response>) -> Reply {
         Ok(r) => Reply::Redirect(
             format!(
                 "/login?err={}",
-                url_encode(&r.error.unwrap_or_else(|| "failed".into()))
+                url_encode(&r.error.unwrap_or_else(|| t("failed").into()))
             ),
             None,
         ),
@@ -1121,12 +1162,12 @@ fn health(o: &Overview) -> String {
     let hub = &o.hub;
     let mut bad: Vec<String> = Vec::new();
     if !hub.firewall_loaded {
-        bad.push("the firewall is NOT loaded: run <code>sudo thorn apply</code>".into());
+        bad.push(t("the firewall is NOT loaded: run <code>sudo thorn apply</code>").into());
     }
     if hub.timer != "active" {
-        bad.push(format!(
-            "the block timer is {}: blocks and root time will not expire",
-            esc(&hub.timer)
+        bad.push(tr!(
+            "the block timer is {state}: blocks and root time will not expire",
+            state = hub.timer
         ));
     }
     let runs_claude = o
@@ -1135,14 +1176,16 @@ fn health(o: &Overview) -> String {
         .any(|s| s.agents.iter().any(|a| a.agent == crate::config::CLAUDE));
     if hub.claude_version.is_none() && runs_claude {
         bad.push(
-            "Claude Code is not installed: install it under <a href=\"/settings#claude\">Settings</a>".into(),
+            t("Claude Code is not installed: install it under <a href=\"/settings#claude\">Settings</a>").into(),
         );
     }
     if hub.admin_from.is_empty() {
         bad.push(
-            "admin from anywhere: anything that reaches the hub may try to log in. \
-             <a href=\"/settings#inbound.admin_from\">List your devices</a>"
-                .into(),
+            t(
+                "admin from anywhere: anything that reaches the hub may try to log in. \
+               <a href=\"/settings#inbound.admin_from\">List your devices</a>",
+            )
+            .into(),
         );
     }
     for h in &o.hosts {
@@ -1156,41 +1199,47 @@ fn health(o: &Overview) -> String {
         }
     }
     if hub.memory_available_mb.is_some_and(|m| m <= 300) {
-        bad.push(format!(
-            "low memory: {} MB free",
-            hub.memory_available_mb.unwrap_or(0)
+        bad.push(tr!(
+            "low memory: {mb} MB free",
+            mb = hub.memory_available_mb.unwrap_or(0)
         ));
     }
     let facts = format!(
-        "<dl class=\"facts\"><dt>Firewall</dt><dd>{}</dd><dt>Block timer</dt><dd>{}</dd><dt>Claude Code</dt><dd>{}</dd>\
-         <dt>Admin from</dt><dd>{}</dd><dt>Refused inbound</dt><dd>{} address(es)</dd><dt>Memory free</dt><dd>{}</dd></dl>",
-        if hub.firewall_loaded { "on" } else { "NOT LOADED" },
+        "<dl class=\"facts\"><dt>{}</dt><dd>{}</dd><dt>{}</dt><dd>{}</dd><dt>Claude Code</dt><dd>{}</dd>\
+         <dt>{}</dt><dd>{}</dd><dt>{}</dt><dd>{}</dd><dt>{}</dt><dd>{}</dd></dl>",
+        t("Firewall"),
+        if hub.firewall_loaded { t("on") } else { t("NOT LOADED") },
+        t("Block timer"),
         esc(&hub.timer),
-        esc(hub.claude_version.as_deref().unwrap_or("missing")),
+        esc(hub.claude_version.as_deref().unwrap_or(t("missing"))),
+        t("Admin from"),
         if hub.admin_from.is_empty() {
-            "anywhere".to_string()
+            t("anywhere").to_string()
         } else {
             esc(&hub.admin_from.iter().map(|a| a.to_string()).collect::<Vec<_>>().join(", "))
         },
-        hub.denied_inbound.len(),
+        t("Refused inbound"),
+        tr!("{n} address(es)", n = hub.denied_inbound.len()),
+        t("Memory free"),
         hub.memory_available_mb.map(|m| format!("{m} MB")).unwrap_or_else(|| "-".into()),
     );
     if bad.is_empty() {
         format!(
-            "<details class=\"health ok\"><summary><span class=\"dot ok\"></span>All hub checks pass</summary>{facts}</details>"
+            "<details class=\"health ok\"><summary><span class=\"dot ok\"></span>{}</summary>{facts}</details>",
+            t("All hub checks pass")
         )
     } else {
         format!(
-            "<details class=\"health bad\" open><summary><span class=\"dot bad\"></span>{} hub check(s) need you</summary>\
+            "<details class=\"health bad\" open><summary><span class=\"dot bad\"></span>{}</summary>\
              <ul>{}</ul>{facts}</details>",
-            bad.len(),
+            tr!("{n} hub check(s) need you", n = bad.len()),
             bad.iter().map(|b| format!("<li>{b}</li>")).collect::<String>()
         )
     }
 }
 
 fn map_page(c: &Ctx, flash: &Flash) -> Reply {
-    let o = match overview_or_error(c, "Map", flash) {
+    let o = match overview_or_error(c, t("Map"), flash) {
         Ok(o) => o,
         Err(r) => return r,
     };
@@ -1205,7 +1254,7 @@ fn map_page(c: &Ctx, flash: &Flash) -> Reply {
                 "<li><a href=\"/space/{}\">{}</a>: {}</li>",
                 url_encode(&s.name),
                 esc(&s.name),
-                esc(&s.state)
+                esc(&state_word(&s.state))
             )
         })
         .chain(o.hosts.iter().filter(|h| h.blocked).map(|h| {
@@ -1219,31 +1268,47 @@ fn map_page(c: &Ctx, flash: &Flash) -> Reply {
         .collect();
     if !attention.is_empty() {
         b.push_str(&format!(
-            "<section class=\"card attention\"><h2>Needs attention</h2><ul>{}</ul></section>",
+            "<section class=\"card attention\"><h2>{}</h2><ul>{}</ul></section>",
+            t("Needs attention"),
             attention.join("")
         ));
     }
     b.push_str(&format!(
         "<section class=\"card graph-card\"><div class=\"graph-tools\" hidden>\
-         <button type=\"button\" data-map=\"in\" title=\"Zoom in\">+</button>\
-         <button type=\"button\" data-map=\"out\" title=\"Zoom out\">−</button>\
-         <button type=\"button\" data-map=\"fit\">Fit</button>\
-         <button type=\"button\" data-map=\"reset\" title=\"Put every box back where it started\">Reset layout</button>\
-         <span class=\"hint\">Drag boxes to arrange them; drag the background to pan.</span></div>\
+         <button type=\"button\" data-map=\"in\" title=\"{}\">+</button>\
+         <button type=\"button\" data-map=\"out\" title=\"{}\">−</button>\
+         <button type=\"button\" data-map=\"fit\">{}</button>\
+         <button type=\"button\" data-map=\"reset\" title=\"{}\">{}</button>\
+         <span class=\"hint\">{}</span></div>\
          <div class=\"graph-wrap\" id=\"map\" data-refresh=\"/map.svg\">{}</div>\
-         <p class=\"legend\"><span class=\"dot ok\"></span>running <span class=\"dot warn\"></span>needs \
-         login <span class=\"dot idle\"></span>stopped <span class=\"dot bad\"></span>failed \
-         <span class=\"swatch ro\"></span>read-only login <span class=\"swatch user\"></span>user login \
+         <p class=\"legend\"><span class=\"dot ok\"></span>{} <span class=\"dot warn\"></span>{} \
+         <span class=\"dot idle\"></span>{} <span class=\"dot bad\"></span>{} \
+         <span class=\"swatch ro\"></span>{} <span class=\"swatch user\"></span>{} \
          <span class=\"swatch admin\"></span>root \
-         <span class=\"swatch cut\"></span>blocked (a machine you cut off) \
-         <span class=\"swatch uses\"></span>a service it uses \
-         <span>Arrows point the way commands go: from you, through the Claude app or the hub, to a space, to its \
-         machine. Every connection is opened from the left end except Claude's Remote Control, which the space \
-         keeps open out to the Claude app; machines never connect back to the hub. Frames are a company's cloud, this hub, \
-         and your networks.</span></p></section>",
-        map::svg(&o)
+         <span class=\"swatch cut\"></span>{} \
+         <span class=\"swatch uses\"></span>{} \
+         <span>{}</span></p></section>",
+        t("Zoom in"),
+        t("Zoom out"),
+        t("Fit"),
+        t("Put every box back where it started"),
+        t("Reset layout"),
+        t("Drag boxes to arrange them; drag the background to pan."),
+        map::svg(&o),
+        t("running"),
+        t("needs login"),
+        t("stopped"),
+        t("failed"),
+        t("read-only login"),
+        t("user login"),
+        t("blocked (a machine you cut off)"),
+        t("a service it uses"),
+        t("Arrows point the way commands go: from you, through the Claude app or the hub, to a space, to its \
+           machine. Every connection is opened from the left end except Claude's Remote Control, which the space \
+           keeps open out to the Claude app; machines never connect back to the hub. Frames are a company's cloud, \
+           this hub, and your networks."),
     ));
-    Reply::Html(200, page(c, "Map", &b, flash))
+    Reply::Html(200, page(c, t("Map"), &b, flash))
 }
 
 /// Where the space is reached from: the Claude app (Claude's Remote
@@ -1252,20 +1317,58 @@ fn reach_badge(s: &SpaceView) -> String {
     let mut b = Vec::new();
     if s.has(crate::config::CLAUDE) {
         b.push(if s.remote_control {
-            "<span class=\"badge\" title=\"Claude's Remote Control is on\">Claude app</span>"
+            format!(
+                "<span class=\"badge\" title=\"{}\">{}</span>",
+                t("Claude's Remote Control is on"),
+                t("Claude app")
+            )
         } else {
-            "<span class=\"badge local\">local only</span>"
+            format!("<span class=\"badge local\">{}</span>", t("local only"))
         });
     }
     if s.codex_remote {
-        b.push("<span class=\"badge\" title=\"Codex's Remote Control is on\">Codex app</span>");
+        b.push(format!(
+            "<span class=\"badge\" title=\"{}\">{}</span>",
+            t("Codex's Remote Control is on"),
+            t("Codex app")
+        ));
     } else if s.bridged.is_some() {
-        b.push("<span class=\"badge\">chats on the hub</span>");
+        b.push(format!(
+            "<span class=\"badge\">{}</span>",
+            t("chats on the hub")
+        ));
     }
     if b.is_empty() {
-        b.push("<span class=\"badge\">terminal</span>");
+        b.push(format!("<span class=\"badge\">{}</span>", t("terminal")));
     }
     b.join(" ")
+}
+
+/// What an account may do with a space it does not own, as a badge.
+fn level_text(l: crate::state::Level) -> &'static str {
+    use crate::state::Level;
+    match l {
+        Level::View => t("you may view"),
+        Level::Use => t("you may use"),
+        Level::Manage => t("you may manage"),
+        Level::Owner => t("owner"),
+    }
+}
+
+/// A space's or agent's state ("running", "needs login"…) in the page's
+/// language; one it does not know stays as it is.
+fn state_word(s: &str) -> String {
+    match s {
+        "running" => t("running"),
+        "stopped" => t("stopped"),
+        "failed" => t("failed"),
+        "needs login" => t("needs login"),
+        "activating" => t("starting"),
+        "deactivating" => t("stopping"),
+        "no agent" => t("no agent"),
+        other => return other.to_string(),
+    }
+    .to_string()
 }
 
 /// "claude · codex", with how each stands where it is not running.
@@ -1277,7 +1380,7 @@ fn agents_meta(s: &SpaceView) -> String {
             if a.state == "running" || s.agents.len() == 1 {
                 label
             } else {
-                format!("{label} ({})", esc(&a.state))
+                format!("{label} ({})", esc(&state_word(&a.state)))
             }
         })
         .collect::<Vec<_>>()
@@ -1288,28 +1391,31 @@ fn space_controls(c: &Ctx, s: &SpaceView) -> String {
     let n = url_encode(&s.name);
     let revoke = if s.rooted() {
         format!(
-            "<form method=\"post\" action=\"/space/{n}/root-off\" class=\"inline\" data-confirm=\"Take root back from {}? \
-             What it runs as root now is cut off.\">{}<input type=\"hidden\" name=\"host\" value=\"*\">\
-             <button>Take root back</button></form>",
-            esc(&s.name),
-            csrf(c)
+            "<form method=\"post\" action=\"/space/{n}/root-off\" class=\"inline\" data-confirm=\"{}\">{}\
+             <input type=\"hidden\" name=\"host\" value=\"*\"><button>{}</button></form>",
+            tr!("Take root back from {space}? What it runs as root now is cut off.", space = s.name),
+            csrf(c),
+            t("Take root back")
         )
     } else {
         String::new()
     };
     if s.state == "needs login" {
-        return format!("<a class=\"btn primary\" href=\"/space/{n}#login\">Sign in</a>{revoke}");
+        return format!(
+            "<a class=\"btn primary\" href=\"/space/{n}#login\">{}</a>{revoke}",
+            t("Sign in")
+        );
     }
     if s.state == "running" {
         format!(
             "{}{}{revoke}",
-            button(c, &format!("/space/{n}/restart"), "Restart", "", ""),
-            button(c, &format!("/space/{n}/stop"), "Stop", "", "")
+            button(c, &format!("/space/{n}/restart"), t("Restart"), "", ""),
+            button(c, &format!("/space/{n}/stop"), t("Stop"), "", "")
         )
     } else {
         format!(
             "{}{revoke}",
-            button(c, &format!("/space/{n}/start"), "Start", "primary", "")
+            button(c, &format!("/space/{n}/start"), t("Start"), "primary", "")
         )
     }
 }
@@ -1319,14 +1425,20 @@ fn space_controls(c: &Ctx, s: &SpaceView) -> String {
 fn machine_badge(m: &MachineView) -> String {
     use crate::state::Tier;
     match (m.tier, m.root.as_ref().and_then(|r| r.until)) {
-        (Tier::ReadOnly, _) => "<span class=\"badge ro\">read-only</span>".into(),
+        (Tier::ReadOnly, _) => format!("<span class=\"badge ro\">{}</span>", t("read-only")),
         (Tier::User, _) if m.root.as_ref().is_some_and(|r| r.ask) => {
-            "<span class=\"badge user\">user · root on approval</span>".into()
+            format!(
+                "<span class=\"badge user\">{}</span>",
+                t("user · root on approval")
+            )
         }
-        (Tier::User, _) => "<span class=\"badge user\">user</span>".into(),
+        (Tier::User, _) => format!("<span class=\"badge user\">{}</span>", t("user")),
         (Tier::Root, Some(u)) => format!(
-            "<span class=\"badge admin\">root · {} left</span>",
-            esc(&crate::ops::describe_left(u, crate::state::now()))
+            "<span class=\"badge admin\">{}</span>",
+            tr!(
+                "root · {time} left",
+                time = crate::ops::describe_left(u, crate::state::now())
+            )
         ),
         (Tier::Root, None) => "<span class=\"badge admin\">root</span>".into(),
     }
@@ -1363,15 +1475,22 @@ fn root_select(default: &str, ask: bool) -> String {
     })
     .collect();
     let ask = if ask {
-        "<option value=\"ask\">on approval: each command waits for you</option>"
+        format!(
+            "<option value=\"ask\">{}</option>",
+            t("on approval: each command waits for you")
+        )
     } else {
-        ""
+        String::new()
     };
     format!(
-        "<label>For <select name=\"root_for\">{o}<option value=\"custom\">custom…</option>\
-         <option value=\"forever\">until taken back</option>{ask}</select></label>\
-         <label class=\"root-hours\">Custom: hours (1–72) <input name=\"root_hours\" type=\"number\" min=\"1\" max=\"72\" \
-         step=\"1\" placeholder=\"36\"></label>"
+        "<label>{} <select name=\"root_for\">{o}<option value=\"custom\">{}</option>\
+         <option value=\"forever\">{}</option>{ask}</select></label>\
+         <label class=\"root-hours\">{} <input name=\"root_hours\" type=\"number\" min=\"1\" max=\"72\" \
+         step=\"1\" placeholder=\"36\"></label>",
+        t("For"),
+        t("custom…"),
+        t("until taken back"),
+        t("Custom: hours (1–72)"),
     )
 }
 
@@ -1379,9 +1498,9 @@ fn root_select(default: &str, ask: bool) -> String {
 /// it now, grey when not, with why in its title.
 fn link_icon(s: &MachineView) -> String {
     let (class, word) = if s.linked {
-        ("ok", "connected")
+        ("ok", t("connected"))
     } else {
-        ("off", "not connected")
+        ("off", t("not connected"))
     };
     format!(
         "<span class=\"reach-link {class}\" role=\"img\" aria-label=\"{word}: {why}\" title=\"{word}: {why}\">\
@@ -1411,7 +1530,7 @@ fn space_card(c: &Ctx, s: &SpaceView) -> String {
     let chats = s
         .agent(crate::config::CLAUDE)
         .and_then(|a| a.chats_24h)
-        .map(|n| format!(" · {n} Claude chat(s) today"))
+        .map(|n| format!(" · {}", tr!("{n} Claude chat(s) today", n = n)))
         .unwrap_or_default();
     format!(
         "<article class=\"item\"><div class=\"item-head\"><span class=\"dot {}\"></span>\
@@ -1424,7 +1543,7 @@ fn space_card(c: &Ctx, s: &SpaceView) -> String {
         reach_badge(s),
         machines_line(s),
         agents_meta(s),
-        esc(&s.state),
+        esc(&state_word(&s.state)),
         space_controls(c, s)
     )
 }
@@ -1440,29 +1559,36 @@ fn agents_card(c: &Ctx, s: &SpaceView, available: &[String]) -> String {
         .map(|a| {
             let hidden = format!("<input type=\"hidden\" name=\"agent\" value=\"{}\">", esc(&a.agent));
             let control = match a.state.as_str() {
-                "needs login" => format!("<a class=\"btn\" href=\"/space/{n}#login\">Sign in</a>"),
+                "needs login" => format!(
+                    "<a class=\"btn\" href=\"/space/{n}#login\">{}</a>",
+                    t("Sign in")
+                ),
                 "running" => format!(
                     "{}{}",
-                    button(c, &format!("/space/{n}/restart"), "Restart", "", &hidden),
-                    button(c, &format!("/space/{n}/stop"), "Stop", "", &hidden)
+                    button(c, &format!("/space/{n}/restart"), t("Restart"), "", &hidden),
+                    button(c, &format!("/space/{n}/stop"), t("Stop"), "", &hidden)
                 ),
-                _ => button(c, &format!("/space/{n}/start"), "Start", "primary", &hidden),
+                _ => button(c, &format!("/space/{n}/start"), t("Start"), "primary", &hidden),
             };
             let remove = if several {
                 pop_dialog(
                     c,
                     &format!("/space/{n}/agent-rm"),
-                    "Remove",
+                    t("Remove"),
                     "danger",
-                    &format!("Remove {} from {}", a.agent, s.name),
+                    &trt!("Remove {agent} from {space}", agent = a.agent, space = s.name),
                     &format!(
-                        "{hidden}<p>{} stops and its user here goes. Its sign-in and chats are archived on \
-                         the hub unless you delete them.</p><label class=\"check\"><input type=\"checkbox\" \
-                         name=\"purge\"> Also delete its files</label>{}",
-                        esc(&a.agent),
+                        "{hidden}<p>{}</p><label class=\"check\"><input type=\"checkbox\" \
+                         name=\"purge\"> {}</label>{}",
+                        tr!(
+                            "{agent} stops and its user here goes. Its sign-in and chats are archived on \
+                             the hub unless you delete them.",
+                            agent = a.agent
+                        ),
+                        t("Also delete its files"),
                         code_field()
                     ),
-                    "Remove",
+                    t("Remove"),
                 )
             } else {
                 String::new()
@@ -1472,29 +1598,34 @@ fn agents_card(c: &Ctx, s: &SpaceView, available: &[String]) -> String {
                  <div class=\"buttons\">{control}{remove}</div></li>",
                 map::state_class(&a.state),
                 esc(&crate::space_cmd::agent_label(&a.agent, s.mode)),
-                esc(&a.state),
+                esc(&state_word(&a.state)),
                 a.memory_mb.map(|m| format!(" · {m} MB")).unwrap_or_default(),
             )
         })
         .collect();
     let more: Vec<&String> = available.iter().filter(|a| !s.has(a)).collect();
-    let add = if more.is_empty() {
-        String::new()
-    } else {
-        format!(
+    let add =
+        if more.is_empty() {
+            String::new()
+        } else {
+            format!(
             "<form method=\"post\" action=\"/space/{n}/agent-add\" class=\"stack\">{}\
-             <div class=\"fields\"><label>Add <select name=\"add\">{}</select></label>{}</div>\
-             <p class=\"hint\">It runs as a user of its own here (it cannot read the others' sign-in or chats), \
-             and may do on the space's machines what the space may.</p><div><button>Add agent</button></div></form>",
+             <div class=\"fields\"><label>{} <select name=\"add\">{}</select></label>{}</div>\
+             <p class=\"hint\">{}</p><div><button>{}</button></div></form>",
             csrf(c),
+            t("Add"),
             more.iter()
                 .map(|a| format!("<option>{}</option>", esc(a)))
                 .collect::<String>(),
-            code_field()
+            code_field(),
+            t("It runs as a user of its own here (it cannot read the others' sign-in or chats), \
+               and may do on the space's machines what the space may."),
+            t("Add agent"),
         )
-    };
+        };
     format!(
-        "<section class=\"card\" id=\"agents\"><h2>Agents</h2><ul class=\"agents\">{rows}</ul>{add}</section>"
+        "<section class=\"card\" id=\"agents\"><h2>{}</h2><ul class=\"agents\">{rows}</ul>{add}</section>",
+        t("Agents")
     )
 }
 
@@ -1527,7 +1658,7 @@ fn offers(h: &HostView, want: &str) -> bool {
 /// The rules of a space's name, for the form (state::validate_name).
 const NAME_PATTERN: &str = "[a-z][a-z0-9\\-]{0,31}";
 const NAME_RULES: &str =
-    "1–32 characters: lowercase letters, digits and '-', starting with a letter";
+    nt("1–32 characters: lowercase letters, digits and '-', starting with a letter");
 
 fn new_space_form(c: &Ctx, o: &Overview) -> String {
     let first = o.hosts.first();
@@ -1562,18 +1693,18 @@ fn new_space_form(c: &Ctx, o: &Overview) -> String {
             if on { "" } else { " disabled" },
         )
     };
-    let root = choice("root", "<b>root</b>: can change anything there");
+    let root = choice("root", t("<b>root</b>: can change anything there"));
     let ask = choice(
         "ask",
-        "<b>user, root on approval</b>: each command it wants as root waits for you",
+        t("<b>user, root on approval</b>: each command it wants as root waits for you"),
     );
     let user = choice(
         "user",
-        "<b>user</b>: its own files in /srv/&lt;space&gt; and its own containers",
+        t("<b>user</b>: its own files in /srv/&lt;space&gt; and its own containers"),
     );
     let ro = choice(
         "read-only",
-        "<b>read-only</b>: reads logs and container status; changes nothing",
+        t("<b>read-only</b>: reads logs and container status; changes nothing"),
     );
     let limits = first.and_then(|h| h.limits.clone()).unwrap_or_default();
     // Options of each agent, shown while it is ticked.
@@ -1582,26 +1713,31 @@ fn new_space_form(c: &Ctx, o: &Overview) -> String {
         .iter()
         .map(|a| {
             let claude = a == crate::config::CLAUDE;
-            let title = match a.as_str() {
-                crate::config::CLAUDE => "Claude Code options".to_string(),
-                crate::config::CODEX => "Codex options".to_string(),
-                crate::config::ANTIGRAVITY => "Antigravity options".to_string(),
-                other => format!("{other} options"),
-            };
+            let title = tr!(
+                "{agent} options",
+                agent = match a.as_str() {
+                    crate::config::CLAUDE => "Claude Code".to_string(),
+                    other => crate::config::agent_title(other),
+                }
+            );
             let only_claude = if claude {
-                "<label>Remote Control name, as the Claude app lists it <input name=\"rc_name\" \
-                 placeholder=\"machine-space\" pattern=\"[A-Za-z0-9_\\-][A-Za-z0-9_.\\-]*\" maxlength=\"64\"></label>\
-                 <label class=\"check\"><input type=\"checkbox\" name=\"single\"> One conversation, also typed into \
-                 on the terminal</label>\
-                 <label class=\"check\"><input type=\"checkbox\" name=\"local\"> No Remote Control: not in the \
-                 Claude app, only from this hub</label>"
+                format!(
+                    "<label>{} <input name=\"rc_name\" \
+                     placeholder=\"machine-space\" pattern=\"[A-Za-z0-9_\\-][A-Za-z0-9_.\\-]*\" maxlength=\"64\"></label>\
+                     <label class=\"check\"><input type=\"checkbox\" name=\"single\"> {}</label>\
+                     <label class=\"check\"><input type=\"checkbox\" name=\"local\"> {}</label>",
+                    t("Remote Control name, as the Claude app lists it"),
+                    t("One conversation, also typed into on the terminal"),
+                    t("No Remote Control: not in the Claude app, only from this hub"),
+                )
             } else {
-                ""
+                String::new()
             };
             format!(
                 "<details class=\"more\" data-agent=\"{a}\"{}><summary>{title}</summary><div class=\"stack\">{only_claude}\
-                 <label>Extra arguments <input name=\"args-{a}\" placeholder=\"{}\"></label></div></details>",
+                 <label>{} <input name=\"args-{a}\" placeholder=\"{}\"></label></div></details>",
                 if claude { "" } else { " hidden" },
+                t("Extra arguments"),
                 if claude { "--permission-mode acceptEdits" } else { "" },
                 a = esc(a),
             )
@@ -1609,21 +1745,36 @@ fn new_space_form(c: &Ctx, o: &Overview) -> String {
         .collect();
     let taken: Vec<&str> = o.spaces.iter().map(|s| s.name.as_str()).collect();
     format!(
-        "<details class=\"card add\"{open}><summary>+ New space</summary>\
+        "<details class=\"card add\"{open}><summary>{new_space}</summary>\
          <form method=\"post\" action=\"/spaces\" class=\"stack\" data-offers data-new-space>{csrf}\
-         <div class=\"fields\"><label>Name <input name=\"name\" required pattern=\"{NAME_PATTERN}\" maxlength=\"32\" \
+         <div class=\"fields\"><label>{name} <input name=\"name\" required pattern=\"{NAME_PATTERN}\" maxlength=\"32\" \
          autocomplete=\"off\" autocapitalize=\"none\" spellcheck=\"false\" placeholder=\"web-claude\" \
-         title=\"{NAME_RULES}\" data-taken=\"{taken}\"><span class=\"t-bad\" data-name-taken hidden></span><span class=\"hint\">{NAME_RULES}. It is the space's \
-         address here (/space/&lt;name&gt;) and its folder on the machines.</span></label>\
-         <label>Machine <select name=\"host\">{hosts}</select></label></div>\
-         <fieldset class=\"agent-pick\"><legend>Agents</legend>{agents}\
-         <p class=\"hint\">Each runs as a user of its own on this hub (none reads another's sign-in or chats) \
-         and works on the machines as the space does. More can be added later.</p></fieldset>\
-         <fieldset class=\"login-pick\"><legend>Login on the machine</legend>\
-         {root}<div class=\"fields sub\">{rootsel}<label>Then <select name=\"then\">\
-         <option value=\"user\">user</option><option value=\"read-only\">read-only</option></select></label></div>\
+         title=\"{rules}\" data-taken=\"{taken}\"><span class=\"t-bad\" data-name-taken hidden></span>\
+         <span class=\"hint\">{rules_hint}</span></label>\
+         <label>{machine} <select name=\"host\">{hosts}</select></label></div>\
+         <fieldset class=\"agent-pick\"><legend>{agents_word}</legend>{agents}\
+         <p class=\"hint\">{agents_hint}</p></fieldset>\
+         <fieldset class=\"login-pick\"><legend>{login_word}</legend>\
+         {root}<div class=\"fields sub\">{rootsel}<label>{then} <select name=\"then\">\
+         <option value=\"user\">{user_word}</option><option value=\"read-only\">{ro_word}</option></select></label></div>\
          {ask}{user}{ro}<p class=\"hint\" data-limits{lim_hidden}>{lim}</p></fieldset>\
-         {opts}<div><button class=\"primary\">Create space</button></div></form></details>",
+         {opts}<div><button class=\"primary\">{create}</button></div></form></details>",
+        new_space = t("+ New space"),
+        name = t("Name"),
+        rules = t(NAME_RULES),
+        rules_hint = tr!(
+            "{rules}. It is the space's address here (/space/&lt;name&gt;) and its folder on the machines.",
+            rules = t(NAME_RULES)
+        ),
+        machine = t("Machine"),
+        agents_word = t("Agents"),
+        agents_hint = t("Each runs as a user of its own on this hub (none reads another's sign-in or chats) \
+                         and works on the machines as the space does. More can be added later."),
+        login_word = t("Login on the machine"),
+        then = t("Then"),
+        user_word = t("user"),
+        ro_word = t("read-only"),
+        create = t("Create space"),
         open = if o.spaces.is_empty() { " open" } else { "" },
         csrf = csrf(c),
         rootsel = root_select("8h", false),
@@ -1634,24 +1785,32 @@ fn new_space_form(c: &Ctx, o: &Overview) -> String {
 }
 
 fn spaces_page(c: &Ctx, flash: &Flash) -> Reply {
-    let o = match overview_or_error(c, "Spaces", flash) {
+    let o = match overview_or_error(c, t("Spaces"), flash) {
         Ok(o) => o,
         Err(r) => return r,
     };
-    let mut b = String::from(
-        "<h1>Spaces</h1><p class=\"hint\">A space is what AI agents may do on one or more machines: its logins \
-         there, keys, firewall rules and secrets. Its agents (Claude, Codex) each run as a user of their own here, \
-         with chats of their own. Add machines and agents to a space on its page.</p>",
+    let mut b = format!(
+        "<h1>{}</h1><p class=\"hint\">{}</p>",
+        t("Spaces"),
+        t("A space is what AI agents may do on one or more machines: its logins \
+           there, keys, firewall rules and secrets. Its agents (Claude, Codex) each run as a user of their own here, \
+           with chats of their own. Add machines and agents to a space on its page.")
     );
     if !c.admin {
-        b.push_str("<p class=\"hint\">These are the spaces you own or that are shared with you. A hub admin makes new ones.</p>");
+        b.push_str(&format!(
+            "<p class=\"hint\">{}</p>",
+            t("These are the spaces you own or that are shared with you. A hub admin makes new ones.")
+        ));
     } else if o.hosts.is_empty() {
-        b.push_str("<p>Add a machine first, under <a href=\"/hosts\">Machines</a>.</p>");
+        b.push_str(&format!(
+            "<p>{}</p>",
+            t("Add a machine first, under <a href=\"/hosts\">Machines</a>.")
+        ));
     } else {
         b.push_str(&new_space_form(c, &o));
     }
     if o.spaces.is_empty() {
-        b.push_str("<p>No spaces yet.</p>");
+        b.push_str(&format!("<p>{}</p>", t("No spaces yet.")));
     } else {
         b.push_str("<div class=\"items\">");
         for s in &o.spaces {
@@ -1659,7 +1818,7 @@ fn spaces_page(c: &Ctx, flash: &Flash) -> Reply {
         }
         b.push_str("</div>");
     }
-    Reply::Html(200, page(c, "Spaces", &b, flash))
+    Reply::Html(200, page(c, t("Spaces"), &b, flash))
 }
 
 fn space_page(c: &Ctx, name: &str, flash: &Flash) -> Reply {
@@ -1668,7 +1827,10 @@ fn space_page(c: &Ctx, name: &str, flash: &Flash) -> Reply {
         Err(r) => return r,
     };
     let Some(s) = o.spaces.iter().find(|s| s.name == name) else {
-        return Reply::Html(404, page(c, name, "<h1>No such space</h1>", flash));
+        return Reply::Html(
+            404,
+            page(c, name, &format!("<h1>{}</h1>", t("No such space")), flash),
+        );
     };
     let n = url_encode(&s.name);
     let claude = s.has(crate::config::CLAUDE);
@@ -1684,19 +1846,23 @@ fn space_page(c: &Ctx, name: &str, flash: &Flash) -> Reply {
         esc(&s.name),
         if can_use { space_controls(c, s) } else { String::new() },
         if can_manage {
-            rename_dialog(c, &format!("/space/{n}/rename"), "space", "new", &s.name, "", "")
+            rename_dialog(c, &format!("/space/{n}/rename"), t("Rename space"), "new", &s.name, "", "")
         } else {
             String::new()
         },
         machines_line(s),
         agents_meta(s),
-        esc(&s.state),
+        esc(&state_word(&s.state)),
         s.memory_mb.map(|m| format!(" · {m} MB")).unwrap_or_default(),
         reach_badge(s),
         if lvl < Level::Owner {
             format!(
-                " <span class=\"badge\" title=\"owned by {}\">you may {lvl}</span>",
-                esc(s.owner.as_deref().unwrap_or("the hub admins"))
+                " <span class=\"badge\" title=\"{}\">{}</span>",
+                tr!(
+                    "owned by {owner}",
+                    owner = s.owner.as_deref().unwrap_or(t("the hub admins"))
+                ),
+                level_text(lvl)
             )
         } else {
             String::new()
@@ -1707,18 +1873,25 @@ fn space_page(c: &Ctx, name: &str, flash: &Flash) -> Reply {
         .any(|m| m.tier == crate::state::Tier::Root)
         && s.unattended
     {
-        b.push_str(
-            "<p class=\"flash err\">This space has root and skips permission prompts (its arguments include auto or \
-             bypass permission mode): its agent changes the machine without asking. Take root back when it is \
-             not needed, or drop those arguments.</p>",
-        );
+        b.push_str(&format!(
+            "<p class=\"flash err\">{}</p>",
+            t("This space has root and skips permission prompts (its arguments include auto or \
+               bypass permission mode): its agent changes the machine without asking. Take root back when it is \
+               not needed, or drop those arguments.")
+        ));
     }
     if s.reachable.is_empty() {
-        b.push_str("<p class=\"t-bad\">It can reach no machine right now (blocked?).</p>");
+        b.push_str(&format!(
+            "<p class=\"t-bad\">{}</p>",
+            t("It can reach no machine right now (blocked?).")
+        ));
     } else if s.reachable.len() > 1 {
         b.push_str(&format!(
-            "<p class=\"hint\">Can reach now: {}</p>",
-            esc(&s.reachable.join(", "))
+            "<p class=\"hint\">{}</p>",
+            tr!(
+                "Can reach now: {machines}",
+                machines = s.reachable.join(", ")
+            )
         ));
     }
 
@@ -1739,35 +1912,48 @@ fn space_page(c: &Ctx, name: &str, flash: &Flash) -> Reply {
         };
         if a.agent == crate::config::CODEX {
             b.push_str(&format!(
-                "<section class=\"card attention\" id=\"login\"><h2>Sign in to Codex</h2><p>Codex signs in once, \
-                 either way.</p><h3>With a ChatGPT account</h3><p class=\"hint\">Start, open the page on any device and \
-                 enter the code shown here. Device code sign-in must be allowed for your account or workspace (ChatGPT \
-                 settings, Security).</p>{}<h3>With an OpenAI API key</h3><p class=\"hint\">Billed to the key's \
-                 organization. Give the space a key of its own, with only the permissions Codex needs, so it can be \
-                 revoked alone.</p><form method=\"post\" action=\"/space/{n}/login-key\" class=\"stack\">{}\
-                 <label>API key <input name=\"key\" type=\"password\" required autocomplete=\"off\" spellcheck=\"false\"></label>\
-                 <div><button>Sign in with the key</button></div></form></section>",
-                button(c, &format!("/space/{n}/login"), "Start sign-in", "primary", &hidden),
-                csrf(c)
+                "<section class=\"card attention\" id=\"login\"><h2>{}</h2><p>{}</p><h3>{}</h3><p class=\"hint\">{}</p>\
+                 {}<h3>{}</h3><p class=\"hint\">{}</p><form method=\"post\" action=\"/space/{n}/login-key\" class=\"stack\">{}\
+                 <label>{} <input name=\"key\" type=\"password\" required autocomplete=\"off\" spellcheck=\"false\"></label>\
+                 <div><button>{}</button></div></form></section>",
+                t("Sign in to Codex"),
+                t("Codex signs in once, either way."),
+                t("With a ChatGPT account"),
+                t("Start, open the page on any device and enter the code shown here. Device code sign-in must be \
+                   allowed for your account or workspace (ChatGPT settings, Security)."),
+                button(c, &format!("/space/{n}/login"), t("Start sign-in"), "primary", &hidden),
+                t("With an OpenAI API key"),
+                t("Billed to the key's organization. Give the space a key of its own, with only the permissions \
+                   Codex needs, so it can be revoked alone."),
+                csrf(c),
+                t("API key"),
+                t("Sign in with the key"),
             ));
         } else if a.agent == crate::config::ANTIGRAVITY {
             b.push_str(&format!(
-                "<section class=\"card attention\" id=\"login\"><h2>Sign in to Antigravity</h2><p>Antigravity signs in once, \
-                 either way.</p><h3>With a Google account</h3><p class=\"hint\">Start, open the Google page on any \
-                 device, sign in, then paste the code it shows. Google's own terms apply: one account per person, not \
-                 shared between people.</p>{}<h3>With a Gemini API key</h3><p class=\"hint\">\
-                 From Google AI Studio; billed to its project, or within the free tier's limits. Give the space a key \
-                 of its own, so it can be revoked alone.</p><form method=\"post\" action=\"/space/{n}/login-key\" \
-                 class=\"stack\">{}<label>API key <input name=\"key\" type=\"password\" required autocomplete=\"off\" \
-                 spellcheck=\"false\"></label><div><button>Sign in with the key</button></div></form></section>",
-                button(c, &format!("/space/{n}/login"), "Start sign-in", "primary", &hidden),
-                csrf(c)
+                "<section class=\"card attention\" id=\"login\"><h2>{}</h2><p>{}</p><h3>{}</h3><p class=\"hint\">{}</p>\
+                 {}<h3>{}</h3><p class=\"hint\">{}</p><form method=\"post\" action=\"/space/{n}/login-key\" \
+                 class=\"stack\">{}<label>{} <input name=\"key\" type=\"password\" required autocomplete=\"off\" \
+                 spellcheck=\"false\"></label><div><button>{}</button></div></form></section>",
+                t("Sign in to Antigravity"),
+                t("Antigravity signs in once, either way."),
+                t("With a Google account"),
+                t("Start, open the Google page on any device, sign in, then paste the code it shows. Google's own \
+                   terms apply: one account per person, not shared between people."),
+                button(c, &format!("/space/{n}/login"), t("Start sign-in"), "primary", &hidden),
+                t("With a Gemini API key"),
+                t("From Google AI Studio; billed to its project, or within the free tier's limits. Give the space a \
+                   key of its own, so it can be revoked alone."),
+                csrf(c),
+                t("API key"),
+                t("Sign in with the key"),
             ));
         } else if a.agent == crate::config::CLAUDE {
             b.push_str(&format!(
-                "<section class=\"card attention\" id=\"login\"><h2>Sign in to Claude</h2><p>Claude signs in once. \
-                 Start, open the link on any device, then paste the code it shows.</p>{}</section>",
-                button(c, &format!("/space/{n}/login"), "Start sign-in", "primary", &hidden)
+                "<section class=\"card attention\" id=\"login\"><h2>{}</h2><p>{}</p>{}</section>",
+                t("Sign in to Claude"),
+                t("Claude signs in once. Start, open the link on any device, then paste the code it shows."),
+                button(c, &format!("/space/{n}/login"), t("Start sign-in"), "primary", &hidden)
             ));
         }
     }
@@ -1811,35 +1997,38 @@ fn space_page(c: &Ctx, name: &str, flash: &Flash) -> Reply {
             })
             .collect();
         let where_chats = if is_codex {
-            format!(
-                "{} runs here behind the hub's bridge, which logs what happens; talk to it in the chats above.",
-                esc(&crate::config::agent_title(&a.agent))
+            tr!(
+                "{agent} runs here behind the hub's bridge, which logs what happens; talk to it in the chats above.",
+                agent = crate::config::agent_title(&a.agent)
             )
         } else if a.agent != crate::config::CLAUDE {
-            "The agent runs here.".to_string()
+            t("The agent runs here.").to_string()
         } else if s.remote_control {
-            format!(
-                "Chats themselves are in the Claude app or claude.ai/code under <b>{}</b>.",
-                esc(&s.rc_name)
+            tr!(
+                "Chats themselves are in the Claude app or claude.ai/code under <b>{name}</b>.",
+                name = s.rc_name
             )
         } else {
-            "Remote Control is off: this is the only way in, besides <code>sudo thorn attach</code> on the hub.".to_string()
+            t("Remote Control is off: this is the only way in, besides <code>sudo thorn attach</code> on the hub.")
+                .to_string()
         };
         let title = if several {
-            format!("Terminal: {}", esc(&a.agent))
+            tr!("Terminal: {agent}", agent = a.agent)
         } else {
-            "Terminal".to_string()
+            t("Terminal").to_string()
         };
         b.push_str(&format!(
-            "<section class=\"card\"><h2>{title}</h2><p class=\"hint\">What its terminal shows, refreshed every \
-             few seconds. {where_chats}</p>\
+            "<section class=\"card\"><h2>{title}</h2><p class=\"hint\">{} {where_chats}</p>\
              <pre class=\"screen\" data-src=\"/space/{n}/screen{q}\">…</pre>{}</section>",
+            t("What its terminal shows, refreshed every few seconds."),
             if can_use && !is_codex {
                 format!(
                     "<form method=\"post\" action=\"/space/{n}/send\" class=\"send typing\">{}{hidden}<input name=\"text\" \
-                     placeholder=\"type a line, Enter sends it\" autocomplete=\"off\"><button>Send</button></form>\
+                     placeholder=\"{}\" autocomplete=\"off\"><button>{}</button></form>\
                      <div class=\"buttons keys\">{keys}</div>",
-                    csrf(c)
+                    csrf(c),
+                    t("type a line, Enter sends it"),
+                    t("Send"),
                 )
             } else {
                 String::new()
@@ -1857,22 +2046,22 @@ fn space_page(c: &Ctx, name: &str, flash: &Flash) -> Reply {
     if claude {
         let (text, label, on, class) = if s.remote_control {
             (
-                format!(
+                tr!(
                     "Remote Control is on: Claude's chats are in the Claude app and on claude.ai/code under \
-                     <b>{}</b>, through Anthropic (the space connects out, nothing connects in). Turned off, \
+                     <b>{name}</b>, through Anthropic (the space connects out, nothing connects in). Turned off, \
                      Claude becomes one conversation reached only from this hub.",
-                    esc(&s.rc_name)
+                    name = s.rc_name
                 ),
-                "Turn Remote Control off",
+                t("Turn Remote Control off"),
                 "off",
                 "",
             )
         } else {
             (
-                "Remote Control is off: Claude is one conversation, reached only from this hub (the \
-                 terminal above, or <code>sudo thorn attach</code>). It does not show in the Claude app."
-                    .to_string(),
-                "Turn Remote Control on",
+                t("Remote Control is off: Claude is one conversation, reached only from this hub (the \
+                   terminal above, or <code>sudo thorn attach</code>). It does not show in the Claude app.")
+                .to_string(),
+                t("Turn Remote Control on"),
                 "on",
                 "primary",
             )
@@ -1882,27 +2071,36 @@ fn space_page(c: &Ctx, name: &str, flash: &Flash) -> Reply {
             .map(|a| a.dir.clone())
             .unwrap_or_default();
         let shown = if dir == s.rc_name {
-            format!(
-                "The Claude app lists it as <b>{}</b>, an environment named after its folder; \
+            tr!(
+                "The Claude app lists it as <b>{name}</b>, an environment named after its folder; \
                  each chat in it shows under the chat's own name. A new name makes a new \
                  environment: the old one stays in the app's list, offline, until Anthropic \
                  clears it (Claude Code has no way to remove it).",
-                esc(&dir)
+                name = dir
             )
         } else {
-            format!(
-                "The Claude app lists it as <b>{}</b> (its folder's name, from before v0.6). \
+            tr!(
+                "The Claude app lists it as <b>{name}</b> (its folder's name, from before v0.6). \
                  Give it a Remote Control name to change that.",
-                esc(&dir)
+                name = dir
             )
         };
         b.push_str(&format!(
-            "<section class=\"card\" id=\"claude-app\"><h2>Claude app</h2><p>{text}</p><p class=\"hint\">{shown}</p>\
-             <div class=\"buttons\"><form method=\"post\" action=\"/space/{n}/remote\" class=\"inline\" data-confirm=\"{}? The space restarts.\">{}\
+            "<section class=\"card\" id=\"claude-app\"><h2>{}</h2><p>{text}</p><p class=\"hint\">{shown}</p>\
+             <div class=\"buttons\"><form method=\"post\" action=\"/space/{n}/remote\" class=\"inline\" data-confirm=\"{}\">{}\
              <input type=\"hidden\" name=\"on\" value=\"{on}\"><button class=\"{class}\">{label}</button></form>{}</div></section>",
-            esc(label),
+            t("Claude app"),
+            tr!("{action}? The space restarts.", action = label),
             csrf(c),
-            rename_dialog(c, &format!("/space/{n}/rc-name"), "in the Claude app", "rc_name", &s.rc_name, "", "")
+            rename_dialog(
+                c,
+                &format!("/space/{n}/rc-name"),
+                t("Rename in the Claude app"),
+                "rc_name",
+                &s.rc_name,
+                "",
+                ""
+            )
         ));
     }
     if s.has(crate::config::CODEX) {
@@ -1911,12 +2109,15 @@ fn space_page(c: &Ctx, name: &str, flash: &Flash) -> Reply {
     b.push_str(&agents_card(c, s, &o.agents));
     b.push_str(&sharing_card(c, s, lvl));
     b.push_str(&format!(
-        "<section class=\"card danger\"><h2>Delete</h2><p>Stops the space and removes its user. Its files and \
-         conversations are archived on the hub unless you purge them.</p><form method=\"post\" action=\"/space/{n}/rm\" \
-         class=\"stack\" data-confirm=\"Delete space {}?\">{}<label class=\"check\"><input type=\"checkbox\" name=\"purge\"> \
-         Also delete its files</label>{}{}<button class=\"danger\">Delete space</button></form></section></section>",
-        esc(&s.name),
+        "<section class=\"card danger\"><h2>{}</h2><p>{}</p><form method=\"post\" action=\"/space/{n}/rm\" \
+         class=\"stack\" data-confirm=\"{}\">{}<label class=\"check\"><input type=\"checkbox\" name=\"purge\"> \
+         {}</label>{}{}<button class=\"danger\">{}</button></form></section></section>",
+        t("Delete"),
+        t("Stops the space and removes its user. Its files and conversations are archived on the hub unless \
+           you purge them."),
+        tr!("Delete space {space}?", space = s.name),
         csrf(c),
+        t("Also delete its files"),
         {
             let folders: Vec<String> = s
                 .machines
@@ -1924,20 +2125,23 @@ fn space_page(c: &Ctx, name: &str, flash: &Flash) -> Reply {
                 .filter_map(|m| {
                     m.srv
                         .as_ref()
-                        .map(|d| format!("<code>/srv/{}</code> on {}", esc(d), esc(&m.host)))
+                        .map(|d| tr!("<code>/srv/{folder}</code> on {machine}", folder = d, machine = m.host))
                 })
                 .collect();
             if folders.is_empty() {
                 String::new()
             } else {
                 format!(
-                    "<label class=\"check\"><input type=\"checkbox\" name=\"purge_data\"> Also delete its folders, \
-                     {} (kept otherwise)</label>",
-                    folders.join(", ")
+                    "<label class=\"check\"><input type=\"checkbox\" name=\"purge_data\"> {}</label>",
+                    tr!(
+                        "Also delete its folders, {folders} (kept otherwise)",
+                        html folders = folders.join(", ")
+                    )
                 )
             }
         },
-        code_field()
+        code_field(),
+        t("Delete space"),
     ));
     Reply::Html(200, page(c, &s.name, &b, flash))
 }
@@ -1954,7 +2158,16 @@ fn sharing_card(c: &Ctx, s: &SpaceView, lvl: crate::state::Level) -> String {
     let list: String = s
         .shares
         .iter()
-        .map(|(a, l)| format!("<li><b>{}</b> may {l}</li>", esc(a)))
+        .map(|(a, l)| {
+            format!(
+                "<li>{}</li>",
+                match l {
+                    crate::state::Level::View => tr!("<b>{account}</b> may view", account = a),
+                    crate::state::Level::Use => tr!("<b>{account}</b> may use", account = a),
+                    _ => tr!("<b>{account}</b> may manage", account = a),
+                }
+            )
+        })
         .collect();
     let options = |v: &[&String]| -> String {
         v.iter()
@@ -1962,14 +2175,18 @@ fn sharing_card(c: &Ctx, s: &SpaceView, lvl: crate::state::Level) -> String {
             .collect()
     };
     let mut out = format!(
-        "<section class=\"card\" id=\"sharing\"><h2>Sharing</h2><p>Owner: <b>{}</b>.</p>\
-         <p class=\"hint\"><b>View</b>: read its chats, terminal and state. <b>Use</b>: also type into its chats, \
-         answer Claude, start and stop chats and the space. <b>Manage</b>: also change its settings and its \
-         logins on its machines, share it, delete it. Hub admins may do everything. Every message sent from the hub is recorded \
-         with the account that sent it.</p><ul>{}</ul>",
-        esc(s.owner.as_deref().unwrap_or("the hub admins")),
+        "<section class=\"card\" id=\"sharing\"><h2>{}</h2><p>{}</p><p class=\"hint\">{}</p><ul>{}</ul>",
+        t("Sharing"),
+        tr!(
+            "Owner: <b>{owner}</b>.",
+            owner = s.owner.as_deref().unwrap_or(t("the hub admins"))
+        ),
+        t("<b>View</b>: read its chats, terminal and state. <b>Use</b>: also type into its chats, \
+           answer Claude, start and stop chats and the space. <b>Manage</b>: also change its settings and its \
+           logins on its machines, share it, delete it. Hub admins may do everything. Every message sent from \
+           the hub is recorded with the account that sent it."),
         if list.is_empty() {
-            "<li>Not shared.</li>".to_string()
+            format!("<li>{}</li>", t("Not shared."))
         } else {
             list
         }
@@ -1977,25 +2194,36 @@ fn sharing_card(c: &Ctx, s: &SpaceView, lvl: crate::state::Level) -> String {
     if !others.is_empty() {
         out.push_str(&format!(
             "<form method=\"post\" action=\"/space/{n}/share\" class=\"grid\">{}\
-             <label>Account <select name=\"account\">{}</select></label>\
-             <label>May <select name=\"level\"><option value=\"view\">view</option><option value=\"use\">use</option>\
-             <option value=\"manage\">manage</option><option value=\"none\">nothing (stop sharing)</option></select></label>\
-             {}<button>Share</button></form>",
+             <label>{} <select name=\"account\">{}</select></label>\
+             <label>{} <select name=\"level\"><option value=\"view\">{}</option><option value=\"use\">{}</option>\
+             <option value=\"manage\">{}</option><option value=\"none\">{}</option></select></label>\
+             {}<button>{}</button></form>",
             csrf(c),
+            t("Account"),
             options(&others),
-            code_field()
+            t("May"),
+            t("view"),
+            t("use"),
+            t("manage"),
+            t("nothing (stop sharing)"),
+            code_field(),
+            t("Share"),
         ));
     }
     if lvl == Level::Owner {
         out.push_str(&format!(
-            "<details class=\"sub\"><summary>Give it to another account</summary>\
-             <form method=\"post\" action=\"/space/{n}/owner\" class=\"grid\" data-confirm=\"Give {} away? You may still manage it.\">{}\
-             <label>To <select name=\"account\">{}<option value=\"\">the hub admins only</option></select></label>\
-             {}<button>Give</button></form></details>",
-            esc(&s.name),
+            "<details class=\"sub\"><summary>{}</summary>\
+             <form method=\"post\" action=\"/space/{n}/owner\" class=\"grid\" data-confirm=\"{}\">{}\
+             <label>{} <select name=\"account\">{}<option value=\"\">{}</option></select></label>\
+             {}<button>{}</button></form></details>",
+            t("Give it to another account"),
+            tr!("Give {space} away? You may still manage it.", space = s.name),
             csrf(c),
+            t("To"),
             options(&others),
-            code_field()
+            t("the hub admins only"),
+            code_field(),
+            t("Give"),
         ));
     }
     out.push_str("</section>");
@@ -2006,16 +2234,19 @@ fn sharing_card(c: &Ctx, s: &SpaceView, lvl: crate::state::Level) -> String {
 fn import_card(c: &Ctx, s: &SpaceView) -> String {
     let n = url_encode(&s.name);
     format!(
-        "<section class=\"card\" id=\"import\"><h2>Import a chat</h2><p class=\"hint\">From a file: a Claude Code \
-         transcript (<code>~/.claude/projects/…/ID.jsonl</code> on your computer), a Codex session \
-         (<code>~/.codex/sessions/…/rollout-….jsonl</code>), or a chat exported from a hub (JSON, or the OpenAI \
-         messages). A Claude transcript comes into Claude whole and goes on as it was; anything else starts a new \
-         chat here that reads it. Up to 12 MB here; larger with <code>sudo thorn chat import</code>.</p>\
+        "<section class=\"card\" id=\"import\"><h2>{}</h2><p class=\"hint\">{}</p>\
          <form method=\"post\" action=\"/space/{n}/chat-import\" class=\"stack\" data-import>{}\
          <input type=\"file\" name=\"file\" accept=\".jsonl,.json,application/json\" required>\
-         <div class=\"buttons\"><button class=\"primary\">Import</button><span class=\"hint import-status\" \
+         <div class=\"buttons\"><button class=\"primary\">{}</button><span class=\"hint import-status\" \
          aria-live=\"polite\"></span></div></form></section>",
-        csrf(c)
+        t("Import a chat"),
+        t("From a file: a Claude Code transcript (<code>~/.claude/projects/…/ID.jsonl</code> on your computer), \
+           a Codex session (<code>~/.codex/sessions/…/rollout-….jsonl</code>), or a chat exported from a hub \
+           (JSON, or the OpenAI messages). A Claude transcript comes into Claude whole and goes on as it was; \
+           anything else starts a new chat here that reads it. Up to 12 MB here; larger with \
+           <code>sudo thorn chat import</code>."),
+        csrf(c),
+        t("Import"),
     )
 }
 
@@ -2030,7 +2261,8 @@ fn chats_card(c: &Ctx, s: &SpaceView) -> String {
         Ok(v) => v,
         Err(e) => {
             return format!(
-                "<section class=\"card\"><h2>Chats</h2><p class=\"t-bad\">{}</p></section>",
+                "<section class=\"card\"><h2>{}</h2><p class=\"t-bad\">{}</p></section>",
+                t("Chats"),
                 esc(&e)
             )
         }
@@ -2053,46 +2285,54 @@ fn chats_card(c: &Ctx, s: &SpaceView) -> String {
         } else {
             format!(
             "<form method=\"post\" action=\"/space/{n}/chat-rm\" class=\"inline\" data-confirm=\"{}\">{}\
-             {hidden}<button class=\"link danger-text\">Delete</button></form>",
+             {hidden}<button class=\"link danger-text\">{}</button></form>",
             if ch.window {
-                format!("Stop and delete the chat {}?", esc(&ch.title))
+                tr!("Stop and delete the chat {title}?", title = ch.title)
             } else {
-                format!("Delete the chat {}?", esc(&ch.title))
+                tr!("Delete the chat {title}?", title = ch.title)
             },
-            csrf(c)
+            csrf(c),
+            t("Delete"),
         )
         };
         let side = if !can_use {
             if running {
-                "<span class=\"badge\">running now</span>".to_string()
+                format!("<span class=\"badge\">{}</span>", t("running now"))
             } else {
                 String::new()
             }
         } else if ch.window {
             // Started from the hub: stopped from here too.
             format!(
-                "<span class=\"badge\">running now</span><form method=\"post\" action=\"/space/{n}/chat-stop\" \
-                 class=\"inline\" data-confirm=\"Stop this chat? It leaves the Claude app; Continue brings it back.\">\
-                 {}{hidden}<button class=\"link\">Stop</button></form>{delete}",
-                csrf(c)
+                "<span class=\"badge\">{}</span><form method=\"post\" action=\"/space/{n}/chat-stop\" \
+                 class=\"inline\" data-confirm=\"{}\">\
+                 {}{hidden}<button class=\"link\">{}</button></form>{delete}",
+                t("running now"),
+                t("Stop this chat? It leaves the Claude app; Continue brings it back."),
+                csrf(c),
+                t("Stop"),
             )
         } else if running {
             let how = if ch.main {
-                "the space runs this chat: start or continue another one to switch"
+                t("the space runs this chat: start or continue another one to switch")
             } else {
-                "running in the Claude app: end it there to delete it here"
+                t("running in the Claude app: end it there to delete it here")
             };
-            format!("<span class=\"badge\" title=\"{how}\">running now</span>")
+            format!(
+                "<span class=\"badge\" title=\"{how}\">{}</span>",
+                t("running now")
+            )
         } else {
             let confirm = if one {
-                "Continue this chat? The space restarts into it."
+                t("Continue this chat? The space restarts into it.")
             } else {
-                "Continue this chat? It runs next to the others and shows in the Claude app."
+                t("Continue this chat? It runs next to the others and shows in the Claude app.")
             };
             format!(
                 "<form method=\"post\" action=\"/space/{n}/chat-open\" class=\"inline\" \
-                 data-confirm=\"{confirm}\">{}{hidden}<button class=\"link\">Continue</button></form>{delete}",
-                csrf(c)
+                 data-confirm=\"{confirm}\">{}{hidden}<button class=\"link\">{}</button></form>{delete}",
+                csrf(c),
+                t("Continue"),
             )
         };
         rows.push_str(&format!(
@@ -2107,17 +2347,18 @@ fn chats_card(c: &Ctx, s: &SpaceView) -> String {
     }
     let (confirm, how) = if one {
         (
-            "The space restarts into it; the current chat stays in the list.".to_string(),
-            "This space runs one chat at a time: start a new one, or continue an earlier one, and the space restarts into it."
-                .to_string(),
+            t("The space restarts into it; the current chat stays in the list.").to_string(),
+            t("This space runs one chat at a time: start a new one, or continue an earlier one, and the space \
+               restarts into it.")
+            .to_string(),
         )
     } else {
         (
-            "It runs next to the others and shows in the Claude app.".to_string(),
-            format!(
-                "Chats started here run next to the ones from the Claude app, and show there too (under <b>{}</b>). \
-                 They run until closed or the space stops.",
-                esc(&s.rc_name)
+            t("It runs next to the others and shows in the Claude app.").to_string(),
+            tr!(
+                "Chats started here run next to the ones from the Claude app, and show there too (under \
+                 <b>{name}</b>). They run until closed or the space stops.",
+                name = s.rc_name
             ),
         )
     };
@@ -2127,26 +2368,27 @@ fn chats_card(c: &Ctx, s: &SpaceView) -> String {
         pop_dialog(
         c,
         &format!("/space/{n}/chat-new"),
-        "+ New chat",
+        t("+ New chat"),
         "primary",
-        "New chat",
+        t("New chat"),
         &format!(
-            "<p class=\"hint\">{}</p>{}\
-             <p class=\"hint\">The Claude app shows it by the start of its id and this name \
-             (<code>9cf982e0 name</code>). To rename it later, type <code>/rename NAME</code> in the chat.</p>",
+            "<p class=\"hint\">{}</p>{}<p class=\"hint\">{}</p>",
             esc(&confirm),
             new_chat_fields(crate::config::CLAUDE, c.chat),
+            t("The Claude app shows it by the start of its id and this name (<code>9cf982e0 name</code>). \
+               To rename it later, type <code>/rename NAME</code> in the chat."),
         ),
-        "Start chat",
+        t("Start chat"),
     )
     };
     format!(
         "<section class=\"card\" id=\"chats\"><div class=\"page-head\"><h2>{}</h2>{new_chat}</div>\
-         <p class=\"hint\">{how} Newest first, under Claude's name for each (rename one by typing \
-         <code>/rename NAME</code> in it). Deleting removes the hub's copy; the Claude app may still list it.</p>{}</section>",
-        if s.agents.len() > 1 { "Claude chats" } else { "Chats" },
+         <p class=\"hint\">{how} {}</p>{}</section>",
+        if s.agents.len() > 1 { t("Claude chats") } else { t("Chats") },
+        t("Newest first, under Claude's name for each (rename one by typing <code>/rename NAME</code> in it). \
+           Deleting removes the hub's copy; the Claude app may still list it."),
         if rows.is_empty() {
-            "<p>No chats yet.</p>".to_string()
+            format!("<p>{}</p>", t("No chats yet."))
         } else {
             format!("<ul class=\"chats\">{rows}</ul>")
         }
@@ -2209,11 +2451,13 @@ fn chat_items_html(items: &[crate::chat::Item]) -> String {
                     "<details class=\"result{}\"><summary>{}</summary><pre class=\"code\">{}</pre></details>",
                     if it.error { " err" } else { "" },
                     if it.error {
-                        "error".to_string()
+                        t("error").to_string()
                     } else if lines == 0 {
-                        "done".to_string()
+                        t("done").to_string()
+                    } else if lines == 1 {
+                        t("1 line").to_string()
                     } else {
-                        format!("{lines} line{}", if lines == 1 { "" } else { "s" })
+                        tr!("{n} lines", n = lines)
                     },
                     esc(&it.text)
                 ));
@@ -2258,7 +2502,7 @@ fn model_button(model: &str, setting: &str, effort: &str) -> String {
     } else if !setting.is_empty() {
         model_label(setting)
     } else {
-        "Default model".into()
+        t("Default model").into()
     };
     if effort.is_empty() {
         m
@@ -2285,9 +2529,10 @@ fn chat_state_html(c: &Ctx, n: &str, id: &str, feed: &crate::chat::Feed) -> Stri
     let asks: String = feed.asks.iter().map(|a| ask_card(c, a, &back_to)).collect();
     let state = match sc.state.as_str() {
         "busy" => format!(
-            "<div class=\"chat-state busy\"><span class=\"dot\"></span>Claude is working{}</div>",
+            "<div class=\"chat-state busy\"><span class=\"dot\"></span>{}{}</div>",
+            t("Claude is working"),
             if may && feed.typing {
-                key("Escape", "Stop", "")
+                key("Escape", t("Stop"), "")
             } else {
                 String::new()
             }
@@ -2302,25 +2547,35 @@ fn chat_state_html(c: &Ctx, n: &str, id: &str, feed: &crate::chat::Feed) -> Stri
                 String::new()
             };
             format!(
-                "<div class=\"chat-state asking\"><b>Claude is asking</b><pre class=\"code\">{}</pre>\
+                "<div class=\"chat-state asking\"><b>{}</b><pre class=\"code\">{}</pre>\
                  <div class=\"choices\">{buttons}</div>{}</div>",
+                t("Claude is asking"),
                 esc(&sc.question),
                 if may {
-                    "<p class=\"hint\">Read it, then pick. Messages wait until it is answered.</p>"
+                    format!(
+                        "<p class=\"hint\">{}</p>",
+                        t("Read it, then pick. Messages wait until it is answered.")
+                    )
                 } else {
-                    ""
+                    String::new()
                 }
             )
         }
-        "stopped" if !may_use(feed) => "<div class=\"chat-state\">This chat is not running.</div>".to_string(),
-        "stopped" => format!(
-            "<div class=\"chat-state\">This chat is not running. <form method=\"post\" action=\"/space/{n}/chat-open\" \
-             class=\"inline\">{}<input type=\"hidden\" name=\"id\" value=\"{id}\"><button>Continue it</button></form></div>",
-            csrf(c)
+        "stopped" if !may_use(feed) => format!(
+            "<div class=\"chat-state\">{}</div>",
+            t("This chat is not running.")
         ),
-        "elsewhere" => "<div class=\"chat-state\">This chat runs in the Claude app: read along here, type there \
-                        (or end it there and continue it here)."
-            .to_string(),
+        "stopped" => format!(
+            "<div class=\"chat-state\">{} <form method=\"post\" action=\"/space/{n}/chat-open\" \
+             class=\"inline\">{}<input type=\"hidden\" name=\"id\" value=\"{id}\"><button>{}</button></form></div>",
+            t("This chat is not running."),
+            csrf(c),
+            t("Continue it"),
+        ),
+        "elsewhere" => format!(
+            "<div class=\"chat-state\">{}</div>",
+            t("This chat runs in the Claude app: read along here, type there (or end it there and continue it here).")
+        ),
         _ => String::new(),
     };
     format!("{asks}{state}")
@@ -2331,12 +2586,14 @@ fn chat_state_html(c: &Ctx, n: &str, id: &str, feed: &crate::chat::Feed) -> Stri
 fn ask_card(c: &Ctx, a: &crate::asks::Ask, back_to: &str) -> String {
     let input = if a.input_len > 0 {
         format!(
-            "<details open><summary>Its standard input ({} bytes{})</summary><pre class=\"code\">{}</pre></details>",
-            a.input_len,
+            "<details open><summary>{}</summary><pre class=\"code\">{}</pre></details>",
             if (a.input.len() as u64) < a.input_len {
-                ", the first 1 MB"
+                tr!(
+                    "Its standard input ({n} bytes, the first 1 MB)",
+                    n = a.input_len
+                )
             } else {
-                ""
+                tr!("Its standard input ({n} bytes)", n = a.input_len)
             },
             esc(&a.input)
         )
@@ -2354,52 +2611,68 @@ fn ask_card(c: &Ctx, a: &crate::asks::Ask, back_to: &str) -> String {
         format!("<ul class=\"flags t-bad\">{flags}</ul>")
     };
     let status = match (a.state.as_str(), a.rc) {
-        ("waiting", _) => "waiting".to_string(),
-        ("done", Some(rc)) => format!("ran, exit {rc}; approved by {}", esc(&a.by)),
-        ("done", None) => format!("ran; approved by {}", esc(&a.by)),
-        ("approved", _) => format!("approved by {}", esc(&a.by)),
-        ("denied", _) => format!(
-            "refused by {}{}",
-            esc(&a.by),
-            if a.reason.is_empty() {
-                String::new()
-            } else {
-                format!(": {}", esc(&a.reason))
-            }
+        ("waiting", _) => t("waiting").to_string(),
+        ("done", Some(rc)) => tr!(
+            "ran, exit {rc}; approved by {account}",
+            rc = rc,
+            account = a.by
+        ),
+        ("done", None) => tr!("ran; approved by {account}", account = a.by),
+        ("approved", _) => tr!("approved by {account}", account = a.by),
+        ("denied", _) if a.reason.is_empty() => tr!("refused by {account}", account = a.by),
+        ("denied", _) => tr!(
+            "refused by {account}: {reason}",
+            account = a.by,
+            reason = a.reason
         ),
         (s, _) => esc(s),
     };
     let actions = if !a.waiting() {
         String::new()
     } else if !c.chat {
-        "<p class=\"hint\">To approve or refuse, unlock this browser first (as for typing into chats: \
-         open a chat and unlock it).</p>"
-            .to_string()
+        format!(
+            "<p class=\"hint\">{}</p>",
+            t("To approve or refuse, unlock this browser first (as for typing into chats: open a chat and unlock it).")
+        )
     } else {
         format!(
             "<div class=\"buttons\"><form method=\"post\" action=\"/approvals/{id}/approve\" class=\"inline\" \
-             data-confirm=\"Run this as root on {host}?\">{csrf}<input type=\"hidden\" name=\"back\" value=\"{back}\">\
-             <button class=\"danger\">Approve: run as root</button></form>\
+             data-confirm=\"{confirm}\">{csrf}<input type=\"hidden\" name=\"back\" value=\"{back}\">\
+             <button class=\"danger\">{approve}</button></form>\
              <form method=\"post\" action=\"/approvals/{id}/deny\" class=\"inline\">{csrf}\
-             <input type=\"hidden\" name=\"back\" value=\"{back}\"><input name=\"reason\" placeholder=\"why not (optional)\">\
-             <button>Refuse</button></form></div>",
+             <input type=\"hidden\" name=\"back\" value=\"{back}\"><input name=\"reason\" placeholder=\"{why}\">\
+             <button>{refuse}</button></form></div>",
             id = esc(&a.id),
-            host = esc(&a.host),
+            confirm = tr!("Run this as root on {machine}?", machine = a.host),
+            approve = t("Approve: run as root"),
+            why = t("why not (optional)"),
+            refuse = t("Refuse"),
             csrf = csrf(c),
             back = esc(back_to)
         )
     };
     format!(
         "<article class=\"item ask\"><div class=\"item-head\"><a class=\"item-name\" href=\"/space/{}\">{}</a>\
-         <span class=\"badge admin\">root on {}</span><span class=\"badge\">{status}</span></div>\
-         <p class=\"item-meta\">asked {} · in <code>{}</code> · {}</p><pre class=\"code\">{}</pre>{input}{flags}{actions}</article>",
+         <span class=\"badge admin\">{}</span><span class=\"badge\">{status}</span></div>\
+         <p class=\"item-meta\">{} · {}</p><pre class=\"code\">{}</pre>{input}{flags}{actions}</article>",
         url_encode(&a.space),
         esc(&a.space),
-        esc(&a.host),
-        when_utc(a.time),
-        esc(&a.cwd),
+        tr!("root on {machine}", machine = a.host),
+        tr!("asked {when} · in <code>{dir}</code>", html when = when_utc(a.time), dir = a.cwd),
         esc(&a.id),
         esc(&a.cmd)
+    )
+}
+
+fn not_found(c: &Ctx, flash: &Flash) -> Reply {
+    Reply::Html(
+        404,
+        page(
+            c,
+            t("Not found"),
+            &format!("<h1>{}</h1>", t("Not found")),
+            flash,
+        ),
     )
 }
 
@@ -2411,7 +2684,7 @@ fn approvals_page(c: &Ctx, flash: &Flash) -> Reply {
                 500,
                 page(
                     c,
-                    "Approvals",
+                    t("Approvals"),
                     &format!("<pre class=\"flash err\">{}</pre>", esc(&e)),
                     flash,
                 ),
@@ -2419,24 +2692,25 @@ fn approvals_page(c: &Ctx, flash: &Flash) -> Reply {
         }
     };
     let (waiting, done): (Vec<_>, Vec<_>) = asks.iter().partition(|a| a.waiting());
-    let mut b = String::from(
-        "<h1>Approvals</h1><p class=\"hint\">Spaces with root on approval ask here for each command they want \
-         run as root. What you approve runs exactly as shown, with the input shown. Unanswered asks lapse after \
-         10 minutes.</p>",
+    let mut b = format!(
+        "<h1>{}</h1><p class=\"hint\">{}</p>",
+        t("Approvals"),
+        t("Spaces with root on approval ask here for each command they want run as root. What you approve \
+           runs exactly as shown, with the input shown. Unanswered asks lapse after 10 minutes.")
     );
     if waiting.is_empty() {
-        b.push_str("<p>Nothing is waiting.</p>");
+        b.push_str(&format!("<p>{}</p>", t("Nothing is waiting.")));
     }
     for a in &waiting {
         b.push_str(&ask_card(c, a, "/approvals"));
     }
     if !done.is_empty() {
-        b.push_str("<h2>Earlier</h2>");
+        b.push_str(&format!("<h2>{}</h2>", t("Earlier")));
         for a in done.iter().take(50) {
             b.push_str(&ask_card(c, a, "/approvals"));
         }
     }
-    Reply::Html(200, page(c, "Approvals", &b, flash))
+    Reply::Html(200, page(c, t("Approvals"), &b, flash))
 }
 
 /// The account may type into the space's chats.
@@ -2446,7 +2720,7 @@ fn may_use(feed: &crate::chat::Feed) -> bool {
 
 fn chat_page(c: &Ctx, name: &str, id: &str, flash: &Flash) -> Reply {
     if !chat_id_ok(id) {
-        return Reply::Html(404, page(c, "Not found", "<h1>Not found</h1>", flash));
+        return not_found(c, flash);
     }
     let n = url_encode(name);
     let feed = match get::<crate::chat::Feed>(
@@ -2465,7 +2739,7 @@ fn chat_page(c: &Ctx, name: &str, id: &str, flash: &Flash) -> Reply {
                 esc(name),
                 esc(&e)
             );
-            return Reply::Html(404, page(c, "Chat", &body, flash));
+            return Reply::Html(404, page(c, t("Chat"), &body, flash));
         }
     };
     let commands = get::<Vec<crate::chat::SlashCommand>>(c, Op::ChatCommands { name: name.into() })
@@ -2494,52 +2768,66 @@ fn chat_page(c: &Ctx, name: &str, id: &str, flash: &Flash) -> Reply {
         .iter()
         .map(|e| {
             let label = match *e {
-                "xhigh" => "Extra high",
-                "max" => "Max",
-                "low" => "Low",
-                "medium" => "Medium",
-                "high" => "High",
-                _ => "Auto",
+                "xhigh" => t("Extra high"),
+                "max" => t("Max"),
+                "low" => t("Low"),
+                "medium" => t("Medium"),
+                "high" => t("High"),
+                _ => t("Auto"),
             };
             format!("<button type=\"button\" data-send=\"/effort {e}\" data-effort=\"{e}\">{label}</button>")
         })
         .collect();
     let composer = if !may_use(&feed) {
-        "<p class=\"hint\">You may read this chat; typing into it needs <b>use</b> of the space.</p>".to_string()
+        format!(
+            "<p class=\"hint\">{}</p>",
+            t("You may read this chat; typing into it needs <b>use</b> of the space.")
+        )
     } else if !feed.typing {
         String::new()
     } else if !c.chat {
         format!(
             "<form method=\"post\" action=\"/space/{n}/chat/{id}/unlock\" class=\"card stack chat-unlock\">{}\
-             <h2>Type into chats from this browser</h2><p class=\"hint\">A message here is a message from you, to a \
-             Claude that can change your machines. Confirm it is you, once for this browser: it stays unlocked as long as \
-             a login lasts (<code>web.session_hours</code>), and the Account page lists it.</p>\
-             <label>Password <input name=\"password\" type=\"password\" autocomplete=\"current-password\" required></label>\
-             {}<div><button class=\"primary\">Unlock</button></div></form>",
+             <h2>{}</h2><p class=\"hint\">{}</p>\
+             <label>{} <input name=\"password\" type=\"password\" autocomplete=\"current-password\" required></label>\
+             {}<div><button class=\"primary\">{}</button></div></form>",
             csrf(c),
-            code_field()
+            t("Type into chats from this browser"),
+            t("A message here is a message from you, to a Claude that can change your machines. Confirm it is \
+               you, once for this browser: it stays unlocked as long as a login lasts \
+               (<code>web.session_hours</code>), and the Account page lists it."),
+            t("Password"),
+            code_field(),
+            t("Unlock"),
         )
     } else {
         format!(
             "<form method=\"post\" action=\"/space/{n}/chat/{id}/send\" id=\"composer\" class=\"composer\">{}\
              <div id=\"attached\" class=\"attached\"></div>\
              <div class=\"composer-row\">\
-             <div class=\"plus-wrap\"><button type=\"button\" class=\"plus\" id=\"plus\" aria-label=\"Add\" hidden>+</button>\
+             <div class=\"plus-wrap\"><button type=\"button\" class=\"plus\" id=\"plus\" aria-label=\"{add}\" hidden>+</button>\
              <div class=\"plus-menu\" id=\"plus-menu\" hidden>\
-             <button type=\"button\" data-act=\"file\">Add files or photos</button>\
-             <button type=\"button\" data-act=\"slash\">Slash commands</button></div></div>\
-             <textarea name=\"text\" id=\"chat-text\" rows=\"1\" placeholder=\"Message Claude; / for commands\" required></textarea>\
-             <button class=\"primary send\">Send</button></div>\
+             <button type=\"button\" data-act=\"file\">{files}</button>\
+             <button type=\"button\" data-act=\"slash\">{slash_word}</button></div></div>\
+             <textarea name=\"text\" id=\"chat-text\" rows=\"1\" placeholder=\"{placeholder}\" required></textarea>\
+             <button class=\"primary send\">{send}</button></div>\
              <div class=\"composer-foot\"><div class=\"model-wrap\">\
              <button type=\"button\" class=\"link model-btn\" id=\"model-btn\" data-model=\"{}\" data-effort=\"{}\" hidden>{}</button>\
-             <div class=\"plus-menu model-menu\" id=\"model-menu\" hidden><p class=\"menu-h\">Model</p>{models}\
-             <p class=\"menu-h\">Effort</p>{efforts}</div></div></div>\
+             <div class=\"plus-menu model-menu\" id=\"model-menu\" hidden><p class=\"menu-h\">{model}</p>{models}\
+             <p class=\"menu-h\">{effort}</p>{efforts}</div></div></div>\
              <input type=\"file\" id=\"chat-file\" multiple hidden>\
              <ul class=\"slash\" id=\"slash\" hidden>{slash}</ul></form>",
             csrf(c),
             esc(if feed.model.is_empty() { &feed.model_setting } else { &feed.model }),
             esc(&feed.effort),
             esc(&model_button(&feed.model, &feed.model_setting, &feed.effort)),
+            add = t("Add"),
+            files = t("Add files or photos"),
+            slash_word = t("Slash commands"),
+            placeholder = t("Message Claude; / for commands"),
+            send = t("Send"),
+            model = t("Model"),
+            effort = t("Effort"),
         )
     };
     let body = format!(
@@ -2551,7 +2839,7 @@ fn chat_page(c: &Ctx, name: &str, id: &str, flash: &Flash) -> Reply {
         feed.offset,
         esc(&c.csrf),
         esc(name),
-        esc(if feed.title.is_empty() { "Chat" } else { feed.title.as_str() }),
+        esc(if feed.title.is_empty() { t("Chat") } else { feed.title.as_str() }),
         (if feed.level >= Some(crate::state::Level::Manage) {
             move_pop(c, name, &format!("/space/{n}/chat/{id}"), true)
         } else {
@@ -2561,8 +2849,9 @@ fn chat_page(c: &Ctx, name: &str, id: &str, flash: &Flash) -> Reply {
         if feed.cut {
             format!(
                 "<p class=\"older\"><button type=\"button\" class=\"link\" id=\"chat-older\" data-start=\"{}\">\
-                 Load earlier messages</button></p>",
-                feed.start
+                 {}</button></p>",
+                feed.start,
+                t("Load earlier messages")
             )
         } else {
             String::new()
@@ -2575,7 +2864,7 @@ fn chat_page(c: &Ctx, name: &str, id: &str, flash: &Flash) -> Reply {
         page(
             c,
             if feed.title.is_empty() {
-                "Chat"
+                t("Chat")
             } else {
                 feed.title.as_str()
             },
@@ -2608,9 +2897,12 @@ fn chat_moved(
             Ok(if !m.note.is_empty() {
                 m.note.clone()
             } else if m.carried {
-                format!("carried over from {name}: this chat reads the old one, which stays there")
+                trt!(
+                    "carried over from {space}: this chat reads the old one, which stays there",
+                    space = name
+                )
             } else {
-                format!("moved here from {name}")
+                trt!("moved here from {space}", space = name)
             }),
         ),
         Err(e) => back(here, Err(e)),
@@ -2631,9 +2923,9 @@ fn move_pop(c: &Ctx, name: &str, here: &str, claude_chat: bool) -> String {
         .filter(|s| s.has(crate::config::CLAUDE) || s.bridged.is_some())
         .map(|s| {
             let how = if claude_chat && s.has(crate::config::CLAUDE) {
-                "moves whole"
+                t("moves whole")
             } else {
-                "carried over"
+                t("carried over")
             };
             format!(
                 "<option value=\"{}\">{} ({}; {how})</option>",
@@ -2654,16 +2946,17 @@ fn move_pop(c: &Ctx, name: &str, here: &str, claude_chat: bool) -> String {
     pop_dialog(
         c,
         &format!("{here}/move"),
-        "Move",
+        t("Move"),
         "",
-        "Move to another space",
+        t("Move to another space"),
         &format!(
-            "<label>Space <select name=\"to\">{options}</select></label><p class=\"hint\">A Claude chat moves \
-             whole to a space with Claude: it leaves this one, and goes on there as it was. Otherwise it is \
-             carried over: a new chat there gets all of this one as a file and goes on from it; this chat \
-             stays here.</p>"
+            "<label>{} <select name=\"to\">{options}</select></label><p class=\"hint\">{}</p>",
+            t("Space"),
+            t("A Claude chat moves whole to a space with Claude: it leaves this one, and goes on there as it \
+               was. Otherwise it is carried over: a new chat there gets all of this one as a file and goes on \
+               from it; this chat stays here.")
         ),
-        "Move",
+        t("Move"),
     )
 }
 
@@ -2677,17 +2970,26 @@ fn export_pop(here: &str) -> String {
                 "<label class=\"check\"><input type=\"radio\" name=\"format\" value=\"{}\"{}> {}</label>",
                 f.0,
                 if i == 0 { " checked" } else { "" },
-                esc(f.1)
+                esc(if f.0 == "openai" {
+                    t("Chat messages (OpenAI format)")
+                } else {
+                    f.1
+                })
             )
         })
         .collect();
     format!(
-        "<details class=\"pop\"><summary class=\"btn\">Export</summary>\
-         <form method=\"get\" action=\"{}/export\" class=\"stack pop-body\" role=\"dialog\" aria-label=\"Export\">\
-         <h2>Export this chat</h2><p class=\"hint\">The whole chat as one file. Secrets the hub knows are masked.</p>\
-         {options}<div class=\"buttons\"><button class=\"primary\">Download</button>\
-         <button type=\"button\" class=\"link\" data-close hidden>Cancel</button></div></form></details>",
-        esc(here)
+        "<details class=\"pop\"><summary class=\"btn\">{export}</summary>\
+         <form method=\"get\" action=\"{}/export\" class=\"stack pop-body\" role=\"dialog\" aria-label=\"{export}\">\
+         <h2>{}</h2><p class=\"hint\">{}</p>\
+         {options}<div class=\"buttons\"><button class=\"primary\">{}</button>\
+         <button type=\"button\" class=\"link\" data-close hidden>{}</button></div></form></details>",
+        esc(here),
+        t("Export this chat"),
+        t("The whole chat as one file. Secrets the hub knows are masked."),
+        t("Download"),
+        t("Cancel"),
+        export = t("Export"),
     )
 }
 
@@ -2705,10 +3007,10 @@ fn chat_export(
     };
     let format = query.get("format").map_or("md", |f| f.as_str());
     let Ok((_, _, kind, _)) = crate::export::format(format) else {
-        return Reply::Text("no such format".into());
+        return Reply::Text(t("no such format").into());
     };
     if !ok {
-        return Reply::Text("no such chat".into());
+        return Reply::Text(t("no such chat").into());
     }
     let t = match get::<crate::export::Transcript>(
         c,
@@ -2798,7 +3100,7 @@ fn chat_post(c: &Ctx, name: &str, id: &str, action: &str, form: &HashMap<String,
                 let token = v["token"].as_str().unwrap_or("");
                 let age = v["max_age"].as_u64().unwrap_or(24 * 3600);
                 Reply::Redirect(
-                    format!("{here}?ok=unlocked"),
+                    format!("{here}?ok={}", url_encode(t("unlocked"))),
                     Some(format!(
                         "{CHAT_COOKIE}={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={age}"
                     )),
@@ -2816,7 +3118,7 @@ fn chat_post(c: &Ctx, name: &str, id: &str, action: &str, form: &HashMap<String,
                     text: f(form, "text").into(),
                 },
             ),
-            "sent",
+            t("sent"),
         ),
         "key" => answer(
             get(
@@ -2827,7 +3129,7 @@ fn chat_post(c: &Ctx, name: &str, id: &str, action: &str, form: &HashMap<String,
                     key: f(form, "key").into(),
                 },
             ),
-            "pressed",
+            t("pressed"),
         ),
         "chat-upload" => answer(
             get(
@@ -2839,9 +3141,19 @@ fn chat_post(c: &Ctx, name: &str, id: &str, action: &str, form: &HashMap<String,
                     data: f(form, "data").into(),
                 },
             ),
-            "saved",
+            t("saved"),
         ),
         _ => Reply::Json(404, "{\"error\":\"no such action\"}".into()),
+    }
+}
+
+/// "read-only", "user" or "root" (a login, a usual access) in the page's
+/// language.
+fn tier_word(s: &str) -> String {
+    match s {
+        "read-only" => t("read-only").to_string(),
+        "user" => t("user").to_string(),
+        other => other.to_string(),
     }
 }
 
@@ -2865,52 +3177,61 @@ fn secrets_card(c: &Ctx, s: &SpaceView, can_manage: bool) -> String {
             let mut badges = String::new();
             if let Some(l) = &v.meta.leaked {
                 badges.push_str(&format!(
-                    " <span class=\"badge bad\" title=\"{}\">seen in a chat: replace it</span>",
-                    esc(&format!("{} ({})", l.place, when_utc(l.at)))
+                    " <span class=\"badge bad\" title=\"{}\">{}</span>",
+                    esc(&format!("{} ({})", l.place, when_utc(l.at))),
+                    t("seen in a chat: replace it")
                 ));
             }
             if v.due {
-                badges.push_str(" <span class=\"badge warn\">time to replace it</span>");
+                badges.push_str(&format!(
+                    " <span class=\"badge warn\">{}</span>",
+                    t("time to replace it")
+                ));
             }
             if !v.waiting.is_empty() {
                 badges.push_str(&format!(
-                    " <span class=\"badge\">not yet on {}</span>",
-                    esc(&v.waiting.join(", "))
+                    " <span class=\"badge\">{}</span>",
+                    tr!("not yet on {machines}", machines = v.waiting.join(", "))
                 ));
             }
             let url = if v.meta.url.is_empty() {
                 String::new()
             } else {
                 format!(
-                    " · <a href=\"{}\" rel=\"noreferrer noopener\" target=\"_blank\">make a new one</a>",
-                    esc(&v.meta.url)
+                    " · <a href=\"{}\" rel=\"noreferrer noopener\" target=\"_blank\">{}</a>",
+                    esc(&v.meta.url),
+                    t("make a new one")
                 )
             };
             let rm = if can_manage {
                 format!(
-                    "<details class=\"pop\"><summary class=\"btn\">Remove</summary><div class=\"pop-body\">\
+                    "<details class=\"pop\"><summary class=\"btn\">{remove}</summary><div class=\"pop-body\">\
                      <form method=\"post\" action=\"/space/{n}/secret-rm\" class=\"stack\">{}\
-                     <input type=\"hidden\" name=\"secret\" value=\"{}\"><h2>Remove {}</h2>\
-                     <p>From the hub and from {}.</p>{}<div class=\"buttons\"><button class=\"danger\">Remove</button></div>\
+                     <input type=\"hidden\" name=\"secret\" value=\"{}\"><h2>{}</h2>\
+                     <p>{}</p>{}<div class=\"buttons\"><button class=\"danger\">{remove}</button></div>\
                      </form></div></details>",
                     csrf(c),
                     esc(&v.meta.name),
-                    esc(&v.meta.name),
-                    esc(&v.meta.hosts.join(", ")),
-                    code_field()
+                    tr!("Remove {name}", name = v.meta.name),
+                    tr!("From the hub and from {machines}.", machines = v.meta.hosts.join(", ")),
+                    code_field(),
+                    remove = t("Remove"),
                 )
             } else {
                 String::new()
             };
             format!(
                 "<li class=\"chat\"><div class=\"chat-main\"><span class=\"chat-title\"><code>{}</code>{badges}</span>\
-                 <span class=\"item-meta\">{} on {} · version {}, set {}{url}{}</span></div>\
+                 <span class=\"item-meta\">{}{url}{}</span></div>\
                  <div class=\"chat-actions\">{rm}</div></li>",
                 esc(&v.meta.name),
-                esc(&v.path),
-                esc(&v.meta.hosts.join(", ")),
-                v.meta.version,
-                when_utc(v.meta.set_at),
+                tr!(
+                    "{path} on {machines} · version {version}, set {when}",
+                    path = v.path,
+                    machines = v.meta.hosts.join(", "),
+                    version = v.meta.version,
+                    html when = when_utc(v.meta.set_at)
+                ),
                 if v.meta.note.is_empty() {
                     String::new()
                 } else {
@@ -2920,7 +3241,7 @@ fn secrets_card(c: &Ctx, s: &SpaceView, can_manage: bool) -> String {
         })
         .collect();
     let rows = if rows.is_empty() {
-        "<p>No secrets yet.</p>".to_string()
+        format!("<p>{}</p>", t("No secrets yet."))
     } else {
         format!("<ul class=\"chats\">{rows}</ul>")
     };
@@ -2936,32 +3257,47 @@ fn secrets_card(c: &Ctx, s: &SpaceView, can_manage: bool) -> String {
             })
             .collect();
         format!(
-            "<details class=\"card add\"><summary>+ Set a secret</summary>\
+            "<details class=\"card add\"><summary>{}</summary>\
              <form method=\"post\" action=\"/space/{n}/secret-set\" class=\"stack\" autocomplete=\"off\">{}\
-             <p class=\"hint\">A new name adds one; an existing name replaces its value. The value is not shown again, \
-             on any page.</p>\
-             <div class=\"fields\"><label>Name <input name=\"secret\" required pattern=\"[a-z0-9][a-z0-9_\\-]{{0,39}}\" \
+             <p class=\"hint\">{}</p>\
+             <div class=\"fields\"><label>{} <input name=\"secret\" required pattern=\"[a-z0-9][a-z0-9_\\-]{{0,39}}\" \
              placeholder=\"resend\"></label>\
-             <label>Restart when it changes <input name=\"restart\" placeholder=\"shop.service (optional)\"></label></div>\
-             <label>Value <textarea name=\"value\" rows=\"2\" required spellcheck=\"false\" class=\"secret-value\"></textarea></label>\
-             <div>Machines {hosts}</div>\
-             <div class=\"fields\"><label>Where to make a new one <input name=\"url\" type=\"url\" placeholder=\"https://… (optional)\"></label>\
-             <label>Remind to replace it after (days) <input name=\"remind\" type=\"number\" min=\"0\" max=\"3650\" value=\"90\"></label></div>\
-             <label>Note <input name=\"note\" maxlength=\"500\" placeholder=\"what it may do, e.g. sending only, for shop.example.com\"></label>\
-             {}<div><button class=\"primary\">Set</button></div></form></details>",
+             <label>{} <input name=\"restart\" placeholder=\"{}\"></label></div>\
+             <label>{} <textarea name=\"value\" rows=\"2\" required spellcheck=\"false\" class=\"secret-value\"></textarea></label>\
+             <div>{} {hosts}</div>\
+             <div class=\"fields\"><label>{} <input name=\"url\" type=\"url\" placeholder=\"{}\"></label>\
+             <label>{} <input name=\"remind\" type=\"number\" min=\"0\" max=\"3650\" value=\"90\"></label></div>\
+             <label>{} <input name=\"note\" maxlength=\"500\" placeholder=\"{}\"></label>\
+             {}<div><button class=\"primary\">{}</button></div></form></details>",
+            t("+ Set a secret"),
             csrf(c),
-            code_field()
+            t("A new name adds one; an existing name replaces its value. The value is not shown again, on any page."),
+            t("Name"),
+            t("Restart when it changes"),
+            t("shop.service (optional)"),
+            t("Value"),
+            t("Machines"),
+            t("Where to make a new one"),
+            t("https://… (optional)"),
+            t("Remind to replace it after (days)"),
+            t("Note"),
+            t("what it may do, e.g. sending only, for shop.example.com"),
+            code_field(),
+            t("Set"),
         )
     } else {
         String::new()
     };
     format!(
-        "<section class=\"card\" id=\"secrets\"><h2>Secrets</h2><p class=\"hint\">Keys and passwords this space's programs \
-         use. Each goes to its machines as a file only this space's logins read (<code>{}/&lt;space&gt;/&lt;name&gt;</code>); \
-         the space's instructions name it and say how to use it, never its value. If a value shows up in a chat, it is \
-         masked here, marked, and you are notified: replace it. Give each the least it needs (a sending-only key, one \
-         domain).</p>{rows}{form}</section>",
-        crate::secrets::REMOTE_DIR
+        "<section class=\"card\" id=\"secrets\"><h2>{}</h2><p class=\"hint\">{}</p>{rows}{form}</section>",
+        t("Secrets"),
+        tr!(
+            "Keys and passwords this space's programs use. Each goes to its machines as a file only this space's \
+             logins read (<code>{dir}/&lt;space&gt;/&lt;name&gt;</code>); the space's instructions name it and say \
+             how to use it, never its value. If a value shows up in a chat, it is masked here, marked, and you are \
+             notified: replace it. Give each the least it needs (a sending-only key, one domain).",
+            dir = crate::secrets::REMOTE_DIR
+        )
     )
 }
 
@@ -2972,12 +3308,18 @@ fn machines_card(c: &Ctx, s: &SpaceView, o: &Overview, can_manage: bool) -> Stri
     let n = url_encode(&s.name);
     let several = s.machines.len() > 1;
     let mut out = format!(
-        "<section class=\"card\" id=\"machines\"><h2>Machines</h2><p class=\"hint\">This space works on {}. Each \
-         machine has its own login for it; one space at a time may have root on a machine.</p>",
+        "<section class=\"card\" id=\"machines\"><h2>{}</h2><p class=\"hint\">{}</p>",
+        t("Machines"),
         if several {
-            format!("{} machines", s.machines.len())
+            tr!(
+                "This space works on {n} machines. Each machine has its own login for it; one space at a time may \
+                 have root on a machine.",
+                n = s.machines.len()
+            )
         } else {
-            "one machine".to_string()
+            t("This space works on one machine. Each machine has its own login for it; one space at a time may \
+               have root on a machine.")
+            .to_string()
         }
     );
     for m in &s.machines {
@@ -2988,35 +3330,48 @@ fn machines_card(c: &Ctx, s: &SpaceView, o: &Overview, can_manage: bool) -> Stri
             esc(&m.host)
         );
         let login = if m.login.is_empty() {
-            "<b>no login yet</b>".to_string()
+            format!("<b>{}</b>", t("no login yet"))
         } else {
             format!("<b>{}</b>", esc(&m.login))
         };
         let what = match m.tier {
-            Tier::ReadOnly => "reads logs and container status, and changes nothing",
-            Tier::User => "an ordinary user: its own files and containers, no sudo",
-            Tier::Root => "can change anything there",
+            Tier::ReadOnly => t("reads logs and container status, and changes nothing"),
+            Tier::User => t("an ordinary user: its own files and containers, no sudo"),
+            Tier::Root => t("can change anything there"),
         };
-        let mut text = format!("<p>Logs in as {login} ({}): {what}.</p>", m.tier);
+        let mut text = format!(
+            "<p>{}</p>",
+            tr!(
+                "Logs in as {login} ({tier}): {what}.",
+                html login = login,
+                tier = tier_word(&m.tier.to_string()),
+                what = what
+            )
+        );
         match &m.root {
             Some(r) => {
                 let until = match r.until {
-                    Some(u) => format!(
-                        "until {} ({} left), then it logs in as {}",
-                        when_utc(u),
-                        esc(&crate::ops::describe_left(u, crate::state::now())),
-                        m.access
+                    Some(u) => tr!(
+                        "Root until {when} ({left} left), then it logs in as {access}.",
+                        html when = when_utc(u),
+                        left = crate::ops::describe_left(u, crate::state::now()),
+                        access = tier_word(&m.access.to_string())
                     ),
-                    None if r.ask => "on approval: each command it wants as root waits for you \
-                                      (<a href=\"/approvals\">Approvals</a>), until taken back"
-                        .into(),
-                    None => "until taken back".into(),
+                    None if r.ask => t(
+                        "Root on approval: each command it wants as root waits for you \
+                                        (<a href=\"/approvals\">Approvals</a>), until taken back.",
+                    )
+                    .into(),
+                    None => t("Root until taken back.").into(),
                 };
-                text.push_str(&format!("<p class=\"t-bad\">Root {until}.</p>"));
+                text.push_str(&format!("<p class=\"t-bad\">{until}</p>"));
             }
             None => text.push_str(&format!(
-                "<p class=\"hint\">Its usual login there: <b>{}</b>.</p>",
-                m.access
+                "<p class=\"hint\">{}</p>",
+                tr!(
+                    "Its usual login there: <b>{access}</b>.",
+                    access = tier_word(&m.access.to_string())
+                )
             )),
         }
         // Who else has root there.
@@ -3026,24 +3381,31 @@ fn machines_card(c: &Ctx, s: &SpaceView, o: &Overview, can_manage: bool) -> Stri
             .find(|x| x.name != s.name && x.machine(&m.host).is_some_and(|y| y.root.is_some()));
         if let Some(x) = holder {
             text.push_str(&format!(
-                "<p class=\"hint\">{} has root on {} now; one space at a time may.</p>",
-                esc(&x.name),
-                esc(&m.host)
+                "<p class=\"hint\">{}</p>",
+                tr!(
+                    "{space} has root on {machine} now; one space at a time may.",
+                    space = x.name,
+                    machine = m.host
+                )
             ));
         }
         if let Some(d) = &m.srv {
             text.push_str(&format!(
-                "<p class=\"hint\">Its folder there: <code>/srv/{}</code>.</p>",
-                esc(d)
+                "<p class=\"hint\">{}</p>",
+                tr!("Its folder there: <code>/srv/{folder}</code>.", folder = d)
             ));
         }
         let mut actions = String::new();
         if m.root.is_some() {
             actions.push_str(&format!(
-                "<form method=\"post\" action=\"/space/{n}/root-off\" class=\"inline\" data-confirm=\"Take root on {} \
-                 back now? What it runs as root there is cut off.\">{}{hidden}<button class=\"danger\">Take root back</button></form>",
-                esc(&m.host),
-                csrf(c)
+                "<form method=\"post\" action=\"/space/{n}/root-off\" class=\"inline\" data-confirm=\"{}\">\
+                 {}{hidden}<button class=\"danger\">{}</button></form>",
+                tr!(
+                    "Take root on {machine} back now? What it runs as root there is cut off.",
+                    machine = m.host
+                ),
+                csrf(c),
+                t("Take root back")
             ));
         }
         if can_manage {
@@ -3051,83 +3413,99 @@ fn machines_card(c: &Ctx, s: &SpaceView, o: &Overview, can_manage: bool) -> Stri
             if usual.len() > 1 {
                 let opts: String = usual
                     .iter()
-                    .map(|t| {
+                    .map(|tier| {
                         format!(
-                            "<option value=\"{t}\"{}>{t}</option>",
-                            if m.access.tier() == *t {
+                            "<option value=\"{tier}\"{}>{}</option>",
+                            if m.access.tier() == *tier {
                                 " selected"
                             } else {
                                 ""
-                            }
+                            },
+                            esc(&tier_word(&tier.to_string()))
                         )
                     })
                     .collect();
                 actions.push_str(&pop_dialog(
                     c,
                     &format!("/space/{n}/access"),
-                    "Usual login…",
+                    t("Usual login…"),
                     "",
-                    &format!("Usual login on {}", m.host),
+                    &trt!("Usual login on {machine}", machine = m.host),
                     &format!(
-                        "{hidden}<p class=\"hint\">Applies at once: its open connections close; the space and its \
-                         chats go on. Going up to user takes a code; going down does not.</p>\
-                         <label>Login <select name=\"access\">{opts}</select></label>{}",
+                        "{hidden}<p class=\"hint\">{}</p>\
+                         <label>{} <select name=\"access\">{opts}</select></label>{}",
+                        t("Applies at once: its open connections close; the space and its chats go on. Going up \
+                           to user takes a code; going down does not."),
+                        t("Login"),
                         code_field()
                     ),
-                    "Change",
+                    t("Change"),
                 ));
             }
             if tiers.contains(&Tier::Root) {
                 let take = match holder {
                     Some(x) => format!(
-                        "<label class=\"check\"><input type=\"checkbox\" name=\"take\" value=\"1\" required> Take root \
-                         from {} (it goes back to its usual login there)</label>",
-                        esc(&x.name)
+                        "<label class=\"check\"><input type=\"checkbox\" name=\"take\" value=\"1\" required> {}</label>",
+                        tr!(
+                            "Take root from {space} (it goes back to its usual login there)",
+                            space = x.name
+                        )
                     ),
                     None => String::new(),
                 };
                 actions.push_str(&pop_dialog(
                     c,
                     &format!("/space/{n}/root"),
-                    if m.root.is_some() { "Change root time…" } else { "Root for…" },
+                    if m.root.is_some() { t("Change root time…") } else { t("Root for…") },
                     if m.root.is_some() || holder.is_some() { "" } else { "primary" },
-                    &format!("Root on {}", m.host),
+                    &trt!("Root on {machine}", machine = m.host),
                     &format!(
-                        "{hidden}<p class=\"hint\">It can change anything on {} until then, through <code>sudo</code> \
-                         on its own login. When the time is up it goes back to its usual login ({}); its chats go \
-                         on.</p>{}{take}{}",
-                        esc(&m.host),
-                        m.access,
+                        "{hidden}<p class=\"hint\">{}</p>{}{take}{}",
+                        tr!(
+                            "It can change anything on {machine} until then, through <code>sudo</code> on its own \
+                             login. When the time is up it goes back to its usual login ({access}); its chats go on.",
+                            machine = m.host,
+                            access = tier_word(&m.access.to_string())
+                        ),
                         root_select("8h", h.is_some_and(|h| h.ask)),
                         code_field()
                     ),
-                    "Give root",
+                    t("Give root"),
                 ));
             }
             if several {
                 actions.push_str(&format!(
-                    "<form method=\"post\" action=\"/space/{n}/disconnect\" class=\"inline\" data-confirm=\"Take {} from \
-                     {}? Its root and logins there go; its folder there stays.\">{}{hidden}<button class=\"link\">Remove \
-                     from this space</button></form>",
-                    esc(&m.host),
-                    esc(&s.name),
-                    csrf(c)
+                    "<form method=\"post\" action=\"/space/{n}/disconnect\" class=\"inline\" data-confirm=\"{}\">\
+                     {}{hidden}<button class=\"link\">{}</button></form>",
+                    tr!(
+                        "Take {machine} from {space}? Its root and logins there go; its folder there stays.",
+                        machine = m.host,
+                        space = s.name
+                    ),
+                    csrf(c),
+                    t("Remove from this space")
                 ));
             }
         }
         let note = match h {
             Some(h) if h.setup.is_none() && h.user == "root" => format!(
-                "<p class=\"hint\">{} is not set up for logins of each space's own yet, so its spaces have root or \
-                 nothing. Set it up on <a href=\"/host/{}\">its page</a>.</p>",
-                esc(&h.name),
-                url_encode(&h.name)
+                "<p class=\"hint\">{}</p>",
+                tr!(
+                    "{machine} is not set up for logins of each space's own yet, so its spaces have root or \
+                     nothing. Set it up on <a href=\"{url}\">its page</a>.",
+                    machine = h.name,
+                    url = format!("/host/{}", url_encode(&h.name))
+                )
             ),
             Some(h) if h.setup.is_none() => format!(
-                "<p class=\"hint\">blackthorn reaches {} as {}, so its spaces log in as that user and get no root. \
-                 See <a href=\"/host/{}\">its page</a> for more.</p>",
-                esc(&h.name),
-                esc(&h.user),
-                url_encode(&h.name)
+                "<p class=\"hint\">{}</p>",
+                tr!(
+                    "blackthorn reaches {machine} as {user}, so its spaces log in as that user and get no root. \
+                     See <a href=\"{url}\">its page</a> for more.",
+                    machine = h.name,
+                    user = h.user,
+                    url = format!("/host/{}", url_encode(&h.name))
+                )
             ),
             _ => String::new(),
         };
@@ -3150,31 +3528,38 @@ fn machines_card(c: &Ctx, s: &SpaceView, o: &Overview, can_manage: bool) -> Stri
         // The usual logins; the script keeps to those the machine offers.
         let mut picked = false;
         let mut access = String::new();
-        for t in ["user", "read-only"] {
-            let on = offers(first, t);
+        for want in ["user", "read-only"] {
+            let on = offers(first, want);
             access.push_str(&format!(
-                "<option value=\"{t}\"{}{}>{t}</option>",
+                "<option value=\"{want}\"{}{}>{}</option>",
                 if on && !picked { " selected" } else { "" },
-                if on { "" } else { " disabled hidden" }
+                if on { "" } else { " disabled hidden" },
+                esc(&tier_word(want))
             ));
             picked |= on;
         }
         // Reached only as root, not set up: its spaces log in as root.
         if !picked {
-            access = "<option value=\"user\" selected>root (all it has)</option>".into();
+            access = format!(
+                "<option value=\"user\" selected>{}</option>",
+                t("root (all it has)")
+            );
         }
         let limits = first.limits.clone().unwrap_or_default();
         out.push_str(&format!(
             "<form method=\"post\" action=\"/space/{n}/connect\" class=\"grid add-machine\" data-offers>{}\
-             <label>Add a machine <select name=\"host\">{hosts}</select></label>\
-             <label>Login <select name=\"access\">{access}</select></label>{}<button>Add</button></form>\
+             <label>{} <select name=\"host\">{hosts}</select></label>\
+             <label>{} <select name=\"access\">{access}</select></label>{}<button>{}</button></form>\
              <p class=\"hint\" data-limits{}>{}</p>\
-             <p class=\"hint\">Its chats can then work on that machine too. Root there is given separately, for a \
-             time.</p>",
+             <p class=\"hint\">{}</p>",
             csrf(c),
+            t("Add a machine"),
+            t("Login"),
             code_field(),
+            t("Add"),
             if limits.is_empty() { " hidden" } else { "" },
             esc(&limits),
+            t("Its chats can then work on that machine too. Root there is given separately, for a time."),
         ));
     }
     out.push_str("</section>");
@@ -3198,7 +3583,8 @@ fn activity_card(c: &Ctx, s: &SpaceView) -> String {
         Ok(v) => v,
         Err(e) => {
             return format!(
-                "<section class=\"card\" id=\"activity\"><h2>Activity</h2><p class=\"t-bad\">{}</p></section>",
+                "<section class=\"card\" id=\"activity\"><h2>{}</h2><p class=\"t-bad\">{}</p></section>",
+                t("Activity"),
                 esc(&e)
             )
         }
@@ -3209,11 +3595,13 @@ fn activity_card(c: &Ctx, s: &SpaceView) -> String {
         .map(|e| {
             if !e.by.is_empty() {
                 return format!(
-                    "<li class=\"act by\"><span class=\"item-meta\">{} · chat <code>{}</code> · <b>{}</b> {}</span>{}</li>",
+                    "<li class=\"act by\"><span class=\"item-meta\">{} · {}</span>{}</li>",
                     ago(now.saturating_sub(e.t)),
-                    esc(&e.chat),
-                    esc(&e.by),
-                    if e.msg.is_empty() { "" } else { "sent" },
+                    if e.msg.is_empty() {
+                        tr!("chat <code>{chat}</code> · <b>{account}</b>", chat = e.chat, account = e.by)
+                    } else {
+                        tr!("chat <code>{chat}</code> · <b>{account}</b> sent", chat = e.chat, account = e.by)
+                    },
                     if e.msg.is_empty() {
                         format!("<span>{}</span>", esc(&e.note))
                     } else {
@@ -3223,31 +3611,35 @@ fn activity_card(c: &Ctx, s: &SpaceView) -> String {
             }
             if !e.note.is_empty() {
                 return format!(
-                    "<li class=\"act note\"><span class=\"item-meta\">{} · chat {}</span><span class=\"t-bad\">{}</span></li>",
+                    "<li class=\"act note\"><span class=\"item-meta\">{} · {}</span><span class=\"t-bad\">{}</span></li>",
                     ago(now.saturating_sub(e.t)),
-                    esc(&e.chat),
+                    tr!("chat {chat}", chat = e.chat),
                     esc(&e.note)
                 );
             }
             format!(
-                "<li class=\"act\"><span class=\"item-meta\">{} · chat <code>{}</code>{}</span><pre class=\"cmd\">{}</pre></li>",
+                "<li class=\"act\"><span class=\"item-meta\">{} · {}</span><pre class=\"cmd\">{}</pre></li>",
                 ago(now.saturating_sub(e.t)),
-                esc(&e.chat),
-                e.host()
-                    .map(|h| format!(" · on <b>{}</b>", esc(h)))
-                    .unwrap_or_default(),
+                match e.host() {
+                    Some(h) => tr!("chat <code>{chat}</code> · on <b>{machine}</b>", chat = e.chat, machine = h),
+                    None => tr!("chat <code>{chat}</code>", chat = e.chat),
+                },
                 esc(&e.cmd)
             )
         })
         .collect();
     format!(
-        "<section class=\"card\" id=\"activity\"><h2>Activity</h2><p class=\"hint\">The commands its chats ran, \
-         newest first, copied every minute into a log on the hub that the space cannot change (all of it: \
-         <code>sudo thorn log {}</code>). Machines with logins of each space's own also keep their own record, \
-         which only root there reads: <code>/var/log/blackthorn/commands.log</code>.</p>{}</section>",
-        esc(&s.name),
+        "<section class=\"card\" id=\"activity\"><h2>{}</h2><p class=\"hint\">{}</p>{}</section>",
+        t("Activity"),
+        tr!(
+            "The commands its chats ran, newest first, copied every minute into a log on the hub that the space \
+             cannot change (all of it: <code>sudo thorn log {space}</code>). Machines with logins of each space's \
+             own also keep their own record, which only root there reads: \
+             <code>/var/log/blackthorn/commands.log</code>.",
+            space = s.name
+        ),
         if rows.is_empty() {
-            "<p>Nothing yet.</p>".to_string()
+            format!("<p>{}</p>", t("Nothing yet."))
         } else {
             format!("<ul class=\"acts\">{rows}</ul>")
         }
@@ -3265,9 +3657,15 @@ fn duration_select(options: &[&str], default: &str, forever: bool) -> String {
         })
         .collect();
     if forever {
-        o.push_str("<option value=\"forever\">until removed</option>");
+        o.push_str(&format!(
+            "<option value=\"forever\">{}</option>",
+            t("until removed")
+        ));
     }
-    format!("<label>For <select name=\"duration\">{o}</select></label>")
+    format!(
+        "<label>{} <select name=\"duration\">{o}</select></label>",
+        t("For")
+    )
 }
 
 fn space_post(c: &Ctx, name: &str, action: &str, form: &HashMap<String, String>) -> Reply {
@@ -3318,7 +3716,13 @@ fn space_post(c: &Ctx, name: &str, action: &str, form: &HashMap<String, String>)
                     code: f(form, "code").into(),
                 },
             )
-            .map(|r| format!("secret {} set: {}", f(form, "secret").trim(), r.join("; "))),
+            .map(|r| {
+                trt!(
+                    "secret {name} set: {result}",
+                    name = f(form, "secret").trim(),
+                    result = r.join("; ")
+                )
+            }),
         ),
         "secret-rm" => back(
             &format!("{here}#secrets"),
@@ -3330,7 +3734,13 @@ fn space_post(c: &Ctx, name: &str, action: &str, form: &HashMap<String, String>)
                     code: f(form, "code").into(),
                 },
             )
-            .map(|r| format!("secret {} removed: {}", f(form, "secret"), r.join("; "))),
+            .map(|r| {
+                trt!(
+                    "secret {name} removed: {result}",
+                    name = f(form, "secret"),
+                    result = r.join("; ")
+                )
+            }),
         ),
         "codex-new" => codex_new(c, name, form),
         "chat-import" => {
@@ -3345,7 +3755,7 @@ fn space_post(c: &Ctx, name: &str, action: &str, form: &HashMap<String, String>)
             match r {
                 Ok(m) => Reply::Json(
                     200,
-                    serde_json::json!({ "ok": "imported", "data": m.page() }).to_string(),
+                    serde_json::json!({ "ok": t("imported"), "data": m.page() }).to_string(),
                 ),
                 Err(e) => Reply::Json(400, serde_json::json!({ "error": e }).to_string()),
             }
@@ -3367,7 +3777,7 @@ fn space_post(c: &Ctx, name: &str, action: &str, form: &HashMap<String, String>)
                     key,
                 },
             );
-            back(&here, r.map(|_| "sent".into()))
+            back(&here, r.map(|_| t("sent").into()))
         }
         "login" => match get::<ops::LoginStarted>(
             c,
@@ -3383,20 +3793,26 @@ fn space_post(c: &Ctx, name: &str, action: &str, form: &HashMap<String, String>)
                 200,
                 page(
                     c,
-                    "Sign in",
+                    t("Sign in"),
                     &format!(
-                        "<section class=\"card narrow\"><h1>Sign in {}</h1><ol class=\"steps\">\
-                         <li><a class=\"btn primary\" href=\"{}\" target=\"_blank\" rel=\"noopener noreferrer\">Open the sign-in page</a></li>\
-                         <li>Sign in, then enter this code there: <code class=\"big-code\">{}</code></li>\
+                        "<section class=\"card narrow\"><h1>{}</h1><ol class=\"steps\">\
+                         <li><a class=\"btn primary\" href=\"{}\" target=\"_blank\" rel=\"noopener noreferrer\">{}</a></li>\
+                         <li>{}</li>\
                          <li><form method=\"post\" action=\"/space/{}/login-finish\" class=\"stack\">{}{agent_field}\
-                         <button class=\"primary\">I entered it</button></form></li></ol>\
-                         <p class=\"hint\">The code works for a few minutes. Codex finishes by itself once it is entered.</p>{}</section>",
-                        esc(name),
+                         <button class=\"primary\">{}</button></form></li></ol>\
+                         <p class=\"hint\">{}</p>{}</section>",
+                        tr!("Sign in {space}", space = name),
                         esc(&url),
-                        esc(&code),
+                        t("Open the sign-in page"),
+                        tr!(
+                            "Sign in, then enter this code there: <code class=\"big-code\">{code}</code>",
+                            code = code
+                        ),
                         url_encode(name),
                         csrf(c),
-                        button(c, &format!("/space/{}/login-cancel", url_encode(name)), "Cancel", "link", &agent_field)
+                        t("I entered it"),
+                        t("The code works for a few minutes. Codex finishes by itself once it is entered."),
+                        button(c, &format!("/space/{}/login-cancel", url_encode(name)), t("Cancel"), "link", &agent_field)
                     ),
                     &Flash::default(),
                 ),
@@ -3405,18 +3821,22 @@ fn space_post(c: &Ctx, name: &str, action: &str, form: &HashMap<String, String>)
                 200,
                 page(
                     c,
-                    "Sign in",
+                    t("Sign in"),
                     &format!(
-                        "<section class=\"card narrow\"><h1>Sign in {}</h1><ol class=\"steps\">\
-                         <li><a class=\"btn primary\" href=\"{}\" target=\"_blank\" rel=\"noopener noreferrer\">Open the sign-in page</a></li>\
-                         <li>Sign in, then copy the code it shows.</li><li><form method=\"post\" \
-                         action=\"/space/{}/login-finish\" class=\"stack\">{}{agent_field}<label>Code <input name=\"code\" required \
-                         autocomplete=\"off\"></label><button class=\"primary\">Finish</button></form></li></ol>{}</section>",
-                        esc(name),
+                        "<section class=\"card narrow\"><h1>{}</h1><ol class=\"steps\">\
+                         <li><a class=\"btn primary\" href=\"{}\" target=\"_blank\" rel=\"noopener noreferrer\">{}</a></li>\
+                         <li>{}</li><li><form method=\"post\" \
+                         action=\"/space/{}/login-finish\" class=\"stack\">{}{agent_field}<label>{} <input name=\"code\" required \
+                         autocomplete=\"off\"></label><button class=\"primary\">{}</button></form></li></ol>{}</section>",
+                        tr!("Sign in {space}", space = name),
                         esc(&url),
+                        t("Open the sign-in page"),
+                        t("Sign in, then copy the code it shows."),
                         url_encode(name),
                         csrf(c),
-                        button(c, &format!("/space/{}/login-cancel", url_encode(name)), "Cancel", "link", &agent_field)
+                        t("Code"),
+                        t("Finish"),
+                        button(c, &format!("/space/{}/login-cancel", url_encode(name)), t("Cancel"), "link", &agent_field)
                     ),
                     &Flash::default(),
                 ),
@@ -3432,7 +3852,7 @@ fn space_post(c: &Ctx, name: &str, action: &str, form: &HashMap<String, String>)
                     code: f(form, "code").into(),
                 },
             );
-            back(&here, r.map(|_| "signed in; it is starting".into()))
+            back(&here, r.map(|_| t("signed in; it is starting").into()))
         }
         "login-key" => {
             let r = get::<serde_json::Value>(
@@ -3442,7 +3862,7 @@ fn space_post(c: &Ctx, name: &str, action: &str, form: &HashMap<String, String>)
                     key: f(form, "key").into(),
                 },
             );
-            back(&here, r.map(|_| "signed in; it is starting".into()))
+            back(&here, r.map(|_| t("signed in; it is starting").into()))
         }
         "login-cancel" => {
             let r = get::<serde_json::Value>(
@@ -3452,7 +3872,7 @@ fn space_post(c: &Ctx, name: &str, action: &str, form: &HashMap<String, String>)
                     agent: agent.clone(),
                 },
             );
-            back(&here, r.map(|_| "sign-in cancelled".into()))
+            back(&here, r.map(|_| t("sign-in cancelled").into()))
         }
         "rename" => {
             let new = f(form, "new").trim().to_string();
@@ -3468,11 +3888,11 @@ fn space_post(c: &Ctx, name: &str, action: &str, form: &HashMap<String, String>)
                 Ok(restarted) => back(
                     &format!("/space/{}", url_encode(&new)),
                     Ok(if restarted {
-                        "renamed and restarted with the new Remote Control name; the old one \
-                         stays in the Claude app, offline"
-                            .into()
+                        t("renamed and restarted with the new Remote Control name; the old one \
+                           stays in the Claude app, offline")
+                        .into()
                     } else {
-                        "renamed".into()
+                        t("renamed").into()
                     }),
                 ),
                 Err(e) => back(&here, Err(e)),
@@ -3489,8 +3909,11 @@ fn space_post(c: &Ctx, name: &str, action: &str, form: &HashMap<String, String>)
                 },
             );
             match r {
-                Ok(Some(p)) => back("/spaces", Ok(format!("deleted {name}; files archived in {p}"))),
-                Ok(None) => back("/spaces", Ok(format!("deleted {name}"))),
+                Ok(Some(p)) => back(
+                    "/spaces",
+                    Ok(trt!("deleted {space}; files archived in {path}", space = name, path = p)),
+                ),
+                Ok(None) => back("/spaces", Ok(trt!("deleted {space}", space = name))),
                 Err(e) => back(&here, Err(e)),
             }
         }
@@ -3522,8 +3945,8 @@ fn space_post(c: &Ctx, name: &str, action: &str, form: &HashMap<String, String>)
             back(
                 &format!("{here}#agents"),
                 r.map(|p| match p {
-                    Some(p) => format!("{a} removed; its files are archived in {p}"),
-                    None => format!("{a} removed with its files"),
+                    Some(p) => trt!("{agent} removed; its files are archived in {path}", agent = a, path = p),
+                    None => trt!("{agent} removed with its files", agent = a),
                 }),
             )
         }
@@ -3539,11 +3962,13 @@ fn space_post(c: &Ctx, name: &str, action: &str, form: &HashMap<String, String>)
                     },
                 )
                 .map(|restarted| {
-                    format!(
-                        "Remote Control {}{}",
-                        if on { "on" } else { "off" },
-                        if restarted { "; the space restarted" } else { "" }
-                    )
+                    match (on, restarted) {
+                        (true, true) => t("Remote Control on; the space restarted"),
+                        (true, false) => t("Remote Control on"),
+                        (false, true) => t("Remote Control off; the space restarted"),
+                        (false, false) => t("Remote Control off"),
+                    }
+                    .to_string()
                 }),
             )
         }
@@ -3559,11 +3984,13 @@ fn space_post(c: &Ctx, name: &str, action: &str, form: &HashMap<String, String>)
                     },
                 )
                 .map(|restarted| {
-                    format!(
-                        "Remote Control {}{}",
-                        if on { "on" } else { "off" },
-                        if restarted { "; Codex restarted" } else { "" }
-                    )
+                    match (on, restarted) {
+                        (true, true) => t("Remote Control on; Codex restarted"),
+                        (true, false) => t("Remote Control on"),
+                        (false, true) => t("Remote Control off; Codex restarted"),
+                        (false, false) => t("Remote Control off"),
+                    }
+                    .to_string()
                 }),
             )
         }
@@ -3578,15 +4005,19 @@ fn space_post(c: &Ctx, name: &str, action: &str, form: &HashMap<String, String>)
             )
             .map(|p| {
                 let left = p.expires - i64::try_from(crate::state::now()).unwrap_or(0);
-                format!(
-                    "Pairing code {}: enter it in the Codex app, Settings › Connections, add a device{}",
-                    p.code,
-                    if left > 0 {
-                        format!(", within {} minutes", (left + 59) / 60)
-                    } else {
-                        String::new()
-                    }
-                )
+                if left > 0 {
+                    trt!(
+                        "Pairing code {code}: enter it in the Codex app, Settings › Connections, add a device, \
+                         within {n} minutes",
+                        code = p.code,
+                        n = (left + 59) / 60
+                    )
+                } else {
+                    trt!(
+                        "Pairing code {code}: enter it in the Codex app, Settings › Connections, add a device",
+                        code = p.code
+                    )
+                }
             }),
         ),
         "codex-unpair" => back(
@@ -3598,7 +4029,7 @@ fn space_post(c: &Ctx, name: &str, action: &str, form: &HashMap<String, String>)
                     device: f(form, "device").into(),
                 },
             )
-            .map(|_| "device removed: it can no longer reach this space".to_string()),
+            .map(|_| t("device removed: it can no longer reach this space").to_string()),
         ),
         "rc-name" => back(
             &format!("{here}#claude-app"),
@@ -3613,11 +4044,11 @@ fn space_post(c: &Ctx, name: &str, action: &str, form: &HashMap<String, String>)
             )
             .map(|restarted| {
                 if restarted {
-                    "Remote Control name changed; the space restarted under it. The old \
-                     name stays in the Claude app, offline"
-                        .into()
+                    t("Remote Control name changed; the space restarted under it. The old \
+                       name stays in the Claude app, offline")
+                    .into()
                 } else {
-                    "Remote Control name changed".into()
+                    t("Remote Control name changed").into()
                 }
             }),
         ),
@@ -3676,24 +4107,26 @@ fn space_post(c: &Ctx, name: &str, action: &str, form: &HashMap<String, String>)
                         return back(
                             &to,
                             match sent {
-                                Ok(_) => Ok("new chat started with your message".into()),
-                                Err(e) => Err(format!(
-                                    "the chat started, but the message was not sent ({e}): send it here"
+                                Ok(_) => Ok(t("new chat started with your message").into()),
+                                Err(e) => Err(trt!(
+                                    "the chat started, but the message was not sent ({error}): send it here",
+                                    error = e
                                 )),
                             },
                         );
                     }
-                    let what = if action == "chat-new" { "new chat started" } else { "back in that chat" };
-                    let more = if o.window {
-                        "; it shows in the Claude app too"
-                    } else if o.restarted {
-                        "; the space restarted into it"
-                    } else {
-                        "; it runs when the space starts"
+                    let new = action == "chat-new";
+                    let m = match (new, o.window, o.restarted) {
+                        (true, true, _) => t("new chat started; it shows in the Claude app too"),
+                        (true, false, true) => t("new chat started; the space restarted into it"),
+                        (true, false, false) => t("new chat started; it runs when the space starts"),
+                        (false, true, _) => t("back in that chat; it shows in the Claude app too"),
+                        (false, false, true) => t("back in that chat; the space restarted into it"),
+                        (false, false, false) => t("back in that chat; it runs when the space starts"),
                     };
                     back(
                         &format!("{here}/chat/{}", url_encode(&o.id)),
-                        Ok(format!("{what}{more}")),
+                        Ok(m.to_string()),
                     )
                 }
                 Err(e) => back(&format!("{here}#chats"), Err(e)),
@@ -3793,7 +4226,7 @@ fn space_post(c: &Ctx, name: &str, action: &str, form: &HashMap<String, String>)
                     id: f(form, "id").into(),
                 },
             )
-            .map(|_| "chat deleted".into()),
+            .map(|_| t("chat deleted").into()),
         ),
         "chat-stop" => back(
             &format!("{here}#chats"),
@@ -3804,30 +4237,36 @@ fn space_post(c: &Ctx, name: &str, action: &str, form: &HashMap<String, String>)
                     id: f(form, "id").into(),
                 },
             )
-            .map(|_| "chat stopped".into()),
+            .map(|_| t("chat stopped").into()),
         ),
-        _ => back(&here, Err("unknown action".into())),
+        _ => back(&here, Err(t("unknown action").into())),
     }
 }
 
 fn hosts_page(c: &Ctx, flash: &Flash) -> Reply {
-    let o = match overview_or_error(c, "Machines", flash) {
+    let o = match overview_or_error(c, t("Machines"), flash) {
         Ok(o) => o,
         Err(r) => return r,
     };
-    let mut b = String::from("<h1>Machines</h1>");
+    let mut b = format!("<h1>{}</h1>", t("Machines"));
     b.push_str(&format!(
-        "<details class=\"card add\"{}><summary>+ Add a machine</summary><p class=\"hint\">Linux or macOS with an SSH server, by IP \
-         address (its tailnet address works well). Next you check that blackthorn reached the right machine.</p>\
-         <form method=\"post\" action=\"/hosts/scan\" class=\"stack\">{}<div class=\"fields\"><label>Name <input name=\"name\" required \
-         placeholder=\"fig\"></label><label>Login <input name=\"target\" required placeholder=\"user@100.80.0.3\"></label>\
-         <label class=\"narrow\">Port <input name=\"port\" value=\"22\" inputmode=\"numeric\"></label></div>\
-         <div><button class=\"primary\">Next: check it is the right machine</button></div></form></details>",
+        "<details class=\"card add\"{}><summary>{}</summary><p class=\"hint\">{}</p>\
+         <form method=\"post\" action=\"/hosts/scan\" class=\"stack\">{}<div class=\"fields\"><label>{} <input name=\"name\" required \
+         placeholder=\"fig\"></label><label>{} <input name=\"target\" required placeholder=\"user@100.80.0.3\"></label>\
+         <label class=\"narrow\">{} <input name=\"port\" value=\"22\" inputmode=\"numeric\"></label></div>\
+         <div><button class=\"primary\">{}</button></div></form></details>",
         if o.hosts.is_empty() { " open" } else { "" },
-        csrf(c)
+        t("+ Add a machine"),
+        t("Linux or macOS with an SSH server, by IP address (its tailnet address works well). Next you check \
+           that blackthorn reached the right machine."),
+        csrf(c),
+        t("Name"),
+        t("Login"),
+        t("Port"),
+        t("Next: check it is the right machine"),
     ));
     if o.hosts.is_empty() {
-        b.push_str("<p>No machines yet.</p>");
+        b.push_str(&format!("<p>{}</p>", t("No machines yet.")));
     } else {
         b.push_str("<div class=\"items\">");
         for h in &o.hosts {
@@ -3835,26 +4274,33 @@ fn hosts_page(c: &Ctx, flash: &Flash) -> Reply {
         }
         b.push_str("</div>");
     }
-    Reply::Html(200, page(c, "Machines", &b, flash))
+    Reply::Html(200, page(c, t("Machines"), &b, flash))
 }
 
 fn host_card(h: &HostView) -> String {
     format!(
         "<article class=\"item\"><div class=\"item-head\"><span class=\"dot {}\"></span>\
          <a class=\"item-name\" href=\"/host/{}\">{}</a>{}</div>\
-         <p class=\"item-meta\">{}@{}{} · {}</p><p class=\"item-meta\">spaces: {}</p><p class=\"{}\">{}</p>{}</article>",
+         <p class=\"item-meta\">{}@{}{} · {}</p><p class=\"item-meta\">{}</p><p class=\"{}\">{}</p>{}</article>",
         if h.blocked { "bad" } else { "ok" },
         url_encode(&h.name),
         esc(&h.name),
         match &h.readonly {
-            Some(u) => format!("<span class=\"badge ro\">read-only login: {}</span>", esc(u)),
+            Some(u) => format!(
+                "<span class=\"badge ro\">{}</span>",
+                tr!("read-only login: {user}", user = u)
+            ),
             None => String::new(),
         },
         esc(&h.user),
         h.address,
         if h.port == 22 { String::new() } else { format!(":{}", h.port) },
         h.os,
-        if h.spaces.is_empty() { "none".into() } else { esc(&h.spaces.join(", ")) },
+        if h.spaces.is_empty() {
+            t("spaces: none").to_string()
+        } else {
+            tr!("spaces: {names}", names = h.spaces.join(", "))
+        },
         if h.blocked { "t-bad" } else { "item-meta" },
         esc(&h.status),
         h.clock
@@ -3912,58 +4358,83 @@ fn keys_confirm(
         // are the ones recorded, nothing to compare by hand.
         Some(true) => {
             return format!(
-                "<section class=\"card narrow\"><h1>It is {name}</h1>\
-                 <p>blackthorn reached <code>{addr}</code>, and the machine there shows the host keys recorded for \
-                 {name} (every SSH server has its own, like an ID card): it is the same machine.</p>\
-                 <ul class=\"fingerprints\">{fps}</ul>{}<p><a href=\"{}\">Cancel</a></p></section>",
+                "<section class=\"card narrow\"><h1>{}</h1><p>{}</p>\
+                 <ul class=\"fingerprints\">{fps}</ul>{}<p><a href=\"{}\">{}</a></p></section>",
+                tr!("It is {name}", name = name),
+                tr!(
+                    "blackthorn reached <code>{addr}</code>, and the machine there shows the host keys recorded for \
+                     {name} (every SSH server has its own, like an ID card): it is the same machine.",
+                    html addr = addr,
+                    name = name
+                ),
                 form(""),
                 esc(cancel),
-                name = esc(name),
+                t("Cancel"),
             );
         }
         // Another machine answers there, or this one was reinstalled.
         Some(false) => {
             return format!(
-                "<section class=\"card narrow\"><h1>That is not {name}</h1>\
-                 <p class=\"t-bad\">The machine at <code>{addr}</code> shows other host keys than the ones recorded \
-                 for {name}: it is another machine (a typo, a wrong address, someone in between), unless {name} \
-                 was reinstalled and has new keys.</p><ul class=\"fingerprints\">{fps}</ul>\
-                 <p><a href=\"{}\">Stop here</a> unless you know {name} was reinstalled. Then, on {name} itself, \
-                 run this and compare its lines with the ones above:</p>{}\
-                 <p class=\"hint\">On Windows, in PowerShell as administrator:</p>{}{}</section>",
-                esc(cancel),
+                "<section class=\"card narrow\"><h1>{}</h1>\
+                 <p class=\"t-bad\">{}</p><ul class=\"fingerprints\">{fps}</ul>\
+                 <p>{}</p>{}<p class=\"hint\">{}</p>{}{}</section>",
+                tr!("That is not {name}", name = name),
+                tr!(
+                    "The machine at <code>{addr}</code> shows other host keys than the ones recorded for {name}: \
+                     it is another machine (a typo, a wrong address, someone in between), unless {name} was \
+                     reinstalled and has new keys.",
+                    html addr = addr,
+                    name = name
+                ),
+                tr!(
+                    "<a href=\"{url}\">Stop here</a> unless you know {name} was reinstalled. Then, on {name} \
+                     itself, run this and compare its lines with the ones above:",
+                    url = cancel,
+                    name = name
+                ),
                 copyable("fpcmd", FINGERPRINT_CMD),
+                t("On Windows, in PowerShell as administrator:"),
                 copyable("fpcmdwin", FINGERPRINT_CMD_WIN),
                 form(&format!(
-                    "<label class=\"check\"><input type=\"checkbox\" name=\"new_keys\" value=\"1\" required> \
-                     {} was reinstalled, and these are its new keys</label>",
-                    esc(name)
+                    "<label class=\"check\"><input type=\"checkbox\" name=\"new_keys\" value=\"1\" required> {}</label>",
+                    tr!("{name} was reinstalled, and these are its new keys", name = name)
                 )),
-                name = esc(name),
             );
         }
         None => {}
     }
     format!(
-        "<section class=\"card narrow\"><h1>Is this really {name}?</h1>\
-         <p>blackthorn reached <code>{addr}</code>. Every SSH server has its own <b>host keys</b>, like an ID card, \
-         and these are the fingerprints of the ones it showed:</p><ul class=\"fingerprints\">{fps}</ul>\
-         <p>If something else answered at that address (a typo, another machine, someone in between), they would \
-         differ. Once you accept them, blackthorn refuses to talk to {name} if they ever change.</p>\
-         <ol class=\"steps\"><li>On {name} itself, run this and compare its lines with the ones above \
-         (on Linux or macOS):{cmd}<p class=\"hint\">On Windows, in PowerShell as administrator:</p>{wcmd}</li>\
+        "<section class=\"card narrow\"><h1>{title}</h1>\
+         <p>{reached}</p><ul class=\"fingerprints\">{fps}</ul>\
+         <p>{differ}</p>\
+         <ol class=\"steps\"><li>{run}{cmd}<p class=\"hint\">{win}</p>{wcmd}</li>\
          <li><form method=\"post\" action=\"{action}\" class=\"stack\">{csrf}{hidden}\
-         <input type=\"hidden\" name=\"keys\" value=\"{keys}\">{code}<button class=\"primary\">They match: {accept}</button></form></li></ol>\
-         <p><a href=\"{cancel}\">They do not match: stop here</a></p></section>",
-        name = esc(name),
-        addr = esc(&format!("{}:{}", scan.address, scan.port)),
+         <input type=\"hidden\" name=\"keys\" value=\"{keys}\">{code}<button class=\"primary\">{accept}</button></form></li></ol>\
+         <p><a href=\"{cancel}\">{nomatch}</a></p></section>",
+        title = tr!("Is this really {name}?", name = name),
+        reached = tr!(
+            "blackthorn reached <code>{addr}</code>. Every SSH server has its own <b>host keys</b>, like an ID \
+             card, and these are the fingerprints of the ones it showed:",
+            html addr = addr
+        ),
+        differ = tr!(
+            "If something else answered at that address (a typo, another machine, someone in between), they \
+             would differ. Once you accept them, blackthorn refuses to talk to {name} if they ever change.",
+            name = name
+        ),
+        run = tr!(
+            "On {name} itself, run this and compare its lines with the ones above (on Linux or macOS):",
+            name = name
+        ),
+        win = t("On Windows, in PowerShell as administrator:"),
+        nomatch = t("They do not match: stop here"),
         cmd = copyable("fpcmd", FINGERPRINT_CMD),
         wcmd = copyable("fpcmdwin", FINGERPRINT_CMD_WIN),
         action = esc(action),
         csrf = csrf(c),
         keys = esc(&serde_json::to_string(&scan.host_keys).unwrap_or_default()),
         code = code_field(),
-        accept = esc(accept),
+        accept = tr!("They match: {action}", action = accept),
         cancel = esc(cancel),
     )
 }
@@ -3992,10 +4463,10 @@ fn host_scan(c: &Ctx, form: &HashMap<String, String>) -> Reply {
                 &scan,
                 "/hosts",
                 &hidden,
-                &format!("add {name}"),
+                &trt!("add {name}", name = name),
                 "/hosts",
             );
-            Reply::Html(200, page(c, "Check the machine", &b, &Flash::default()))
+            Reply::Html(200, page(c, t("Check the machine"), &b, &Flash::default()))
         }
         Err(e) => back("/hosts", Err(e)),
     }
@@ -4007,12 +4478,20 @@ fn host_page(c: &Ctx, name: &str, flash: &Flash) -> Reply {
         Err(r) => return r,
     };
     let Some(h) = o.hosts.iter().find(|h| h.name == name) else {
-        return Reply::Html(404, page(c, name, "<h1>No such machine</h1>", flash));
+        return Reply::Html(
+            404,
+            page(
+                c,
+                name,
+                &format!("<h1>{}</h1>", t("No such machine")),
+                flash,
+            ),
+        );
     };
     let n = url_encode(&h.name);
     let line = get::<String>(c, Op::HostPubkey { name: name.into() }).unwrap_or_else(|e| e);
     let spaces: String = if h.spaces.is_empty() {
-        "none. <a href=\"/spaces\">Create one</a>".to_string()
+        t("none. <a href=\"/spaces\">Create one</a>").to_string()
     } else {
         h.spaces
             .iter()
@@ -4022,14 +4501,17 @@ fn host_page(c: &Ctx, name: &str, flash: &Flash) -> Reply {
     };
     let mut b = format!(
         "<div class=\"page-head\"><h1><span class=\"dot {}\"></span>{}</h1><div class=\"buttons\">{}</div></div>\
-         <p class=\"item-meta\">{}@{} port {} · {} · spaces: {spaces}</p><p class=\"{}\">{}</p>",
+         <p class=\"item-meta\">{}</p><p class=\"{}\">{}</p>",
         if h.blocked { "bad" } else { "ok" },
         esc(&h.name),
-        rename_dialog(c, &format!("/host/{n}/rename"), "machine", "new", &h.name, "", ""),
-        esc(&h.user),
-        h.address,
-        h.port,
-        h.os,
+        rename_dialog(c, &format!("/host/{n}/rename"), t("Rename machine"), "new", &h.name, "", ""),
+        tr!(
+            "{login} port {port} · {os} · spaces: {spaces}",
+            login = format!("{}@{}", h.user, h.address),
+            port = h.port,
+            os = h.os,
+            html spaces = spaces
+        ),
         if h.blocked { "t-bad" } else { "hint" },
         esc(&h.status)
     );
@@ -4051,20 +4533,14 @@ fn host_page(c: &Ctx, name: &str, flash: &Flash) -> Reply {
         line.replace('\'', "")
     );
     let others = format!(
-        "<details class=\"more\"{}><summary>On macOS or Windows</summary>\
-         <p><b>macOS</b>: turn on Remote Login (System Settings → General → Sharing), then add the line as \
-         above.</p><p><b>Windows</b>: first install OpenSSH Server and start it, in PowerShell as administrator \
-         (the install can take several minutes; the last part lets only your tailnet reach port 22):</p>{}\
-         <p class=\"hint\">Where that fails (no Windows Update), install the MSI from \
-         <a href=\"https://github.com/PowerShell/Win32-OpenSSH/releases\" target=\"_blank\" \
-         rel=\"noopener noreferrer\">Win32-OpenSSH's releases</a> instead.</p>\
-         <p>Then, if {user} is an administrator, its key goes in a file of its own (made when sshd first \
-         starts): run this in PowerShell as administrator:</p>{}\
-         <p class=\"hint\">Otherwise, as {user}, in PowerShell:</p>{}\
-         <p class=\"hint\">On macOS and Windows its spaces log in as {user}, with all it may do: logins of each \
-         space's own are for Linux machines. Check login tells blackthorn which it is (and on Windows, whether \
-         commands run in cmd.exe or PowerShell).</p></details>",
+        "<details class=\"more\"{}><summary>{}</summary>\
+         <p>{}</p><p>{}</p>{}<p class=\"hint\">{}</p><p>{}</p>{}<p class=\"hint\">{}</p>{}\
+         <p class=\"hint\">{}</p></details>",
         if h.os == crate::state::Os::Linux { "" } else { " open" },
+        t("On macOS or Windows"),
+        t("<b>macOS</b>: turn on Remote Login (System Settings → General → Sharing), then add the line as above."),
+        t("<b>Windows</b>: first install OpenSSH Server and start it, in PowerShell as administrator (the \
+           install can take several minutes; the last part lets only your tailnet reach port 22):"),
         copyable(
             "keywinsshd",
             "Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0; Start-Service sshd; \
@@ -4072,62 +4548,127 @@ fn host_page(c: &Ctx, name: &str, flash: &Flash) -> Reply {
              'OpenSSH (tailnet)' -Direction Inbound -Protocol TCP -LocalPort 22 -RemoteAddress 100.64.0.0/10 \
              -Action Allow"
         ),
+        t("Where that fails (no Windows Update), install the MSI from \
+           <a href=\"https://github.com/PowerShell/Win32-OpenSSH/releases\" target=\"_blank\" \
+           rel=\"noopener noreferrer\">Win32-OpenSSH's releases</a> instead."),
+        tr!(
+            "Then, if {user} is an administrator, its key goes in a file of its own (made when sshd first \
+             starts): run this in PowerShell as administrator:",
+            user = h.user
+        ),
         copyable("keywinadmin", &win_admin),
+        tr!("Otherwise, as {user}, in PowerShell:", user = h.user),
         copyable("keywinuser", &win_user),
-        user = esc(&h.user)
+        tr!(
+            "On macOS and Windows its spaces log in as {user}, with all it may do: logins of each space's own \
+             are for Linux machines. Check login tells blackthorn which it is (and on Windows, whether commands \
+             run in cmd.exe or PowerShell).",
+            user = h.user
+        ),
     );
     b.push_str(&format!(
-        "<section class=\"card\"><h2>Key</h2><p>blackthorn logs in to {} with its own key. Put this line in \
-         <code>~{}/.ssh/authorized_keys</code> there:</p>{}\
-         <p class=\"hint\">Or run this on {} as {}:</p>{}{others}<div class=\"buttons\">{}{}</div></section>",
-        esc(&h.name),
-        esc(&h.user),
+        "<section class=\"card\"><h2>{}</h2><p>{}</p>{}\
+         <p class=\"hint\">{}</p>{}{others}<div class=\"buttons\">{}{}</div></section>",
+        t("Key"),
+        tr!(
+            "blackthorn logs in to {machine} with its own key. Put this line in \
+             <code>~{user}/.ssh/authorized_keys</code> there:",
+            machine = h.name,
+            user = h.user
+        ),
         copyable("keyline", &line),
-        esc(&h.name),
-        esc(&h.user),
+        tr!(
+            "Or run this on {machine} as {user}:",
+            machine = h.name,
+            user = h.user
+        ),
         copyable("keycmd", &install),
-        button(c, &format!("/host/{n}/check"), "Check login", "primary", ""),
-        button(c, &format!("/host/{n}/rescan"), "Check its host keys again", "", "")
+        button(
+            c,
+            &format!("/host/{n}/check"),
+            t("Check login"),
+            "primary",
+            ""
+        ),
+        button(
+            c,
+            &format!("/host/{n}/rescan"),
+            t("Check its host keys again"),
+            "",
+            ""
+        )
     ));
     b.push_str(&logins_card(c, h));
     b.push_str("<section class=\"row\">");
     b.push_str(&format!(
-        "<section class=\"card\"><h2>Address</h2><p>Moved {name} to another network, such as its tailnet \
-         address? Its spaces stay. blackthorn first checks that the machine at the new address is {name}: \
-         it must show the host keys recorded for it.</p><form method=\"post\" action=\"/host/{n}/move-scan\" class=\"stack\">{}\
-         <div class=\"fields\"><label>Login <input name=\"target\" value=\"{}\" required></label>\
-         <label class=\"narrow\">Port <input name=\"port\" value=\"{}\" inputmode=\"numeric\"></label></div>\
-         <div><button>Next: check it is the right machine</button></div></form></section>",
+        "<section class=\"card\"><h2>{}</h2><p>{}</p><form method=\"post\" action=\"/host/{n}/move-scan\" class=\"stack\">{}\
+         <div class=\"fields\"><label>{} <input name=\"target\" value=\"{}\" required></label>\
+         <label class=\"narrow\">{} <input name=\"port\" value=\"{}\" inputmode=\"numeric\"></label></div>\
+         <div><button>{}</button></div></form></section>",
+        t("Address"),
+        tr!(
+            "Moved {name} to another network, such as its tailnet address? Its spaces stay. blackthorn first \
+             checks that the machine at the new address is {name}: it must show the host keys recorded for it.",
+            name = h.name
+        ),
         csrf(c),
+        t("Login"),
         esc(&format!("{}@{}", h.user, h.address)),
+        t("Port"),
         h.port,
-        name = esc(&h.name),
+        t("Next: check it is the right machine"),
     ));
     if h.blocked {
         b.push_str(&format!(
-            "<section class=\"card attention\"><h2>Blocked</h2><p>No space can reach {} until you unblock it{}.</p>{}</section>",
-            esc(&h.name),
-            if h.status.contains(" for ") { " or the time runs out" } else { "" },
-            button(c, &format!("/host/{n}/unblock"), "Unblock now", "primary", "")
+            "<section class=\"card attention\"><h2>{}</h2><p>{}</p>{}</section>",
+            t("Blocked"),
+            if h.status.contains(" for ") {
+                tr!(
+                    "No space can reach {machine} until you unblock it or the time runs out.",
+                    machine = h.name
+                )
+            } else {
+                tr!(
+                    "No space can reach {machine} until you unblock it.",
+                    machine = h.name
+                )
+            },
+            button(
+                c,
+                &format!("/host/{n}/unblock"),
+                t("Unblock now"),
+                "primary",
+                ""
+            )
         ));
     } else {
         b.push_str(&format!(
-            "<section class=\"card\"><h2>Block</h2><p>Cut every space off from {} now, including open \
-             connections.</p><form method=\"post\" action=\"/host/{n}/block\" class=\"stack\">{}<div class=\"fields\">{}<label>Reason \
-             <input name=\"reason\" placeholder=\"optional\"></label></div><div><button class=\"danger\">Block</button></div></form></section>",
-            esc(&h.name),
+            "<section class=\"card\"><h2>{block}</h2><p>{}</p><form method=\"post\" action=\"/host/{n}/block\" class=\"stack\">{}<div class=\"fields\">{}<label>{} \
+             <input name=\"reason\" placeholder=\"{}\"></label></div><div><button class=\"danger\">{block}</button></div></form></section>",
+            tr!(
+                "Cut every space off from {machine} now, including open connections.",
+                machine = h.name
+            ),
             csrf(c),
-            duration_select(&["15m", "1h", "4h", "1d"], "1h", true).replace("value=\"forever\"", "value=\"\"")
+            duration_select(&["15m", "1h", "4h", "1d"], "1h", true).replace("value=\"forever\"", "value=\"\""),
+            t("Reason"),
+            t("optional"),
+            block = t("Block"),
         ));
     }
     b.push_str(&format!(
-        "<section class=\"card danger\"><h2>Remove</h2><p>Forget {} and delete its key. Delete its spaces first.</p>\
-         <form method=\"post\" action=\"/host/{n}/rm\" class=\"stack\" data-confirm=\"Remove machine {}?\">{}{}\
-         <button class=\"danger\">Remove machine</button></form></section></section>",
-        esc(&h.name),
-        esc(&h.name),
+        "<section class=\"card danger\"><h2>{}</h2><p>{}</p>\
+         <form method=\"post\" action=\"/host/{n}/rm\" class=\"stack\" data-confirm=\"{}\">{}{}\
+         <button class=\"danger\">{}</button></form></section></section>",
+        t("Remove"),
+        tr!(
+            "Forget {machine} and delete its key. Delete its spaces first.",
+            machine = h.name
+        ),
+        tr!("Remove machine {machine}?", machine = h.name),
         csrf(c),
-        code_field()
+        code_field(),
+        t("Remove machine"),
     ));
     Reply::Html(200, page(c, &h.name, &b, flash))
 }
@@ -4139,30 +4680,38 @@ fn host_page(c: &Ctx, name: &str, flash: &Flash) -> Reply {
 fn ca_html(c: &Ctx, h: &HostView) -> String {
     if !h.ca {
         return format!(
-            "<p class=\"hint\">SSH certificates: not here{}. The spaces log in with keys of their own.</p>",
-            h.ca_problem
-                .as_ref()
-                .map(|p| format!(" ({})", esc(p)))
-                .unwrap_or_default()
+            "<p class=\"hint\">{}</p>",
+            match &h.ca_problem {
+                Some(p) => tr!(
+                    "SSH certificates: not here ({problem}). The spaces log in with keys of their own.",
+                    problem = p
+                ),
+                None => t("SSH certificates: not here. The spaces log in with keys of their own.").to_string(),
+            }
         );
     }
     let key = if h.key_dropped {
-        "Only certificates open it: blackthorn's key line is gone.".to_string()
+        t("Only certificates open it: blackthorn's key line is gone.").to_string()
     } else {
         format!(
-            "blackthorn's own key line is still in <b>{}</b>'s <code>authorized_keys</code>. Once you remove it, \
-             only certificates, good for minutes, open this machine, and nothing kept on the hub does by itself.\
-             <form method=\"post\" action=\"/host/{}/drop-key\" class=\"stack\">{}{}\
-             <div><button>Remove the key line</button></div></form>",
-            esc(&h.user),
+            "{}<form method=\"post\" action=\"/host/{}/drop-key\" class=\"stack\">{}{}\
+             <div><button>{}</button></div></form>",
+            tr!(
+                "blackthorn's own key line is still in <b>{user}</b>'s <code>authorized_keys</code>. Once you \
+                 remove it, only certificates, good for minutes, open this machine, and nothing kept on the hub \
+                 does by itself.",
+                user = h.user
+            ),
             url_encode(&h.name),
             csrf(c),
-            code_field()
+            code_field(),
+            t("Remove the key line"),
         )
     };
     format!(
-        "<p>SSH certificates: <span class=\"badge ok\">yes</span>. The spaces log in with a key that exists only in \
-         memory and a certificate good for ten minutes (<a href=\"/settings#ca\">Settings</a>). {key}</p>"
+        "<p>{} {key}</p>",
+        t("SSH certificates: <span class=\"badge ok\">yes</span>. The spaces log in with a key that exists \
+           only in memory and a certificate good for ten minutes (<a href=\"/settings#ca\">Settings</a>).")
     )
 }
 
@@ -4174,50 +4723,65 @@ fn logins_card(c: &Ctx, h: &HostView) -> String {
             &format!("/host/{n}/setup"),
             label,
             class,
-            "Logins of each space's own",
+            t("Logins of each space's own"),
             &format!(
-                "<p class=\"hint\">blackthorn logs in to {} as <b>{}</b> (root, or sudo without a password) and: \
-                 installs sudo if missing, has sshd read the spaces' key lines from <code>/etc/ssh/blackthorn</code> \
-                 (only root writes there), installs the logger that records every command where only root reads it, and \
-                 checks for rootless Docker. Then it makes each space's logins. Linux only. Or run it yourself as \
-                 root there: <code>sudo thorn host setup {} --print</code>.</p>{}",
-                esc(&h.name),
-                esc(&h.user),
-                esc(&h.name),
+                "<p class=\"hint\">{}</p>{}",
+                tr!(
+                    "blackthorn logs in to {machine} as <b>{user}</b> (root, or sudo without a password) and: \
+                     installs sudo if missing, has sshd read the spaces' key lines from \
+                     <code>/etc/ssh/blackthorn</code> (only root writes there), installs the logger that records \
+                     every command where only root reads it, and checks for rootless Docker. Then it makes each \
+                     space's logins. Linux only. Or run it yourself as root there: \
+                     <code>sudo thorn host setup {machine} --print</code>.",
+                    machine = h.name,
+                    user = h.user
+                ),
                 code_field()
             ),
-            "Set up",
+            t("Set up"),
         )
     };
     let mut b = String::new();
     if h.os != crate::state::Os::Linux && h.setup.is_none() {
         b.push_str(&format!(
-            "<p>{} runs {}: its spaces log in as <b>{}</b>, the login blackthorn was given, with all it may do \
-             (its files, its keys, sudo if it may use it without a password). Logins of each space's own \
-             (read-only, user, root for a time) are for Linux machines.</p><p class=\"hint\">A login made for \
-             blackthorn alone, with only what its spaces need, keeps the rest of the machine out of their \
-             reach.</p>",
-            esc(&h.name),
-            h.os,
-            esc(&h.user)
+            "<p>{}</p><p class=\"hint\">{}</p>",
+            tr!(
+                "{machine} runs {os}: its spaces log in as <b>{user}</b>, the login blackthorn was given, with all \
+                 it may do (its files, its keys, sudo if it may use it without a password). Logins of each space's \
+                 own (read-only, user, root for a time) are for Linux machines.",
+                machine = h.name,
+                os = h.os,
+                user = h.user
+            ),
+            t("A login made for blackthorn alone, with only what its spaces need, keeps the rest of the machine \
+               out of their reach."),
         ));
-        return format!("<section class=\"card\" id=\"logins\"><h2>Logins</h2>{b}</section>");
+        return format!(
+            "<section class=\"card\" id=\"logins\"><h2>{}</h2>{b}</section>",
+            t("Logins")
+        );
     }
     match h.setup {
-        Some(t) => {
+        Some(at) => {
             b.push_str(&format!(
-                "<p>Each space has logins of its own here: <b>bt-&lt;id&gt;</b>, an ordinary user with \
-                 <code>/srv/&lt;space&gt;</code> and its own containers (root, when given, through sudo), and \
-                 <b>bt-&lt;id&gt;-ro</b>, which reads logs and container status. blackthorn itself logs in as \
-                 <b>{}</b>; no space gets that login.</p><p class=\"hint\">Set up {}. Rootless Docker: {}. \
-                 Every command the spaces run here is recorded in <code>/var/log/blackthorn/commands.log</code>, which only root reads.</p>",
-                esc(&h.user),
-                when_utc(t),
-                if h.rootless_docker {
-                    "yes"
-                } else {
-                    "no (only Debian and Ubuntu with Docker's packages for now)"
-                }
+                "<p>{}</p><p class=\"hint\">{}</p>",
+                tr!(
+                    "Each space has logins of its own here: <b>bt-&lt;id&gt;</b>, an ordinary user with \
+                     <code>/srv/&lt;space&gt;</code> and its own containers (root, when given, through sudo), and \
+                     <b>bt-&lt;id&gt;-ro</b>, which reads logs and container status. blackthorn itself logs in as \
+                     <b>{user}</b>; no space gets that login.",
+                    user = h.user
+                ),
+                tr!(
+                    "Set up {when}. Rootless Docker: {docker}. Every command the spaces run here is recorded in \
+                     <code>/var/log/blackthorn/commands.log</code>, which only root reads.",
+                    html when = when_utc(at),
+                    docker = if h.rootless_docker {
+                        t("yes")
+                    } else {
+                        t("no (only Debian and Ubuntu with Docker's packages for now)")
+                    }
+                )
             ));
             b.push_str(&ca_html(c, h));
             if !h.logins.is_empty() {
@@ -4226,7 +4790,7 @@ fn logins_card(c: &Ctx, h: &HostView) -> String {
                     .iter()
                     .map(|(sp, user, tier)| {
                         format!(
-                            "<li><a href=\"/space/{}\">{}</a>: {} <span class=\"badge {}\">{tier}</span></li>",
+                            "<li><a href=\"/space/{}\">{}</a>: {} <span class=\"badge {}\">{}</span></li>",
                             url_encode(sp),
                             esc(sp),
                             esc(user),
@@ -4234,42 +4798,49 @@ fn logins_card(c: &Ctx, h: &HostView) -> String {
                                 crate::state::Tier::ReadOnly => "ro",
                                 crate::state::Tier::User => "user",
                                 crate::state::Tier::Root => "admin",
-                            }
+                            },
+                            esc(&tier_word(&tier.to_string()))
                         )
                     })
                     .collect();
                 b.push_str(&format!("<ul class=\"plain\">{rows}</ul>"));
             }
-            b.push_str(&setup_dialog("Set it up again…", ""));
+            b.push_str(&setup_dialog(t("Set it up again…"), ""));
         }
         None if h.user == "root" => {
             b.push_str(&format!(
-                "<p>blackthorn logs in as <b>root</b>, and its spaces do too: they have root or nothing. Set it up \
-                 for logins of each space's own: each gets an ordinary user login and a read-only one, and root \
-                 only for a time you choose.</p><p class=\"hint\">blackthorn tries this by itself every hour.{}</p>",
+                "<p>{}</p><p class=\"hint\">{}</p>",
+                t("blackthorn logs in as <b>root</b>, and its spaces do too: they have root or nothing. Set it up \
+                   for logins of each space's own: each gets an ordinary user login and a read-only one, and root \
+                   only for a time you choose."),
                 if h.readonly.is_some() {
-                    " Its shared read-only login of before goes once each space has its own."
+                    t("blackthorn tries this by itself every hour. Its shared read-only login of before goes once \
+                       each space has its own.")
                 } else {
-                    ""
+                    t("blackthorn tries this by itself every hour.")
                 }
             ));
-            b.push_str(&setup_dialog("Set up…", "primary"));
+            b.push_str(&setup_dialog(t("Set up…"), "primary"));
         }
         None => {
             b.push_str(&format!(
-                "<p>blackthorn logs in as <b>{}</b>, and its spaces do too: they can read and change everything that \
-                 login can, its SSH keys too, and get no root. A login made for blackthorn alone is safer.</p>\
-                 <p class=\"hint\">If {} can use sudo without a password, set it up for logins of each space's \
-                 own here. If not, run <code>sudo thorn host setup {} --print</code> on the hub, run what it prints \
-                 as root on {} (it also lets blackthorn's key log in as root), then \
-                 <code>sudo thorn host setup {} --verify</code>.</p>",
-                esc(&h.user),
-                esc(&h.user),
-                esc(&h.name),
-                esc(&h.name),
-                esc(&h.name)
+                "<p>{}</p><p class=\"hint\">{}</p>",
+                tr!(
+                    "blackthorn logs in as <b>{user}</b>, and its spaces do too: they can read and change \
+                     everything that login can, its SSH keys too, and get no root. A login made for blackthorn \
+                     alone is safer.",
+                    user = h.user
+                ),
+                tr!(
+                    "If {user} can use sudo without a password, set it up for logins of each space's own here. If \
+                     not, run <code>sudo thorn host setup {machine} --print</code> on the hub, run what it prints \
+                     as root on {machine} (it also lets blackthorn's key log in as root), then \
+                     <code>sudo thorn host setup {machine} --verify</code>.",
+                    user = h.user,
+                    machine = h.name
+                )
             ));
-            b.push_str(&setup_dialog("Set up…", ""));
+            b.push_str(&setup_dialog(t("Set up…"), ""));
         }
     }
     if let Some(p) = &h.clock {
@@ -4277,17 +4848,23 @@ fn logins_card(c: &Ctx, h: &HostView) -> String {
     }
     if let Some(p) = &h.problem {
         b.push_str(&format!(
-            "<p class=\"t-bad\">Setting it up failed: {}</p>",
-            esc(p)
+            "<p class=\"t-bad\">{}</p>",
+            tr!("Setting it up failed: {problem}", problem = p)
         ));
     }
     if !h.pending.is_empty() {
         b.push_str(&format!(
-            "<p class=\"t-bad\">Still to do here, once it can be reached (tried every minute): {}.</p>",
-            esc(&h.pending.join("; "))
+            "<p class=\"t-bad\">{}</p>",
+            tr!(
+                "Still to do here, once it can be reached (tried every minute): {work}.",
+                work = h.pending.join("; ")
+            )
         ));
     }
-    format!("<section class=\"card\" id=\"logins\"><h2>Logins</h2>{b}</section>")
+    format!(
+        "<section class=\"card\" id=\"logins\"><h2>{}</h2>{b}</section>",
+        t("Logins")
+    )
 }
 
 fn host_post(c: &Ctx, name: &str, action: &str, form: &HashMap<String, String>) -> Reply {
@@ -4303,14 +4880,14 @@ fn host_post(c: &Ctx, name: &str, action: &str, form: &HashMap<String, String>) 
                 },
             )
             .map(|d| {
-                let mut m = format!("{name} is set up for logins of each space's own");
+                let mut m = trt!("{machine} is set up for logins of each space's own", machine = name);
                 if !d.report.is_empty() {
                     m.push_str(&format!(" ({})", d.report.join("; ")));
                 }
                 if !d.waiting.is_empty() {
-                    m.push_str(&format!(
-                        ". Not made yet for: {} (tried again every minute)",
-                        d.waiting.join(", ")
+                    m.push_str(&trt!(
+                        ". Not made yet for: {spaces} (tried again every minute)",
+                        spaces = d.waiting.join(", ")
                     ));
                 }
                 m
@@ -4325,12 +4902,12 @@ fn host_post(c: &Ctx, name: &str, action: &str, form: &HashMap<String, String>) 
                     code: f(form, "code").into(),
                 },
             )
-            .map(|_| format!("{name} now takes only certificates from blackthorn")),
+            .map(|_| trt!("{machine} now takes only certificates from blackthorn", machine = name)),
         ),
         "check" => back(
             &here,
             get::<String>(c, Op::HostCheck { name: name.into() })
-                .map(|os| format!("blackthorn can log in to {name} ({os})")),
+                .map(|os| trt!("blackthorn can log in to {machine} ({os})", machine = name, os = os)),
         ),
         "block" => back(
             &here,
@@ -4343,33 +4920,35 @@ fn host_post(c: &Ctx, name: &str, action: &str, form: &HashMap<String, String>) 
                 },
             )
             .map(|u| match u {
-                Some(u) => format!("blocked until {} UTC", crate::ops::rfc3339(u)),
-                None => "blocked until you unblock it".into(),
+                Some(u) => trt!("blocked until {when} UTC", when = crate::ops::rfc3339(u)),
+                None => t("blocked until you unblock it").into(),
             }),
         ),
         "unblock" => back(
             &here,
             get::<serde_json::Value>(c, Op::HostUnblock { name: name.into() })
-                .map(|_| "unblocked".into()),
+                .map(|_| t("unblocked").into()),
         ),
         "rescan" => match get::<(Scan, bool)>(c, Op::HostRescan { name: name.into() }) {
-            Ok((_, false)) => back(&here, Ok("host keys unchanged".into())),
+            Ok((_, false)) => back(&here, Ok(t("host keys unchanged").into())),
             Ok((scan, true)) => {
                 let b = format!(
-                    "<p class=\"flash err\">{}'s host keys changed. If you did not reinstall it or regenerate \
-                     its keys, stop here.</p>{}",
-                    esc(name),
+                    "<p class=\"flash err\">{}</p>{}",
+                    tr!(
+                        "{machine}'s host keys changed. If you did not reinstall it or regenerate its keys, stop here.",
+                        machine = name
+                    ),
                     keys_confirm(
                         c,
                         name,
                         &scan,
                         &format!("{here}/rescan-confirm"),
                         "",
-                        "save the new keys",
+                        t("save the new keys"),
                         &here
                     )
                 );
-                Reply::Html(200, page(c, "Host keys changed", &b, &Flash::default()))
+                Reply::Html(200, page(c, t("Host keys changed"), &b, &Flash::default()))
             }
             Err(e) => back(&here, Err(e)),
         },
@@ -4383,7 +4962,7 @@ fn host_post(c: &Ctx, name: &str, action: &str, form: &HashMap<String, String>) 
                     code: f(form, "code").into(),
                 },
             )
-            .map(|_| "new host keys saved".into()),
+            .map(|_| t("new host keys saved").into()),
         ),
         "move-scan" => {
             let target = f(form, "target").trim().to_string();
@@ -4408,10 +4987,10 @@ fn host_post(c: &Ctx, name: &str, action: &str, form: &HashMap<String, String>) 
                         &scan,
                         &format!("{here}/move"),
                         &hidden,
-                        &format!("move {name}"),
+                        &trt!("move {name}", name = name),
                         &here,
                     );
-                    Reply::Html(200, page(c, "Check the machine", &b, &Flash::default()))
+                    Reply::Html(200, page(c, t("Check the machine"), &b, &Flash::default()))
                 }
                 Err(e) => back(&here, Err(e)),
             }
@@ -4430,8 +5009,7 @@ fn host_post(c: &Ctx, name: &str, action: &str, form: &HashMap<String, String>) 
                 },
             )
             .map(|_| {
-                "moved; replace its key line on the machine with the one below, then press Check"
-                    .into()
+                t("moved; replace its key line on the machine with the one below, then press Check").into()
             }),
         ),
         "rename" => {
@@ -4446,7 +5024,7 @@ fn host_post(c: &Ctx, name: &str, action: &str, form: &HashMap<String, String>) 
             ) {
                 Ok(_) => back(
                     &format!("/host/{}", url_encode(&new)),
-                    Ok(format!("renamed; its spaces now reach it as ssh {new}")),
+                    Ok(trt!("renamed; its spaces now reach it as ssh {name}", name = new)),
                 ),
                 Err(e) => back(&here, Err(e)),
             }
@@ -4460,13 +5038,14 @@ fn host_post(c: &Ctx, name: &str, action: &str, form: &HashMap<String, String>) 
         ) {
             Ok(_) => back(
                 "/hosts",
-                Ok(format!(
-                    "removed {name}; delete its key line from its authorized_keys"
+                Ok(trt!(
+                    "removed {machine}; delete its key line from its authorized_keys",
+                    machine = name
                 )),
             ),
             Err(e) => back(&here, Err(e)),
         },
-        _ => back(&here, Err("unknown action".into())),
+        _ => back(&here, Err(t("unknown action").into())),
     }
 }
 
@@ -4488,36 +5067,118 @@ fn update_card(c: &Ctx) -> String {
             ..Default::default()
         },
     };
-    let check_again = button(c, "/update/check", "Check again", "link", "");
+    let check_again = button(c, "/update/check", t("Check again"), "link", "");
     let body = if u.running {
-        "<p>An update is running right now; this page comes back in a minute.</p>".to_string()
+        format!(
+            "<p>{}</p>",
+            t("An update is running right now; this page comes back in a minute.")
+        )
     } else if let Some(e) = &u.error {
         format!(
-            "<p>This hub runs <b>v{}</b>. Could not check for a newer release: {} {check_again}</p>",
-            esc(&u.current),
-            esc(e)
+            "<p>{} {check_again}</p>",
+            tr!(
+                "This hub runs <b>v{version}</b>. Could not check for a newer release: {error}",
+                version = u.current,
+                error = e
+            )
         )
     } else if u.newer {
         format!(
-            "<p>This hub runs <b>v{}</b>; <b>{}</b> is out. <a href=\"{}\" target=\"_blank\" rel=\"noopener noreferrer\">What is new</a></p>\
-             <p class=\"hint\">Updating downloads the release's installer from GitHub, checks the new <code>thorn</code> \
-             against the release's checksums, and restarts the web UI. Settings, accounts and spaces stay; running \
-             chats are not interrupted.</p>\
-             <form method=\"post\" action=\"/update\" class=\"stack\">{}{}<div><button class=\"primary\">Update to {}</button></div></form>",
-            esc(&u.current),
-            esc(u.latest.as_deref().unwrap_or("")),
+            "<p>{} <a href=\"{}\" target=\"_blank\" rel=\"noopener noreferrer\">{}</a></p>\
+             <p class=\"hint\">{}</p>\
+             <form method=\"post\" action=\"/update\" class=\"stack\">{}{}<div><button class=\"primary\">{}</button></div></form>",
+            tr!(
+                "This hub runs <b>v{version}</b>; <b>{latest}</b> is out.",
+                version = u.current,
+                latest = u.latest.as_deref().unwrap_or("")
+            ),
             esc(u.url.as_deref().unwrap_or(ops::RELEASES)),
+            t("What is new"),
+            t("Updating downloads the release's installer from GitHub, checks the new <code>thorn</code> \
+               against the release's checksums, and restarts the web UI. Settings, accounts and spaces stay; \
+               running chats are not interrupted."),
             csrf(c),
             code_field(),
-            esc(u.latest.as_deref().unwrap_or("")),
+            tr!("Update to {latest}", latest = u.latest.as_deref().unwrap_or("")),
         )
     } else {
         format!(
-            "<p>This hub runs <b>v{}</b>, the latest release. {check_again}</p>",
-            esc(&u.current)
+            "<p>{} {check_again}</p>",
+            tr!(
+                "This hub runs <b>v{version}</b>, the latest release.",
+                version = u.current
+            )
         )
     };
-    format!("<section class=\"card\" id=\"update\"><h2>blackthorn version</h2>{body}</section>")
+    format!(
+        "<section class=\"card\" id=\"update\"><h2>{}</h2>{body}</section>",
+        t("blackthorn version")
+    )
+}
+
+/// The pages' language: this account's choice, and on Settings the hub's
+/// default too (`web.language`, for the login page and accounts that chose
+/// none).
+fn language_card(c: &Ctx, settings: bool) -> String {
+    let select = |name: &str, current: &str, auto: &'static str| -> String {
+        let opts: String = std::iter::once((crate::i18n::AUTO, auto))
+            .chain(crate::i18n::LANGS.iter().copied())
+            .map(|(code, label)| {
+                format!(
+                    "<option value=\"{code}\"{}{}>{}</option>",
+                    if code == crate::i18n::AUTO {
+                        String::new()
+                    } else {
+                        format!(" lang=\"{code}\"")
+                    },
+                    if code == current { " selected" } else { "" },
+                    esc(label)
+                )
+            })
+            .collect();
+        format!("<select name=\"{name}\">{opts}</select>")
+    };
+    let back_to = if settings {
+        "/settings#language"
+    } else {
+        "/account#language"
+    };
+    let mine = format!(
+        "<form method=\"post\" action=\"/account/language\" class=\"stack\">{}\
+         <input type=\"hidden\" name=\"back\" value=\"{back_to}\"><label>{} {}</label>\
+         <div><button class=\"primary\">{}</button></div></form>",
+        csrf(c),
+        t("Your language"),
+        select(
+            "lang",
+            &c.lang,
+            t("Automatic: the hub's default, else your browser's language")
+        ),
+        t("Save"),
+    );
+    let hub = if settings && c.admin {
+        format!(
+            "<form method=\"post\" action=\"/settings\" class=\"stack\">{}<label>{} {}</label>\
+             <p class=\"hint\">{}</p>{}<div><button>{}</button></div></form>",
+            csrf(c),
+            t("The hub's default"),
+            select(
+                "web.language",
+                &hub_lang(),
+                t("Automatic: each browser's language")
+            ),
+            t("For the login page, and for accounts that chose no language of their own."),
+            code_field(),
+            t("Save"),
+        )
+    } else {
+        String::new()
+    };
+    format!(
+        "<section class=\"card\" id=\"language\"><h2>{}</h2><p class=\"hint\">{}</p>{mine}{hub}</section>",
+        t("Language"),
+        t("The language of these pages. Chats, terminals, code and what the agents write stay as they are."),
+    )
 }
 
 fn settings_page(c: &Ctx, flash: &Flash) -> Reply {
@@ -4526,13 +5187,14 @@ fn settings_page(c: &Ctx, flash: &Flash) -> Reply {
         Err(e) => {
             return Reply::Html(
                 500,
-                page(c, "Settings", &format!("<pre>{}</pre>", esc(&e)), flash),
+                page(c, t("Settings"), &format!("<pre>{}</pre>", esc(&e)), flash),
             )
         }
     };
     let peers = get::<Vec<Peer>>(c, Op::TailnetPeers).unwrap_or_default();
     let mut fields = String::new();
-    for s in &settings {
+    // The language has a card of its own.
+    for s in settings.iter().filter(|s| s.key != "web.language") {
         let key = esc(&s.key);
         let input = match list_kind(&s.key) {
             _ if matches!(s.key.as_str(), "egress.https_anywhere" | "web.idle_logout") => {
@@ -4545,22 +5207,32 @@ fn settings_page(c: &Ctx, flash: &Flash) -> Reply {
             }
             Some(kind) => format!(
                 "<div class=\"list-edit\" data-kind=\"{kind}\"><input name=\"{key}\" id=\"{key}\" value=\"{}\" \
-                 placeholder=\"(empty)\" class=\"list-raw\" autocomplete=\"off\"></div>",
-                esc(&s.value)
+                 placeholder=\"{}\" class=\"list-raw\" autocomplete=\"off\"></div>",
+                esc(&s.value),
+                t("(empty)")
             ),
             None => format!(
-                "<input name=\"{key}\" id=\"{key}\" value=\"{}\" placeholder=\"(empty)\">",
-                esc(&s.value)
+                "<input name=\"{key}\" id=\"{key}\" value=\"{}\" placeholder=\"{}\">",
+                esc(&s.value),
+                t("(empty)")
             ),
         };
         fields.push_str(&format!(
             "<div class=\"setting\"><label for=\"{key}\"><code>{key}</code></label><p class=\"hint\">{}</p>{input}</div>",
-            esc(&s.help)
+            esc(&crate::i18n::t_dyn(&s.help))
         ));
     }
     let you = c
         .client
-        .map(|a| format!(" You are connected from <code>{a}</code>."))
+        .map(|a| {
+            format!(
+                " {}",
+                tr!(
+                    "You are connected from <code>{address}</code>.",
+                    address = a
+                )
+            )
+        })
         .unwrap_or_default();
     // What the address picker offers: this device, then the tailnet's.
     let picker = serde_json::json!({
@@ -4568,13 +5240,18 @@ fn settings_page(c: &Ctx, flash: &Flash) -> Reply {
         "peers": peers,
     });
     let peers_note = if peers.is_empty() {
-        "<p class=\"hint\">This hub is not on a tailnet (or <code>tailscale</code> is not installed), so the \
-         address picker offers only the device you are on.</p>"
-            .to_string()
+        format!(
+            "<p class=\"hint\">{}</p>",
+            t("This hub is not on a tailnet (or <code>tailscale</code> is not installed), so the address picker \
+               offers only the device you are on.")
+        )
     } else {
         format!(
-            "<p class=\"hint\">The address picker lists the {} devices on this hub's tailnet, and whether they are online.</p>",
-            peers.len()
+            "<p class=\"hint\">{}</p>",
+            tr!(
+                "The address picker lists the {n} devices on this hub's tailnet, and whether they are online.",
+                n = peers.len()
+            )
         )
     };
     let ts = get::<ops::TailscaleView>(c, Op::TailscaleShow).unwrap_or_default();
@@ -4584,30 +5261,43 @@ fn settings_page(c: &Ctx, flash: &Flash) -> Reply {
     let ca = ca_card(c);
     let secrets = all_secrets_card(c);
     let b = format!(
-        "<h1>Settings</h1>{}{}{}{}{}{}{ca}{secrets}<section class=\"card\"><h2>Network and access</h2><p class=\"hint\">Saved to \
-         <code>/etc/blackthorn/config.toml</code> and applied at once.{you} A change that would shut you out is \
-         refused.</p>{peers_note}<form method=\"post\" action=\"/settings\" class=\"stack settings\">{}{fields}{}\
-         <div><button class=\"primary\">Save</button></div></form></section>\
+        "<h1>{}</h1>{}{}{}{}{}{}{}{ca}{secrets}<section class=\"card\"><h2>{}</h2><p class=\"hint\">{}{you} {}</p>\
+         {peers_note}<form method=\"post\" action=\"/settings\" class=\"stack settings\">{}{fields}{}\
+         <div><button class=\"primary\">{}</button></div></form></section>\
          <dialog id=\"add-address\" data-picker=\"{}\"><form method=\"dialog\" class=\"stack\">\
-         <h2>Add an address</h2><label>Address <input name=\"address\" autocomplete=\"off\" spellcheck=\"false\"></label>\
+         <h2>{}</h2><label>{} <input name=\"address\" autocomplete=\"off\" spellcheck=\"false\"></label>\
          <p class=\"dialog-error t-bad\" hidden></p><div class=\"suggest\"></div>\
-         <div class=\"buttons\"><button value=\"add\" class=\"primary\">Add</button><button value=\"cancel\" formnovalidate>Cancel</button></div>\
+         <div class=\"buttons\"><button value=\"add\" class=\"primary\">{}</button><button value=\"cancel\" formnovalidate>{}</button></div>\
          </form></dialog>\
-         <section class=\"card\" id=\"backup\"><h2>Backup</h2><p>On the hub: <code>sudo thorn export FILE</code> \
-         saves everything blackthorn keeps (settings, machine keys, accounts, spaces with their Claude logins and \
-         chats, what they ran) to one file; <code>sudo thorn import FILE</code> brings it back, on this hub or a new \
-         one, with the same version of blackthorn ({}).</p><p class=\"hint\">Only from the hub's own terminal: the \
-         file holds every secret here.</p></section>",
+         <section class=\"card\" id=\"backup\"><h2>{}</h2><p>{}</p><p class=\"hint\">{}</p></section>",
+        t("Settings"),
+        language_card(c, true),
         update_card(c),
         claude_card(c, &claude),
         codex_card(c, &codex),
         antigravity_card(c, &agy),
         tailscale_card(c, &ts),
         notify_card(c),
+        t("Network and access"),
+        t("Saved to <code>/etc/blackthorn/config.toml</code> and applied at once."),
+        t("A change that would shut you out is refused."),
         csrf(c),
         code_field(),
+        t("Save"),
         esc(&picker.to_string()),
-        crate::backup::version(),
+        t("Add an address"),
+        t("Address"),
+        t("Add"),
+        t("Cancel"),
+        t("Backup"),
+        tr!(
+            "On the hub: <code>sudo thorn export FILE</code> saves everything blackthorn keeps (settings, machine \
+             keys, accounts, spaces with their Claude logins and chats, what they ran) to one file; \
+             <code>sudo thorn import FILE</code> brings it back, on this hub or a new one, with the same version \
+             of blackthorn ({version}).",
+            version = crate::backup::version()
+        ),
+        t("Only from the hub's own terminal: the file holds every secret here."),
     );
     // Watched while an install or sign-in runs.
     let head = if claude.running {
@@ -4621,7 +5311,7 @@ fn settings_page(c: &Ctx, flash: &Flash) -> Reply {
     } else {
         ""
     };
-    Reply::Html(200, page_with(c, "Settings", &b, flash, head))
+    Reply::Html(200, page_with(c, t("Settings"), &b, flash, head))
 }
 
 /// Every secret on the hub: what to replace, and where, after a break-in.
@@ -4636,11 +5326,11 @@ fn all_secrets_card(c: &Ctx) -> String {
                 esc(&v.space),
                 esc(&v.meta.name),
                 if v.meta.leaked.is_some() {
-                    " <span class=\"badge bad\">seen in a chat</span>"
+                    format!(" <span class=\"badge bad\">{}</span>", t("seen in a chat"))
                 } else if v.due {
-                    " <span class=\"badge warn\">due</span>"
+                    format!(" <span class=\"badge warn\">{}</span>", t("due"))
                 } else {
-                    ""
+                    String::new()
                 },
                 esc(&v.meta.hosts.join(", ")),
                 when_utc(v.meta.set_at),
@@ -4656,18 +5346,29 @@ fn all_secrets_card(c: &Ctx) -> String {
         })
         .collect();
     let body = if rows.is_empty() {
-        "<p>No secrets yet. Set them on a space's page.</p>".to_string()
+        format!(
+            "<p>{}</p>",
+            t("No secrets yet. Set them on a space's page.")
+        )
     } else {
         format!(
-            "<div class=\"table-wrap\"><table><thead><tr><th>Space</th><th>Secret</th><th>Machines</th><th>Set</th>\
-             <th>Make a new one</th></tr></thead><tbody>{rows}</tbody></table></div>"
+            "<div class=\"table-wrap\"><table><thead><tr><th>{}</th><th>{}</th><th>{}</th><th>{}</th>\
+             <th>{}</th></tr></thead><tbody>{rows}</tbody></table></div>",
+            t("Space"),
+            t("Secret"),
+            t("Machines"),
+            t("Set"),
+            t("Make a new one"),
         )
     };
     format!(
-        "<section class=\"card\" id=\"secrets\"><h2>Secrets</h2><p class=\"hint\">Every secret the hub keeps, sealed \
-         with its key in <code>{}</code> (root's). If the hub was broken into, replace each of them, starting with \
-         those that can do the most.</p>{body}</section>",
-        crate::secrets::MASTER
+        "<section class=\"card\" id=\"secrets\"><h2>{}</h2><p class=\"hint\">{}</p>{body}</section>",
+        t("Secrets"),
+        tr!(
+            "Every secret the hub keeps, sealed with its key in <code>{file}</code> (root's). If the hub was broken \
+             into, replace each of them, starting with those that can do the most.",
+            file = crate::secrets::MASTER
+        )
     )
 }
 
@@ -4675,61 +5376,80 @@ fn all_secrets_card(c: &Ctx) -> String {
 fn ca_card(c: &Ctx) -> String {
     let st = match get::<crate::ca::Status>(c, Op::CaShow) {
         Ok(s) => s,
-        Err(e) => return format!("<section class=\"card\" id=\"ca\"><h2>SSH certificates</h2><p class=\"t-bad\">{}</p></section>", esc(&e)),
+        Err(e) => {
+            return format!(
+                "<section class=\"card\" id=\"ca\"><h2>{}</h2><p class=\"t-bad\">{}</p></section>",
+                t("SSH certificates"),
+                esc(&e)
+            )
+        }
     };
     let machines = if st.trusting.is_empty() && st.not.is_empty() {
-        "<p>No machine is set up yet.</p>".to_string()
+        format!("<p>{}</p>", t("No machine is set up yet."))
     } else {
         let mut m = String::new();
         if !st.trusting.is_empty() {
             m.push_str(&format!(
-                "<p>Trusted by {}.</p>",
-                esc(&st.trusting.join(", "))
+                "<p>{}</p>",
+                tr!("Trusted by {machines}.", machines = st.trusting.join(", "))
             ));
         }
         for (n, why) in &st.not {
             m.push_str(&format!(
-                "<p class=\"hint\">Not on <a href=\"/host/{}\">{}</a>: {}.</p>",
-                url_encode(n),
-                esc(n),
-                esc(why)
+                "<p class=\"hint\">{}</p>",
+                tr!(
+                    "Not on <a href=\"{url}\">{machine}</a>: {why}.",
+                    url = format!("/host/{}", url_encode(n)),
+                    machine = n,
+                    why = why
+                )
             ));
         }
         m
     };
     let recovery = match &st.recovery {
         Some(fp) => format!(
-            "<p>Recovery key: <code>{}</code>. Keep it away from this hub. Making a new one retires it.</p>\
+            "<p>{}</p>\
              <form method=\"post\" action=\"/ca/recovery\" class=\"stack\">{}<input type=\"hidden\" name=\"replace\" value=\"1\">{}\
-             <div><button>Make a new recovery key</button></div></form>",
-            esc(fp),
+             <div><button>{}</button></div></form>",
+            tr!(
+                "Recovery key: <code>{fingerprint}</code>. Keep it away from this hub. Making a new one retires it.",
+                fingerprint = fp
+            ),
             csrf(c),
-            code_field()
+            code_field(),
+            t("Make a new recovery key"),
         ),
         None => format!(
-            "<p class=\"t-warn\">No recovery key yet. Without one, a hub that was broken into can only be replaced \
-             by setting up each machine again by hand.</p>\
+            "<p class=\"t-warn\">{}</p>\
              <form method=\"post\" action=\"/ca/recovery\" class=\"stack\">{}{}\
-             <div><button class=\"primary\">Make the recovery key</button></div></form>",
+             <div><button class=\"primary\">{}</button></div></form>",
+            t("No recovery key yet. Without one, a hub that was broken into can only be replaced by setting up \
+               each machine again by hand."),
             csrf(c),
-            code_field()
+            code_field(),
+            t("Make the recovery key"),
         ),
     };
     let latest = if st.latest.is_empty() {
         String::new()
     } else {
         format!(
-            "<details><summary>Latest certificates</summary><pre>{}</pre></details>",
+            "<details><summary>{}</summary><pre>{}</pre></details>",
+            t("Latest certificates"),
             esc(&st.latest.join("\n"))
         )
     };
     format!(
-        "<section class=\"card\" id=\"ca\"><h2>SSH certificates</h2><p class=\"hint\">Set-up machines trust \
-         blackthorn's certificate authority instead of each of its keys. A space's key exists only in memory, with a \
-         certificate good for ten minutes, renewed while it may work there; each certificate's serial is in the \
-         machine's sshd log and in <code>{}</code>.</p><p>Hub CA: <code>{}</code></p>{machines}{recovery}{latest}</section>",
-        crate::ca::CERT_LOG,
-        esc(&st.hub),
+        "<section class=\"card\" id=\"ca\"><h2>{}</h2><p class=\"hint\">{}</p><p>{}</p>{machines}{recovery}{latest}</section>",
+        t("SSH certificates"),
+        tr!(
+            "Set-up machines trust blackthorn's certificate authority instead of each of its keys. A space's key \
+             exists only in memory, with a certificate good for ten minutes, renewed while it may work there; each \
+             certificate's serial is in the machine's sshd log and in <code>{file}</code>.",
+            file = crate::ca::CERT_LOG
+        ),
+        tr!("Hub CA: <code>{key}</code>", key = st.hub),
     )
 }
 
@@ -4745,24 +5465,41 @@ fn install_state(
 ) -> String {
     if v.running {
         return format!(
-            "<p>Installing {what} right now; this page refreshes until it is done.</p>"
+            "<p>{}</p>",
+            tr!(
+                "Installing {what} right now; this page refreshes until it is done.",
+                what = what
+            )
         );
     }
     let now = match &v.version {
-        Some(ver) => format!("<p>Installed: <b>{}</b>.</p>", esc(ver)),
-        None => format!("<p>Not installed. {none}</p>"),
+        Some(ver) => format!(
+            "<p>{}</p>",
+            tr!("Installed: <b>{version}</b>.", version = ver)
+        ),
+        None => format!("<p>{} {none}</p>", t("Not installed.")),
     };
     let failed = if v.failed {
-        format!("<p class=\"t-bad\">The last install failed; see <code>journalctl -u {unit}</code> on the hub.</p>")
+        format!(
+            "<p class=\"t-bad\">{}</p>",
+            tr!(
+                "The last install failed; see <code>journalctl -u {unit}</code> on the hub.",
+                unit = unit
+            )
+        )
     } else {
         String::new()
     };
     format!(
-        "{now}{failed}<form method=\"post\" action=\"{action}\" class=\"stack\">{}{}<div><button{}>{} {what}</button></div></form>",
+        "{now}{failed}<form method=\"post\" action=\"{action}\" class=\"stack\">{}{}<div><button{}>{}</button></div></form>",
         csrf(c),
         code_field(),
         if v.version.is_none() { " class=\"primary\"" } else { "" },
-        if v.version.is_some() { "Update" } else { "Install" },
+        if v.version.is_some() {
+            tr!("Update {what}", what = what)
+        } else {
+            tr!("Install {what}", what = what)
+        },
     )
 }
 
@@ -4775,13 +5512,14 @@ fn claude_card(c: &Ctx, v: &ops::CodexView) -> String {
         "Claude Code",
         "/claude/install",
         ops::CLAUDE_UNIT,
-        "Spaces can run Claude once it is.",
+        t("Spaces can run Claude once it is."),
     );
     format!(
-        "<section class=\"card\" id=\"claude\"><h2>Claude Code</h2><p class=\"hint\">Anthropic's coding agent, \
-         what spaces run unless they run Codex. It is installed with Anthropic's own installer, then copied to \
-         <code>/usr/local/bin/claude</code>, where spaces can run it but not change it; new Claude sessions use a \
-         new version, running ones once their space restarts. Each Claude space signs in on its own.</p>{state}</section>"
+        "<section class=\"card\" id=\"claude\"><h2>Claude Code</h2><p class=\"hint\">{}</p>{state}</section>",
+        t("Anthropic's coding agent, what spaces run unless they run Codex. It is installed with Anthropic's own \
+           installer, then copied to <code>/usr/local/bin/claude</code>, where spaces can run it but not change it; \
+           new Claude sessions use a new version, running ones once their space restarts. Each Claude space signs \
+           in on its own.")
     )
 }
 
@@ -4794,16 +5532,16 @@ fn antigravity_card(c: &Ctx, v: &ops::CodexView) -> String {
         "Antigravity",
         "/antigravity/install",
         ops::ANTIGRAVITY_UNIT,
-        "Spaces can run Antigravity once it is.",
+        t("Spaces can run Antigravity once it is."),
     );
     format!(
-        "<section class=\"card\" id=\"antigravity\"><h2>Antigravity</h2><p class=\"hint\">Google's coding \
-         agent (the Antigravity CLI, <code>agy</code>; it replaces Gemini CLI, which Google no longer serves to \
-         personal accounts). It runs behind the hub's bridge (the Agent Client Protocol), so its chats are on this \
-         web page. Installing it fetches Google's build, checked against the SHA-512 Google lists, into \
-         <code>/opt/antigravity</code>, where spaces can run it but not change it; spaces use a new version once \
-         restarted. Each Antigravity space signs in on its own, with a Google account or a Gemini API \
-         key.</p>{state}</section>"
+        "<section class=\"card\" id=\"antigravity\"><h2>Antigravity</h2><p class=\"hint\">{}</p>{state}</section>",
+        t("Google's coding agent (the Antigravity CLI, <code>agy</code>; it replaces Gemini CLI, which Google no \
+           longer serves to personal accounts). It runs behind the hub's bridge (the Agent Client Protocol), so its \
+           chats are on this web page. Installing it fetches Google's build, checked against the SHA-512 Google \
+           lists, into <code>/opt/antigravity</code>, where spaces can run it but not change it; spaces use a new \
+           version once restarted. Each Antigravity space signs in on its own, with a Google account or a Gemini \
+           API key.")
     )
 }
 
@@ -4815,13 +5553,13 @@ fn codex_card(c: &Ctx, v: &ops::CodexView) -> String {
         "Codex",
         "/codex/install",
         ops::CODEX_UNIT,
-        "Spaces can run Codex once it is.",
+        t("Spaces can run Codex once it is."),
     );
     format!(
-        "<section class=\"card\" id=\"codex\"><h2>Codex</h2><p class=\"hint\">OpenAI's coding agent, for spaces \
-         that run it instead of Claude Code. It is installed with OpenAI's own installer into <code>/opt/codex</code>, \
-         where spaces can run it but not change it; spaces use a new version once restarted. Each Codex space signs in \
-         on its own, with a ChatGPT account or an OpenAI API key.</p>{state}</section>"
+        "<section class=\"card\" id=\"codex\"><h2>Codex</h2><p class=\"hint\">{}</p>{state}</section>",
+        t("OpenAI's coding agent, for spaces that run it instead of Claude Code. It is installed with OpenAI's \
+           own installer into <code>/opt/codex</code>, where spaces can run it but not change it; spaces use a new \
+           version once restarted. Each Codex space signs in on its own, with a ChatGPT account or an OpenAI API key.")
     )
 }
 
@@ -4847,55 +5585,66 @@ fn tailscale_card(c: &Ctx, v: &ops::TailscaleView) -> String {
     let mut body = String::new();
     if let Some(b) = &v.busy {
         body.push_str(&format!(
-            "<p><span class=\"badge\">{}</span> This page refreshes by itself.</p>",
-            esc(b)
+            "<p><span class=\"badge\">{}</span> {}</p>",
+            esc(b),
+            t("This page refreshes by itself.")
         ));
     }
     if !v.installed {
-        body.push_str("<p>Tailscale is not installed on this hub.</p>");
+        body.push_str(&format!(
+            "<p>{}</p>",
+            t("Tailscale is not installed on this hub.")
+        ));
         if v.busy.is_none() {
             body.push_str(&action(
                 "install",
-                "Install Tailscale",
-                "Install Tailscale",
-                "Runs Tailscale's own installer (https://tailscale.com/install.sh), which adds its package \
-                 repository for this system and installs it. Then sign in.",
+                t("Install Tailscale"),
+                t("Install Tailscale"),
+                t("Runs Tailscale's own installer (https://tailscale.com/install.sh), which adds its package \
+                   repository for this system and installs it. Then sign in."),
             ));
         }
     } else {
         let state = match v.state.as_str() {
-            "Running" => "<span class=\"t-ok\">on the tailnet</span>".to_string(),
-            "NeedsLogin" => "<span class=\"t-bad\">needs to sign in</span>".to_string(),
-            "NeedsMachineAuth" => {
-                "<span class=\"t-bad\">waiting for an admin to approve it</span>".to_string()
-            }
-            "Stopped" => "<span class=\"t-bad\">stopped</span>".to_string(),
-            "" => "<span class=\"t-bad\">not answering (is tailscaled running?)</span>".to_string(),
+            "Running" => format!("<span class=\"t-ok\">{}</span>", t("on the tailnet")),
+            "NeedsLogin" => format!("<span class=\"t-bad\">{}</span>", t("needs to sign in")),
+            "NeedsMachineAuth" => format!(
+                "<span class=\"t-bad\">{}</span>",
+                t("waiting for an admin to approve it")
+            ),
+            "Stopped" => format!("<span class=\"t-bad\">{}</span>", t("stopped")),
+            "" => format!(
+                "<span class=\"t-bad\">{}</span>",
+                t("not answering (is tailscaled running?)")
+            ),
             s => esc(s),
         };
         let mut rows = vec![
-            ("Version", esc(v.version.as_deref().unwrap_or("?"))),
-            ("State", state),
+            (t("Version"), esc(v.version.as_deref().unwrap_or("?"))),
+            (t("State"), state),
         ];
         if let Some(n) = &v.name {
-            rows.push(("Name", format!("<code>{}</code>", esc(n))));
+            rows.push((t("Name"), format!("<code>{}</code>", esc(n))));
         }
         if !v.ips.is_empty() {
             let ips: Vec<String> = v.ips.iter().map(|a| format!("<code>{a}</code>")).collect();
-            rows.push(("Addresses", ips.join(" ")));
+            rows.push((t("Addresses"), ips.join(" ")));
         }
-        if let Some(t) = &v.tailnet {
+        if let Some(tailnet) = &v.tailnet {
             rows.push((
-                "Tailnet",
-                format!(
-                    "{} · coordinated by {}",
-                    esc(t),
-                    esc(v.control.as_deref().unwrap_or("?"))
+                t("Tailnet"),
+                tr!(
+                    "{tailnet} · coordinated by {control}",
+                    tailnet = tailnet,
+                    control = v.control.as_deref().unwrap_or("?")
                 ),
             ));
         }
         if v.state == "Running" {
-            rows.push(("Devices", format!("{} ({} online)", v.peers, v.online)));
+            rows.push((
+                t("Devices"),
+                tr!("{n} ({online} online)", n = v.peers, online = v.online),
+            ));
         }
         body.push_str("<dl class=\"facts\">");
         for (k, val) in rows {
@@ -4904,50 +5653,55 @@ fn tailscale_card(c: &Ctx, v: &ops::TailscaleView) -> String {
         body.push_str("</dl>");
         if let Some(u) = &v.auth_url {
             body.push_str(&format!(
-                "<p>Sign the hub in: {} (log in with your Tailscale account; this page shows it once it is done).</p>",
-                link(u, "open the sign-in page")
+                "<p>{}</p>",
+                tr!(
+                    "Sign the hub in: {link} (log in with your Tailscale account; this page shows it once it is done).",
+                    html link = link(u, t("open the sign-in page"))
+                )
             ));
         } else if v.state != "Running" && v.busy.is_none() {
             body.push_str(&action(
                 "up",
-                "Sign in to Tailscale",
-                "Sign the hub in to Tailscale",
-                "Joins the hub to your tailnet on Tailscale's own coordination server: a sign-in link shows \
-                 here. The hub keeps its own DNS settings.",
+                t("Sign in to Tailscale"),
+                t("Sign the hub in to Tailscale"),
+                t("Joins the hub to your tailnet on Tailscale's own coordination server: a sign-in link shows \
+                   here. The hub keeps its own DNS settings."),
             ));
         }
         if v.state == "Running" {
             let mut links = Vec::new();
             match v.web_url() {
                 Some(u) => {
-                    links.push(link(&u, "Tailscale's web interface"));
-                    body.push_str(
-                        "<p>Tailscale's web interface is on, for the devices allowed to manage the hub \
-                         (<code>inbound.admin_from</code>).</p>",
-                    );
+                    links.push(link(&u, t("Tailscale's web interface")));
+                    body.push_str(&format!(
+                        "<p>{}</p>",
+                        t("Tailscale's web interface is on, for the devices allowed to manage the hub \
+                           (<code>inbound.admin_from</code>).")
+                    ));
                     body.push_str(&action(
                         "web-off",
-                        "Turn it off",
-                        "Turn off Tailscale's web interface",
-                        "Port 5252 on the hub's tailnet address stops answering.",
+                        t("Turn it off"),
+                        t("Turn off Tailscale's web interface"),
+                        t("Port 5252 on the hub's tailnet address stops answering."),
                     ));
                 }
                 None => {
-                    body.push_str(
-                        "<p>Tailscale's own web interface (this device's Tailscale settings: exit node, subnet \
-                         routes, sign out) is off.</p>",
-                    );
+                    body.push_str(&format!(
+                        "<p>{}</p>",
+                        t("Tailscale's own web interface (this device's Tailscale settings: exit node, subnet \
+                           routes, sign out) is off.")
+                    ));
                     body.push_str(&action(
                         "web-on",
-                        "Turn on its web interface",
-                        "Turn on Tailscale's web interface",
-                        "It answers on port 5252 of the hub's tailnet address, to the devices allowed to manage \
-                         the hub; changing settings there asks you to sign in to Tailscale again.",
+                        t("Turn on its web interface"),
+                        t("Turn on Tailscale's web interface"),
+                        t("It answers on port 5252 of the hub's tailnet address, to the devices allowed to manage \
+                           the hub; changing settings there asks you to sign in to Tailscale again."),
                     ));
                 }
             }
             if let Some(u) = v.console_url() {
-                links.push(link(u, "Tailscale admin console"));
+                links.push(link(u, t("Tailscale admin console")));
             }
             if !links.is_empty() {
                 body.push_str(&format!("<p>{}</p>", links.join(" · ")));
@@ -4956,8 +5710,9 @@ fn tailscale_card(c: &Ctx, v: &ops::TailscaleView) -> String {
     }
     if !v.log.is_empty() && (v.busy.is_some() || v.state != "Running") {
         body.push_str(&format!(
-            "<details{}><summary>Last output</summary><pre class=\"wrap\">{}</pre></details>",
+            "<details{}><summary>{}</summary><pre class=\"wrap\">{}</pre></details>",
             if v.busy.is_some() { " open" } else { "" },
+            t("Last output"),
             esc(&v.log.join("\n"))
         ));
     }
@@ -4969,52 +5724,75 @@ fn notify_card(c: &Ctx) -> String {
     let on = !v.url.is_empty();
     let status = if on {
         format!(
-            "<p>On: messages go to <code>{}</code>{}. Subscribe to that topic in the ntfy app.</p>{}",
-            esc(&v.url),
-            if v.token { " with an access token" } else { "" },
-            button(c, "/notify/test", "Send a test", "", "")
+            "<p>{}</p>{}",
+            if v.token {
+                tr!(
+                    "On: messages go to <code>{url}</code> with an access token. Subscribe to that topic in the ntfy app.",
+                    url = v.url
+                )
+            } else {
+                tr!(
+                    "On: messages go to <code>{url}</code>. Subscribe to that topic in the ntfy app.",
+                    url = v.url
+                )
+            },
+            button(c, "/notify/test", t("Send a test"), "", "")
         )
     } else {
-        "<p>Off.</p>".to_string()
+        format!("<p>{}</p>", t("Off."))
     };
     let suggested = format!("https://ntfy.sh/{}", crate::notify::random_topic());
     format!(
-        "<section class=\"card\" id=\"notify\"><h2>Notifications</h2><p class=\"hint\">Pushed to your phone with \
-         <a href=\"https://ntfy.sh\" target=\"_blank\" rel=\"noopener noreferrer\">ntfy</a> when a managed machine tries to \
-         connect to the hub, a space fails or needs to sign in again, a block or root time ends, or a new release is out. \
-         Use ntfy.sh with a topic nobody can guess, or your own ntfy server. Messages carry names, never secrets.</p>\
+        "<section class=\"card\" id=\"notify\"><h2>{}</h2><p class=\"hint\">{}</p>\
          {status}<form method=\"post\" action=\"/notify\" class=\"stack\">{}\
-         <label>Topic URL <input name=\"url\" value=\"{}\" placeholder=\"{}\" autocomplete=\"off\" spellcheck=\"false\"></label>\
-         <p class=\"hint\">Empty turns notifications off. A fresh random topic: <code>{}</code></p>\
-         <label>Access token, for a protected topic <input name=\"token\" type=\"password\" autocomplete=\"off\" \
-         placeholder=\"{}\"></label>{}{}<div><button class=\"primary\">Save</button></div></form></section>",
+         <label>{} <input name=\"url\" value=\"{}\" placeholder=\"{}\" autocomplete=\"off\" spellcheck=\"false\"></label>\
+         <p class=\"hint\">{}</p>\
+         <label>{} <input name=\"token\" type=\"password\" autocomplete=\"off\" \
+         placeholder=\"{}\"></label>{}{}<div><button class=\"primary\">{}</button></div></form></section>",
+        t("Notifications"),
+        t("Pushed to your phone with <a href=\"https://ntfy.sh\" target=\"_blank\" rel=\"noopener noreferrer\">ntfy</a> \
+           when a managed machine tries to connect to the hub, a space fails or needs to sign in again, a block or \
+           root time ends, or a new release is out. Use ntfy.sh with a topic nobody can guess, or your own ntfy \
+           server. Messages carry names, never secrets."),
         csrf(c),
+        t("Topic URL"),
         esc(&v.url),
         esc(&suggested),
-        esc(&suggested),
-        if v.token { "(kept unless you type a new one)" } else { "(optional)" },
+        tr!(
+            "Empty turns notifications off. A fresh random topic: <code>{topic}</code>",
+            topic = suggested
+        ),
+        t("Access token, for a protected topic"),
+        if v.token { t("(kept unless you type a new one)") } else { t("(optional)") },
         if v.token {
-            "<label class=\"check\"><input type=\"checkbox\" name=\"clear_token\"> Remove the access token</label>"
+            format!(
+                "<label class=\"check\"><input type=\"checkbox\" name=\"clear_token\"> {}</label>",
+                t("Remove the access token")
+            )
         } else {
-            ""
+            String::new()
         },
-        code_field()
+        code_field(),
+        t("Save"),
     )
 }
 
 fn updating_page(c: &Ctx, tag: &str) -> Reply {
     let b = format!(
-        "<section class=\"card narrow\"><h1>Updating to {}</h1><p>The installer is running on the hub. The web UI \
-         restarts on the way, so this page reloads by itself in about a minute.</p>\
-         <p class=\"hint\">On the hub you can follow it with <code>journalctl -u {} -f</code>.</p></section>",
-        esc(tag),
-        ops::UPDATE_UNIT
+        "<section class=\"card narrow\"><h1>{}</h1><p>{}</p><p class=\"hint\">{}</p></section>",
+        tr!("Updating to {tag}", tag = tag),
+        t("The installer is running on the hub. The web UI restarts on the way, so this page reloads by itself \
+           in about a minute."),
+        tr!(
+            "On the hub you can follow it with <code>journalctl -u {unit} -f</code>.",
+            unit = ops::UPDATE_UNIT
+        ),
     );
     Reply::Html(
         200,
         page_with(
             c,
-            "Updating",
+            t("Updating"),
             &b,
             &Flash::default(),
             "<meta http-equiv=\"refresh\" content=\"45;url=/settings#update\">",
@@ -5024,10 +5802,12 @@ fn updating_page(c: &Ctx, tag: &str) -> Reply {
 
 fn passkeys_card(c: &Ctx, acct: &serde_json::Value) -> String {
     if acct["https"].as_bool() != Some(true) {
-        return "<section class=\"card\" id=\"passkeys\"><h2>Passkeys and security keys</h2><p>They need the web UI on \
-                HTTPS, under a name such as <code>blackthorn.example.com</code>. On the hub: \
-                <code>sudo thorn web https --help</code>.</p></section>"
-            .to_string();
+        return format!(
+            "<section class=\"card\" id=\"passkeys\"><h2>{}</h2><p>{}</p></section>",
+            t("Passkeys and security keys"),
+            t("They need the web UI on HTTPS, under a name such as <code>blackthorn.example.com</code>. On the \
+               hub: <code>sudo thorn web https --help</code>.")
+        );
     }
     let now = crate::state::now();
     let mut rows = String::new();
@@ -5036,35 +5816,41 @@ fn passkeys_card(c: &Ctx, acct: &serde_json::Value) -> String {
         let added = p["added"].as_u64().unwrap_or(0);
         rows.push_str(&format!(
             "<li class=\"chat\"><div class=\"chat-main\"><span class=\"chat-title\">{}</span>\
-             <span class=\"item-meta\">added {}</span></div><div class=\"chat-actions\">\
-             <details class=\"pop\"><summary class=\"btn\">Remove</summary><form method=\"post\" action=\"/account/passkey-rm\" \
-             class=\"stack pop-body\">{}<input type=\"hidden\" name=\"id\" value=\"{}\"><h2>Remove passkey {}</h2>{}\
-             <div class=\"buttons\"><button class=\"danger\">Remove</button><button type=\"button\" class=\"link\" data-close hidden>Cancel</button></div>\
+             <span class=\"item-meta\">{}</span></div><div class=\"chat-actions\">\
+             <details class=\"pop\"><summary class=\"btn\">{remove}</summary><form method=\"post\" action=\"/account/passkey-rm\" \
+             class=\"stack pop-body\">{}<input type=\"hidden\" name=\"id\" value=\"{}\"><h2>{}</h2>{}\
+             <div class=\"buttons\"><button class=\"danger\">{remove}</button><button type=\"button\" class=\"link\" data-close hidden>{}</button></div>\
              </form></details></div></li>",
             esc(p["name"].as_str().unwrap_or("")),
-            ago(now.saturating_sub(added)),
+            tr!("added {when}", when = ago(now.saturating_sub(added))),
             csrf(c),
             esc(id),
-            esc(p["name"].as_str().unwrap_or("")),
-            code_field()
+            tr!("Remove passkey {name}", name = p["name"].as_str().unwrap_or("")),
+            code_field(),
+            t("Cancel"),
+            remove = t("Remove"),
         ));
     }
     format!(
-        "<section class=\"card\" id=\"passkeys\"><h2>Passkeys and security keys</h2><p class=\"hint\">Log in with \
-         your phone's or computer's fingerprint, face or PIN, or a hardware key (with a PIN set), instead of the password \
-         and code; and confirm risky actions with it instead of a code.</p>{}\
+        "<section class=\"card\" id=\"passkeys\"><h2>{}</h2><p class=\"hint\">{}</p>{}\
          <form method=\"post\" action=\"/account/passkey-add\" class=\"stack passkey-add\">{}\
-         <input type=\"hidden\" name=\"answer\"><label>Name <input name=\"name\" required maxlength=\"60\" \
+         <input type=\"hidden\" name=\"answer\"><label>{} <input name=\"name\" required maxlength=\"60\" \
          placeholder=\"iPhone, YubiKey, ...\"></label>{}<p class=\"dialog-error t-bad\" hidden></p>\
-         <div><button class=\"primary\">Add a passkey</button></div><noscript>Adding a passkey needs JavaScript.</noscript>\
+         <div><button class=\"primary\">{}</button></div><noscript>{}</noscript>\
          </form></section>",
+        t("Passkeys and security keys"),
+        t("Log in with your phone's or computer's fingerprint, face or PIN, or a hardware key (with a PIN set), \
+           instead of the password and code; and confirm risky actions with it instead of a code."),
         if rows.is_empty() {
-            "<p>None yet.</p>".to_string()
+            format!("<p>{}</p>", t("None yet."))
         } else {
             format!("<ul class=\"chats\">{rows}</ul>")
         },
         csrf(c),
-        code_field()
+        t("Name"),
+        code_field(),
+        t("Add a passkey"),
+        t("Adding a passkey needs JavaScript."),
     )
 }
 
@@ -5072,30 +5858,41 @@ fn account_page(c: &Ctx, flash: &Flash) -> Reply {
     let acct = get::<serde_json::Value>(c, Op::Account).unwrap_or_default();
     let left = acct["recovery_left"].as_u64().unwrap_or(0);
     let b = format!(
-        "<div class=\"page-head\"><h1>Account {}</h1><div class=\"buttons\">{}</div></div><section class=\"row\">\
-         <section class=\"card\"><h2>Password</h2><form method=\"post\" action=\"/account/password\" class=\"stack\">{}\
-         <label>Current password <input name=\"current\" type=\"password\" autocomplete=\"current-password\" required></label>\
-         <label>New password (12+ characters) <input name=\"new\" type=\"password\" autocomplete=\"new-password\" minlength=\"12\" required></label>\
-         <label>New password again <input name=\"again\" type=\"password\" autocomplete=\"new-password\" minlength=\"12\" required></label>\
-         {}<div><button class=\"primary\">Change password</button></div></form></section>\
-         <section class=\"card\"><h2>Authenticator app</h2><p>Moving to a new phone, or worried the old one leaked? \
-         Set up a new authenticator: the old one stops working once the new one is confirmed, and you get new \
-         recovery codes.</p><p class=\"hint\">{left} recovery code(s) left.</p>\
+        "<div class=\"page-head\"><h1>{}</h1><div class=\"buttons\">{}</div></div>{}<section class=\"row\">\
+         <section class=\"card\"><h2>{}</h2><form method=\"post\" action=\"/account/password\" class=\"stack\">{}\
+         <label>{} <input name=\"current\" type=\"password\" autocomplete=\"current-password\" required></label>\
+         <label>{} <input name=\"new\" type=\"password\" autocomplete=\"new-password\" minlength=\"12\" required></label>\
+         <label>{} <input name=\"again\" type=\"password\" autocomplete=\"new-password\" minlength=\"12\" required></label>\
+         {}<div><button class=\"primary\">{}</button></div></form></section>\
+         <section class=\"card\"><h2>{}</h2><p>{}</p><p class=\"hint\">{}</p>\
          <form method=\"post\" action=\"/account/totp-begin\" class=\"stack\">{}\
-         <label>Code from your current authenticator <input name=\"code\" inputmode=\"numeric\" autocomplete=\"one-time-code\" \
+         <label>{} <input name=\"code\" inputmode=\"numeric\" autocomplete=\"one-time-code\" \
          pattern=\"[0-9]{{6}}\" maxlength=\"6\" required class=\"code\"></label>\
-         <div><button>Set up a new authenticator</button></div></form></section></section>{}{}\
-         <p class=\"hint\">Accounts are added and removed on the hub itself: <code>sudo thorn web user add &lt;name&gt;</code>, \
-         <code>sudo thorn web user rm &lt;name&gt;</code>.</p>",
-        esc(&c.user),
-        rename_dialog(c, "/account/rename", "account", "new", &c.user, "", ""),
+         <div><button>{}</button></div></form></section></section>{}{}\
+         <p class=\"hint\">{}</p>",
+        tr!("Account {name}", name = c.user),
+        rename_dialog(c, "/account/rename", t("Rename account"), "new", &c.user, "", ""),
+        language_card(c, false),
+        t("Password"),
         csrf(c),
+        t("Current password"),
+        t("New password (12+ characters)"),
+        t("New password again"),
         code_field(),
+        t("Change password"),
+        t("Authenticator app"),
+        t("Moving to a new phone, or worried the old one leaked? Set up a new authenticator: the old one stops \
+           working once the new one is confirmed, and you get new recovery codes."),
+        tr!("{n} recovery code(s) left.", n = left),
         csrf(c),
+        t("Code from your current authenticator"),
+        t("Set up a new authenticator"),
         passkeys_card(c, &acct),
         sessions_card(c),
+        t("Accounts are added and removed on the hub itself: <code>sudo thorn web user add &lt;name&gt;</code>, \
+           <code>sudo thorn web user rm &lt;name&gt;</code>."),
     );
-    Reply::Html(200, page(c, "Account", &b, flash))
+    Reply::Html(200, page(c, t("Account"), &b, flash))
 }
 
 /// A time, in UTC; the page's script shows it in the browser's own time.
@@ -5113,7 +5910,8 @@ fn sessions_card(c: &Ctx) -> String {
         Ok(v) => v,
         Err(e) => {
             return format!(
-                "<section class=\"card\" id=\"sessions\"><h2>Logins</h2><p class=\"t-bad\">{}</p></section>",
+                "<section class=\"card\" id=\"sessions\"><h2>{}</h2><p class=\"t-bad\">{}</p></section>",
+                t("Logins"),
                 esc(&e)
             )
         }
@@ -5122,20 +5920,19 @@ fn sessions_card(c: &Ctx) -> String {
     let mut rows = String::new();
     for x in &list {
         let what = if x.chat {
-            "may type into chats".to_string()
+            t("may type into chats")
+        } else if x.how == "passkey" {
+            t("logged in with a passkey")
         } else {
-            format!(
-                "logged in with a {}",
-                if x.how == "passkey" {
-                    "passkey"
-                } else {
-                    "password and code"
-                }
-            )
+            t("logged in with a password and code")
         };
         let ip = |a: &Option<IpAddr>| a.map(|a| a.to_string()).unwrap_or_else(|| "?".into());
         let from = if x.ip != x.login_ip {
-            format!("{} (logged in from {})", ip(&x.ip), ip(&x.login_ip))
+            trt!(
+                "{address} (logged in from {first})",
+                address = ip(&x.ip),
+                first = ip(&x.login_ip)
+            )
         } else {
             ip(&x.ip)
         };
@@ -5143,50 +5940,64 @@ fn sessions_card(c: &Ctx) -> String {
             "<form method=\"post\" action=\"/account/session-end\" class=\"inline\" data-confirm=\"{}\">{}\
              <input type=\"hidden\" name=\"id\" value=\"{}\"><button class=\"link danger-text\">{}</button></form>",
             if x.current && !x.chat {
-                "Log out this browser?"
+                t("Log out this browser?")
             } else if x.chat {
-                "This browser will need the password and a code again to type into chats. End it?"
+                t("This browser will need the password and a code again to type into chats. End it?")
             } else {
-                "End this login? That browser goes back to the login page."
+                t("End this login? That browser goes back to the login page.")
             },
             csrf(c),
             esc(&x.id),
-            if x.current && !x.chat { "Log out" } else { "End" }
+            if x.current && !x.chat { t("Log out") } else { t("End") }
         );
         rows.push_str(&format!(
-            "<li class=\"chat\"><div class=\"chat-main\"><span class=\"chat-title\">{} on {} <span class=\"hint\">({})</span>{}</span>\
-             <span class=\"item-meta\">{what} · from {} · since {} · last used {} · ends {}</span>\
+            "<li class=\"chat\"><div class=\"chat-main\"><span class=\"chat-title\">{} <span class=\"hint\">({})</span>{}</span>\
+             <span class=\"item-meta\">{what} · {}</span>\
              <span class=\"item-meta\" title=\"{}\"><code>{}</code></span></div>\
              <div class=\"chat-actions\">{end}</div></li>",
-            esc(&x.browser),
-            esc(&x.os),
+            tr!("{browser} on {os}", browser = x.browser, os = x.os),
             esc(&x.device),
-            if x.current { " <span class=\"badge\">this browser</span>" } else { "" },
-            esc(&from),
-            when(x.created),
-            if now.saturating_sub(x.last_seen) < 60 { "just now".to_string() } else { ago(now.saturating_sub(x.last_seen)) },
-            when(x.expires),
+            if x.current {
+                format!(" <span class=\"badge\">{}</span>", t("this browser"))
+            } else {
+                String::new()
+            },
+            tr!(
+                "from {address} · since {start} · last used {used} · ends {end}",
+                address = from,
+                html start = when(x.created),
+                used = if now.saturating_sub(x.last_seen) < 60 {
+                    t("just now").to_string()
+                } else {
+                    ago(now.saturating_sub(x.last_seen))
+                },
+                html end = when(x.expires)
+            ),
             esc(&x.agent),
             esc(&x.id),
         ));
     }
     let others = list.iter().any(|x| !x.current);
     format!(
-        "<section class=\"card\" id=\"sessions\"><div class=\"page-head\"><h2>Logins</h2>{}</div>\
-         <p class=\"hint\">Where this account is logged in, and the browsers that may type into chats. A login ends \
-         after <code>web.idle_minutes</code> without use (if <code>web.idle_logout</code> is on), or \
-         <code>web.session_hours</code> after it began (Settings).</p>{}</section>",
+        "<section class=\"card\" id=\"sessions\"><div class=\"page-head\"><h2>{}</h2>{}</div>\
+         <p class=\"hint\">{}</p>{}</section>",
+        t("Logins"),
         if others {
             format!(
                 "<form method=\"post\" action=\"/account/session-end-others\" class=\"inline\" \
-                 data-confirm=\"End every login and chat unlock but this browser's?\">{}<button>End all others</button></form>",
-                csrf(c)
+                 data-confirm=\"{}\">{}<button>{}</button></form>",
+                t("End every login and chat unlock but this browser's?"),
+                csrf(c),
+                t("End all others"),
             )
         } else {
             String::new()
         },
+        t("Where this account is logged in, and the browsers that may type into chats. A login ends after \
+           <code>web.idle_minutes</code> without use (if <code>web.idle_logout</code> is on), or \
+           <code>web.session_hours</code> after it began (Settings)."),
         if rows.is_empty() {
-            "<p>None.</p>".to_string()
+            format!("<p>{}</p>", t("None."))
         } else {
             format!("<ul class=\"chats\">{rows}</ul>")
         }
@@ -5201,12 +6012,25 @@ fn account_post(c: &Ctx, action: &str, form: &HashMap<String, String>) -> Reply 
             if r.is_ok() && id == c.session {
                 return Reply::Redirect("/login".into(), Some(clear_cookie()));
             }
-            back("/account#sessions", r.map(|_| "ended".into()))
+            back("/account#sessions", r.map(|_| t("ended").into()))
+        }
+        "language" => {
+            let lang = f(form, "lang").to_string();
+            let to = if f(form, "back") == "/settings#language" {
+                "/settings#language"
+            } else {
+                "/account#language"
+            };
+            let r = get::<String>(c, Op::LangSet { lang: lang.clone() });
+            if r.is_ok() {
+                use_lang(Some(&lang));
+            }
+            back(to, r.map(|_| t("language saved").into()))
         }
         "session-end-others" => back(
             "/account#sessions",
             get::<serde_json::Value>(c, Op::SessionEndOthers)
-                .map(|_| "every other login ended".into()),
+                .map(|_| t("every other login ended").into()),
         ),
         "passkey-add" => back(
             "/account#passkeys",
@@ -5219,7 +6043,9 @@ fn account_post(c: &Ctx, action: &str, form: &HashMap<String, String>) -> Reply 
                         code: f(form, "code").into(),
                     },
                 ),
-                Err(_) => Err("the browser gave no passkey (it needs JavaScript and HTTPS)".into()),
+                Err(_) => {
+                    Err(t("the browser gave no passkey (it needs JavaScript and HTTPS)").into())
+                }
             },
         ),
         "passkey-rm" => back(
@@ -5241,11 +6067,16 @@ fn account_post(c: &Ctx, action: &str, form: &HashMap<String, String>) -> Reply 
                     code: f(form, "code").into(),
                 },
             )
-            .map(|n| format!("you are now {n}; log in with that name from now on")),
+            .map(|n| {
+                trt!(
+                    "you are now {name}; log in with that name from now on",
+                    name = n
+                )
+            }),
         ),
         "password" => {
             if f(form, "new") != f(form, "again") {
-                return back("/account", Err("the two new passwords differ".into()));
+                return back("/account", Err(t("the two new passwords differ").into()));
             }
             back(
                 "/account",
@@ -5270,19 +6101,26 @@ fn account_post(c: &Ctx, action: &str, form: &HashMap<String, String>) -> Reply 
                 // The QR code is our own SVG (qrcode crate output), not user input.
                 let qr = v["qr"].as_str().unwrap_or("");
                 let b = format!(
-                    "<section class=\"card narrow\"><h1>New authenticator</h1><ol class=\"steps\">\
-                     <li>Scan this with your authenticator app:<div class=\"qr\">{qr}</div>\
-                     <p class=\"hint\">or enter this key by hand:</p>{}</li>\
+                    "<section class=\"card narrow\"><h1>{}</h1><ol class=\"steps\">\
+                     <li>{}<div class=\"qr\">{qr}</div>\
+                     <p class=\"hint\">{}</p>{}</li>\
                      <li><form method=\"post\" action=\"/account/totp-finish\" class=\"stack\">{}\
-                     <label>The code the app now shows for blackthorn <input name=\"code\" inputmode=\"numeric\" \
+                     <label>{} <input name=\"code\" inputmode=\"numeric\" \
                      autocomplete=\"one-time-code\" pattern=\"[0-9]{{6}}\" maxlength=\"6\" required class=\"code\"></label>\
-                     <button class=\"primary\">Confirm</button></form></li></ol>\
-                     <p class=\"hint\">Until you confirm, your current authenticator keeps working. This expires in 10 minutes.</p>\
-                     <p><a href=\"/account\">Cancel</a></p></section>",
+                     <button class=\"primary\">{}</button></form></li></ol>\
+                     <p class=\"hint\">{}</p>\
+                     <p><a href=\"/account\">{}</a></p></section>",
+                    t("New authenticator"),
+                    t("Scan this with your authenticator app:"),
+                    t("or enter this key by hand:"),
                     copyable("totpkey", secret),
                     csrf(c),
+                    t("The code the app now shows for blackthorn"),
+                    t("Confirm"),
+                    t("Until you confirm, your current authenticator keeps working. This expires in 10 minutes."),
+                    t("Cancel"),
                 );
-                Reply::Html(200, page(c, "New authenticator", &b, &Flash::default()))
+                Reply::Html(200, page(c, t("New authenticator"), &b, &Flash::default()))
             }
             Err(e) => back("/account", Err(e)),
         },
@@ -5294,32 +6132,39 @@ fn account_post(c: &Ctx, action: &str, form: &HashMap<String, String>) -> Reply 
         ) {
             Ok(codes) => {
                 let b = format!(
-                    "<section class=\"card narrow\"><h1>New authenticator confirmed</h1><p>From now on log in with \
-                     the new one. Your other logins ended.</p><p>Your new recovery codes: each works once instead \
-                     of a code, if you lose the phone. Write them down now; they are not shown again.</p>{}\
-                     <p><a class=\"btn primary\" href=\"/account\">Done</a></p></section>",
-                    copyable("codes", &codes.join("\n"))
+                    "<section class=\"card narrow\"><h1>{}</h1><p>{}</p><p>{}</p>{}\
+                     <p><a class=\"btn primary\" href=\"/account\">{}</a></p></section>",
+                    t("New authenticator confirmed"),
+                    t("From now on log in with the new one. Your other logins ended."),
+                    t("Your new recovery codes: each works once instead of a code, if you lose the phone. Write \
+                       them down now; they are not shown again."),
+                    copyable("codes", &codes.join("\n")),
+                    t("Done"),
                 );
-                Reply::Html(200, page(c, "Recovery codes", &b, &Flash::default()))
+                Reply::Html(200, page(c, t("Recovery codes"), &b, &Flash::default()))
             }
             Err(e) if e.starts_with("start again") => back("/account", Err(e)),
             Err(e) => {
                 let b = format!(
-                    "<section class=\"card narrow\"><h1>New authenticator</h1>\
+                    "<section class=\"card narrow\"><h1>{}</h1>\
                      <form method=\"post\" action=\"/account/totp-finish\" class=\"stack\">{}\
-                     <label>The code the app now shows for blackthorn <input name=\"code\" inputmode=\"numeric\" \
+                     <label>{} <input name=\"code\" inputmode=\"numeric\" \
                      autocomplete=\"one-time-code\" pattern=\"[0-9]{{6}}\" maxlength=\"6\" required class=\"code\" autofocus></label>\
-                     <button class=\"primary\">Confirm</button></form><p><a href=\"/account\">Cancel</a></p></section>",
-                    csrf(c)
+                     <button class=\"primary\">{}</button></form><p><a href=\"/account\">{}</a></p></section>",
+                    t("New authenticator"),
+                    csrf(c),
+                    t("The code the app now shows for blackthorn"),
+                    t("Confirm"),
+                    t("Cancel"),
                 );
                 let flash = Flash {
                     ok: None,
                     err: Some(e),
                 };
-                Reply::Html(200, page(c, "New authenticator", &b, &flash))
+                Reply::Html(200, page(c, t("New authenticator"), &b, &flash))
             }
         },
-        _ => back("/account", Err("unknown action".into())),
+        _ => back("/account", Err(t("unknown action").into())),
     }
 }
 
@@ -5343,8 +6188,12 @@ fn settings_post(c: &Ctx, form: &HashMap<String, String>) -> Reply {
         })
         .collect();
     if changes.is_empty() {
-        return back("/settings", Ok("nothing changed".into()));
+        return back("/settings", Ok(t("nothing changed").into()));
     }
+    let new_lang = changes
+        .iter()
+        .find(|(k, _)| k == "web.language")
+        .map(|(_, v)| crate::i18n::known(v.trim()).unwrap_or(crate::i18n::AUTO));
     let r = get::<ConfigChange>(
         c,
         Op::ConfigSet {
@@ -5352,15 +6201,23 @@ fn settings_post(c: &Ctx, form: &HashMap<String, String>) -> Reply {
             code: f(form, "code").into(),
         },
     );
+    if let (Ok(_), Some(l)) = (&r, new_lang) {
+        set_hub_lang(l);
+        use_lang(Some(&c.lang));
+    }
     back(
-        "/settings",
+        if new_lang.is_some() {
+            "/settings#language"
+        } else {
+            "/settings"
+        },
         r.map(|r| match r.web_moved {
-            Some(urls) => format!(
-                "saved {}; the web UI moves to {} in a few seconds",
-                r.changed.join(", "),
-                urls.join(" ")
+            Some(urls) => trt!(
+                "saved {keys}; the web UI moves to {urls} in a few seconds",
+                keys = r.changed.join(", "),
+                urls = urls.join(" ")
             ),
-            None => format!("saved {}", r.changed.join(", ")),
+            None => trt!("saved {keys}", keys = r.changed.join(", ")),
         }),
     )
 }
@@ -5368,7 +6225,7 @@ fn settings_post(c: &Ctx, form: &HashMap<String, String>) -> Reply {
 /// Every chat of the spaces the account may see: newest first, each with
 /// its space and machine; and a new one, in a space you choose.
 fn chats_page(c: &Ctx, flash: &Flash) -> Reply {
-    let o = match overview_or_error(c, "Chats", flash) {
+    let o = match overview_or_error(c, t("Chats"), flash) {
         Ok(o) => o,
         Err(r) => return r,
     };
@@ -5400,7 +6257,7 @@ fn chats_page(c: &Ctx, flash: &Flash) -> Reply {
                     *s,
                     format!("/space/{}/chat/{}", url_encode(&s.name), url_encode(&ch.id)),
                     if ch.title.is_empty() {
-                        "(no name yet)".to_string()
+                        t("(no name yet)").to_string()
                     } else {
                         ch.title
                     },
@@ -5408,7 +6265,11 @@ fn chats_page(c: &Ctx, flash: &Flash) -> Reply {
                     if ch.running { "ok" } else { "idle" },
                     format!(
                         "Claude · {}",
-                        if ch.running { "running" } else { "not running" }
+                        if ch.running {
+                            t("running")
+                        } else {
+                            t("not running")
+                        }
                     ),
                 )
             })),
@@ -5427,7 +6288,7 @@ fn chats_page(c: &Ctx, flash: &Flash) -> Reply {
             },
         ) {
             Ok(v) => rows.extend(v.into_iter().map(|ch| {
-                let label = crate::codex::state_label(&ch.state);
+                let label = chat_state_label(&ch.state);
                 (
                     *s,
                     format!(
@@ -5436,7 +6297,7 @@ fn chats_page(c: &Ctx, flash: &Flash) -> Reply {
                         url_encode(&ch.id)
                     ),
                     if ch.title.is_empty() {
-                        "(no message yet)".to_string()
+                        t("(no message yet)").to_string()
                     } else {
                         ch.title
                     },
@@ -5449,39 +6310,52 @@ fn chats_page(c: &Ctx, flash: &Flash) -> Reply {
                         "error" => "bad",
                         _ => "ok",
                     },
-                    format!("{who} · {}", if label.is_empty() { "ready" } else { label }),
+                    format!(
+                        "{who} · {}",
+                        if label.is_empty() { t("ready") } else { label }
+                    ),
                 )
             })),
             Err(e) => error(s, &e),
         }
     }
     rows.sort_by_key(|r| std::cmp::Reverse(r.3));
-    let mut b = String::from("<h1>Chats</h1>");
+    let mut b = format!("<h1>{}</h1>", t("Chats"));
     let usable = |list: &[&SpaceView]| -> String {
         list.iter()
             .filter(|s| s.level.map_or(true, |l| l >= crate::state::Level::Use))
             .map(|s| {
                 format!(
-                    "<option value=\"{}\">{} (on {})</option>",
+                    "<option value=\"{}\">{}</option>",
                     esc(&s.name),
-                    esc(&s.name),
-                    esc(&s.hosts_text())
+                    tr!(
+                        "{space} (on {machines})",
+                        space = s.name,
+                        machines = s.hosts_text()
+                    )
                 )
             })
             .collect()
     };
     let (claude_opts, codex_opts) = (usable(&claude), usable(&codex));
     if claude_opts.is_empty() && codex_opts.is_empty() {
-        b.push_str("<p class=\"hint\">No space here can have chats yet: make a Claude, Codex or Antigravity space under <a href=\"/spaces\">Spaces</a>.</p>");
+        b.push_str(&format!(
+            "<p class=\"hint\">{}</p>",
+            t("No space here can have chats yet: make a Claude, Codex or Antigravity space under \
+               <a href=\"/spaces\">Spaces</a>.")
+        ));
     }
     if !claude_opts.is_empty() {
         b.push_str(&format!(
-            "<details class=\"card add\"{}><summary>+ New Claude chat</summary><form method=\"post\" action=\"/chats\" class=\"stack\">{}\
-             <label>Space <select name=\"space\" required>{claude_opts}</select></label>{}\
-             <div><button class=\"primary\">Start chat</button></div></form></details>",
+            "<details class=\"card add\"{}><summary>{}</summary><form method=\"post\" action=\"/chats\" class=\"stack\">{}\
+             <label>{} <select name=\"space\" required>{claude_opts}</select></label>{}\
+             <div><button class=\"primary\">{}</button></div></form></details>",
             if rows.is_empty() { " open" } else { "" },
+            t("+ New Claude chat"),
             csrf(c),
+            t("Space"),
             new_chat_fields(crate::config::CLAUDE, c.chat),
+            t("Start chat"),
         ));
     }
     if !codex_opts.is_empty() {
@@ -5494,39 +6368,43 @@ fn chats_page(c: &Ctx, flash: &Flash) -> Reply {
             .collect();
         let one = if kinds.len() == 1 { kinds[0] } else { "" };
         b.push_str(&format!(
-            "<details class=\"card add\"{}><summary>+ New {} chat</summary><form method=\"post\" action=\"/chats\" class=\"stack\">{}\
+            "<details class=\"card add\"{}><summary>{}</summary><form method=\"post\" action=\"/chats\" class=\"stack\">{}\
              <input type=\"hidden\" name=\"agent\" value=\"codex\">\
-             <label>Space <select name=\"space\" required>{codex_opts}</select></label>{}\
-             <div><button class=\"primary\">Start chat</button></div></form></details>",
+             <label>{} <select name=\"space\" required>{codex_opts}</select></label>{}\
+             <div><button class=\"primary\">{}</button></div></form></details>",
             if rows.is_empty() { " open" } else { "" },
-            esc(&whos.join(" or ")),
+            tr!("+ New {agent} chat", agent = whos.join(t(" or "))),
             csrf(c),
+            t("Space"),
             new_chat_fields(one, true),
+            t("Start chat"),
         ));
     }
     b.push_str(&errors);
     if rows.is_empty() {
-        b.push_str("<p>No chats yet.</p>");
+        b.push_str(&format!("<p>{}</p>", t("No chats yet.")));
     } else {
         b.push_str("<div class=\"items\">");
         for (s, href, title, modified, dot, doing) in &rows {
             b.push_str(&format!(
                 "<article class=\"item\"><div class=\"item-head\"><span class=\"dot {dot}\"></span>\
                  <a class=\"item-name\" href=\"{}\">{}</a></div>\
-                 <p class=\"item-meta\">on {} · space <a href=\"/space/{}\">{}</a> · {} · \
-                 last written {}</p></article>",
+                 <p class=\"item-meta\">{}</p></article>",
                 esc(href),
                 esc(title),
-                esc(&s.hosts_text()),
-                url_encode(&s.name),
-                esc(&s.name),
-                esc(doing),
-                when(*modified)
+                tr!(
+                    "on {machines} · space <a href=\"{url}\">{space}</a> · {doing} · last written {when}",
+                    machines = s.hosts_text(),
+                    url = format!("/space/{}", url_encode(&s.name)),
+                    space = s.name,
+                    doing = doing,
+                    html when = when(*modified)
+                ),
             ));
         }
         b.push_str("</div>");
     }
-    Reply::Html(200, page(c, "Chats", &b, flash))
+    Reply::Html(200, page(c, t("Chats"), &b, flash))
 }
 
 // ---------------------------------------------------------- Codex chats
@@ -5539,15 +6417,33 @@ fn chats_page(c: &Ctx, flash: &Flash) -> Reply {
 fn unlock_form(c: &Ctx, to: &str, agent: &str) -> String {
     format!(
         "<form method=\"post\" action=\"{}\" class=\"card stack chat-unlock\">{}\
-         <h2>Type into chats from this browser</h2><p class=\"hint\">A message here is a message from you, to {agent} \
-         that can change your machines. Confirm it is you, once for this browser: it stays unlocked as long as \
-         a login lasts (<code>web.session_hours</code>), and the Account page lists it.</p>\
-         <label>Password <input name=\"password\" type=\"password\" autocomplete=\"current-password\" required></label>\
-         {}<div><button class=\"primary\">Unlock</button></div></form>",
+         <h2>{}</h2><p class=\"hint\">{}</p>\
+         <label>{} <input name=\"password\" type=\"password\" autocomplete=\"current-password\" required></label>\
+         {}<div><button class=\"primary\">{}</button></div></form>",
         esc(to),
         csrf(c),
-        code_field()
+        t("Type into chats from this browser"),
+        tr!(
+            "A message here is a message from you, to {agent}, which can change your machines. Confirm it is you, \
+             once for this browser: it stays unlocked as long as a login lasts (<code>web.session_hours</code>), \
+             and the Account page lists it.",
+            agent = agent
+        ),
+        t("Password"),
+        code_field(),
+        t("Unlock"),
     )
+}
+
+/// A bridged chat's state ("working", "waiting"…) in the page's language;
+/// empty while it is idle.
+fn chat_state_label(state: &str) -> &'static str {
+    match state {
+        "working" => t("working"),
+        "waiting" => t("waiting for you"),
+        "error" => t("error"),
+        _ => "",
+    }
 }
 
 fn codex_chats_card(c: &Ctx, s: &SpaceView) -> String {
@@ -5555,7 +6451,7 @@ fn codex_chats_card(c: &Ctx, s: &SpaceView) -> String {
     let lvl = s.level.unwrap_or(crate::state::Level::Owner);
     let can_use = lvl >= crate::state::Level::Use;
     let agent = s.bridged.clone().unwrap_or_default();
-    let who = esc(&crate::config::agent_title(&agent));
+    let who = crate::config::agent_title(&agent);
     let running = s.bridged_agent().is_some_and(|a| a.state == "running");
     let list = if running {
         get::<Vec<crate::codex::Chat>>(
@@ -5570,15 +6466,21 @@ fn codex_chats_card(c: &Ctx, s: &SpaceView) -> String {
     let now = crate::state::now();
     let rows = match &list {
         Err(e) => format!("<p class=\"t-bad\">{}</p>", esc(e)),
-        Ok(v) if v.is_empty() && running => "<p>No chats yet.</p>".to_string(),
+        Ok(v) if v.is_empty() && running => format!("<p>{}</p>", t("No chats yet.")),
         Ok(v) if v.is_empty() => {
-            format!("<p class=\"hint\">Start the space to see its chats and talk to {who}.</p>")
+            format!(
+                "<p class=\"hint\">{}</p>",
+                tr!(
+                    "Start the space to see its chats and talk to {agent}.",
+                    agent = who
+                )
+            )
         }
         Ok(v) => {
             let rows: String = v
                 .iter()
                 .map(|ch| {
-                    let state = crate::codex::state_label(&ch.state);
+                    let state = chat_state_label(&ch.state);
                     let badge = match ch.state.as_str() {
                         "" => String::new(),
                         "waiting" => format!("<span class=\"badge warn\">{state}</span>"),
@@ -5588,7 +6490,7 @@ fn codex_chats_card(c: &Ctx, s: &SpaceView) -> String {
                     format!(
                         "<li class=\"chat\"><div class=\"chat-main\"><a class=\"chat-title\" href=\"/space/{n}/codex/{id}\">{}</a>\
                          <span class=\"item-meta\">{} · <code>{}</code></span></div><div class=\"chat-actions\">{badge}</div></li>",
-                        esc(if ch.title.is_empty() { "(no message yet)" } else { ch.title.as_str() }),
+                        esc(if ch.title.is_empty() { t("(no message yet)") } else { ch.title.as_str() }),
                         ago(now.saturating_sub(ch.updated)),
                         esc(&ch.id[..8.min(ch.id.len())]),
                         id = esc(&ch.id),
@@ -5601,7 +6503,7 @@ fn codex_chats_card(c: &Ctx, s: &SpaceView) -> String {
     let start = if !can_use || !running {
         String::new()
     } else if !c.chat {
-        unlock_form(c, &format!("/space/{n}/codex-unlock"), &format!("a {who}"))
+        unlock_form(c, &format!("/space/{n}/codex-unlock"), &who)
     } else {
         let models = get::<Vec<crate::codex::Model>>(
             c,
@@ -5613,19 +6515,20 @@ fn codex_chats_card(c: &Ctx, s: &SpaceView) -> String {
         pop_dialog(
             c,
             &format!("/space/{n}/codex-new"),
-            "+ New chat",
+            t("+ New chat"),
             "primary",
-            "New chat",
+            t("New chat"),
             &format!(
-                "{}{}<p class=\"hint\">Add files and pictures in the chat, once it has started.</p>",
+                "{}{}<p class=\"hint\">{}</p>",
                 new_chat_fields(&agent, true),
                 if models.is_empty() {
                     String::new()
                 } else {
                     codex_model_picker(&models, "", "", false)
-                }
+                },
+                t("Add files and pictures in the chat, once it has started.")
             ),
-            "Start chat",
+            t("Start chat"),
         )
     };
     // The button beside the heading, as for Claude; the unlock form, which
@@ -5637,11 +6540,18 @@ fn codex_chats_card(c: &Ctx, s: &SpaceView) -> String {
     };
     format!(
         "<section class=\"card\" id=\"{}\"><div class=\"page-head\"><h2>{}</h2>{button}</div>\
-         <p class=\"hint\">Each chat is a conversation of its own. \
-         {who} runs commands in the space without asking for most; when it does ask, the chat shows what and waits \
-         for your answer.</p>{start}{rows}</section>",
+         <p class=\"hint\">{}</p>{start}{rows}</section>",
         if s.has(crate::config::CLAUDE) { "codex-chats" } else { "chats" },
-        if s.agents.len() > 1 { format!("{who} chats") } else { "Chats".to_string() },
+        if s.agents.len() > 1 {
+            tr!("{agent} chats", agent = who)
+        } else {
+            t("Chats").to_string()
+        },
+        tr!(
+            "Each chat is a conversation of its own. {agent} runs commands in the space without asking for most; \
+             when it does ask, the chat shows what and waits for your answer.",
+            agent = who
+        ),
     )
 }
 
@@ -5649,17 +6559,22 @@ fn codex_chats_card(c: &Ctx, s: &SpaceView) -> String {
 /// device, and the devices paired.
 fn codex_remote_card(c: &Ctx, s: &SpaceView) -> String {
     let n = esc(&s.name);
-    let head = "<section class=\"card\" id=\"codex-app\"><h2>Codex app</h2>";
+    let head = format!(
+        "<section class=\"card\" id=\"codex-app\"><h2>{}</h2>",
+        t("Codex app")
+    );
     if !s.codex_remote {
         return format!(
-            "{head}<p>Off: Codex's chats are reached from this hub only.</p><p class=\"hint\">Turned on, the \
-             Codex app on your phone or computer (signed in to the ChatGPT account this space uses) can start and \
-             continue its chats too, once paired with a code from here. It goes through OpenAI's relay: the hub \
-             connects out, nothing connects in.</p><div class=\"buttons\"><form method=\"post\" \
-             action=\"/space/{n}/codex-remote\" class=\"inline\" data-confirm=\"Turn on Remote Control? Codex \
-             restarts, and what it is doing stops.\">{}<input type=\"hidden\" name=\"on\" value=\"on\">\
-             <button class=\"primary\">Turn Remote Control on</button></form></div></section>",
-            csrf(c)
+            "{head}<p>{}</p><p class=\"hint\">{}</p><div class=\"buttons\"><form method=\"post\" \
+             action=\"/space/{n}/codex-remote\" class=\"inline\" data-confirm=\"{}\">{}<input type=\"hidden\" name=\"on\" value=\"on\">\
+             <button class=\"primary\">{}</button></form></div></section>",
+            t("Off: Codex's chats are reached from this hub only."),
+            t("Turned on, the Codex app on your phone or computer (signed in to the ChatGPT account this space \
+               uses) can start and continue its chats too, once paired with a code from here. It goes through \
+               OpenAI's relay: the hub connects out, nothing connects in."),
+            t("Turn on Remote Control? Codex restarts, and what it is doing stops."),
+            csrf(c),
+            t("Turn Remote Control on"),
         );
     }
     let r = get::<crate::codex::Remote>(
@@ -5670,25 +6585,22 @@ fn codex_remote_card(c: &Ctx, s: &SpaceView) -> String {
     );
     let (status, connected) = match &r {
         Ok(r) if r.status == "connected" => (
-            format!(
-                "On: connected. The Codex app lists it as <b>{}</b>, its chats in <code>{}</code>.",
-                esc(&r.name),
-                esc(&s.rc_name)
+            tr!(
+                "On: connected. The Codex app lists it as <b>{name}</b>, its chats in <code>{dir}</code>.",
+                name = r.name,
+                dir = s.rc_name
             ),
             true,
         ),
         Ok(r) if r.status == "errored" => (
-            "On, but Codex could not reach OpenAI's relay; it tries again by itself. Check that the \
-             space is signed in with ChatGPT (Remote Control does not work with an API key)."
-                .to_string(),
+            t("On, but Codex could not reach OpenAI's relay; it tries again by itself. Check that the \
+               space is signed in with ChatGPT (Remote Control does not work with an API key).")
+            .to_string(),
             false,
         ),
-        Ok(r) if !r.on => (
-            "On, once Codex restarts.".to_string(),
-            false,
-        ),
-        Ok(_) => ("On: connecting…".to_string(), false),
-        Err(_) => ("On, while Codex runs (it is not running now).".to_string(), false),
+        Ok(r) if !r.on => (t("On, once Codex restarts.").to_string(), false),
+        Ok(_) => (t("On: connecting…").to_string(), false),
+        Err(_) => (t("On, while Codex runs (it is not running now).").to_string(), false),
     };
     let listed = connected.then(|| {
         get::<Vec<crate::codex::Device>>(
@@ -5714,22 +6626,34 @@ fn codex_remote_card(c: &Ctx, s: &SpaceView) -> String {
             let left = p.expires - i64::try_from(crate::state::now()).unwrap_or(0);
             let mins = (left.max(0) + 59) / 60;
             format!(
-                "<details class=\"pop\" open data-once=\"pair-{code}\"><summary class=\"btn primary\">Show the \
-                 pairing code</summary><div class=\"pop-body stack\" role=\"dialog\" aria-label=\"Pairing code\">\
-                 <h2>Pairing code</h2><p>In the Codex app on the device to pair: <b>Settings › Connections</b>, \
-                 add a device, and enter</p><p class=\"pair-code\"><code class=\"big-code\">{code}</code></p>\
-                 <p class=\"hint\">It works for {mins} more minute{plural}, for the ChatGPT account this space uses. \
-                 Once the app takes it, reload this page: the device shows on the card.</p><div class=\"buttons\">\
-                 <button type=\"button\" class=\"primary\" data-close hidden>Done</button></div></div></details>",
+                "<details class=\"pop\" open data-once=\"pair-{code}\"><summary class=\"btn primary\">{show}</summary>\
+                 <div class=\"pop-body stack\" role=\"dialog\" aria-label=\"{title}\">\
+                 <h2>{title}</h2><p>{enter}</p><p class=\"pair-code\"><code class=\"big-code\">{code}</code></p>\
+                 <p class=\"hint\">{works}</p><div class=\"buttons\">\
+                 <button type=\"button\" class=\"primary\" data-close hidden>{done}</button></div></div></details>",
                 code = esc(&p.code),
-                plural = if mins == 1 { "" } else { "s" }
+                show = t("Show the pairing code"),
+                title = t("Pairing code"),
+                enter = t("In the Codex app on the device to pair: <b>Settings › Connections</b>, add a device, and enter"),
+                works = if mins == 1 {
+                    t("It works for 1 more minute, for the ChatGPT account this space uses. Once the app takes it, \
+                       reload this page: the device shows on the card.")
+                    .to_string()
+                } else {
+                    tr!(
+                        "It works for {n} more minutes, for the ChatGPT account this space uses. Once the app takes \
+                         it, reload this page: the device shows on the card.",
+                        n = mins
+                    )
+                },
+                done = t("Done"),
             )
         }
         None => String::new(),
     };
     let devices = match listed {
         Some(Ok(list)) if list.is_empty() => {
-            "<p class=\"hint\">No device paired yet.</p>".to_string()
+            format!("<p class=\"hint\">{}</p>", t("No device paired yet."))
         }
         Some(Ok(list)) => {
             let now = crate::state::now();
@@ -5745,14 +6669,14 @@ fn codex_remote_card(c: &Ctx, s: &SpaceView) -> String {
                             format!("{} · ", esc(&d.what))
                         },
                         if d.seen == 0 {
-                            "not seen yet".to_string()
+                            t("not seen yet").to_string()
                         } else {
-                            format!("seen {}", ago(now.saturating_sub(d.seen)))
+                            trt!("seen {when}", when = ago(now.saturating_sub(d.seen)))
                         },
                         button(
                             c,
                             &format!("/space/{}/codex-unpair", s.name),
-                            "Remove",
+                            t("Remove"),
                             "danger",
                             &format!(
                                 "<input type=\"hidden\" name=\"device\" value=\"{}\">",
@@ -5765,8 +6689,8 @@ fn codex_remote_card(c: &Ctx, s: &SpaceView) -> String {
             format!("<ul class=\"list\">{rows}</ul>")
         }
         Some(Err(e)) => format!(
-            "<p class=\"hint\">The paired devices could not be read: {}</p>",
-            esc(&e)
+            "<p class=\"hint\">{}</p>",
+            tr!("The paired devices could not be read: {error}", error = e)
         ),
         None => String::new(),
     };
@@ -5776,26 +6700,28 @@ fn codex_remote_card(c: &Ctx, s: &SpaceView) -> String {
         pop_dialog(
             c,
             &format!("/space/{n}/codex-pair"),
-            "Pair a device",
+            t("Pair a device"),
             "primary",
-            "Pair a device",
+            t("Pair a device"),
             &format!(
-                "<p>Gets a code to enter in the Codex app on your computer or phone (<b>Settings › \
-                 Connections</b>, add a device). The app must be signed in to the ChatGPT account this space \
-                 uses. The code shows here next and works for a few minutes.</p>{}",
+                "<p>{}</p>{}",
+                t("Gets a code to enter in the Codex app on your computer or phone (<b>Settings › \
+                   Connections</b>, add a device). The app must be signed in to the ChatGPT account this space \
+                   uses. The code shows here next and works for a few minutes."),
                 code_field()
             ),
-            "Get a code",
+            t("Get a code"),
         )
     } else {
         String::new()
     };
     format!(
         "{head}<p>{status}</p>{devices}<div class=\"buttons\">{pair}<form method=\"post\" \
-         action=\"/space/{n}/codex-remote\" class=\"inline\" data-confirm=\"Turn off Remote Control? Codex \
-         restarts, and the Codex app can no longer reach it.\">{}<input type=\"hidden\" name=\"on\" \
-         value=\"off\"><button>Turn Remote Control off</button></form></div></section>",
-        csrf(c)
+         action=\"/space/{n}/codex-remote\" class=\"inline\" data-confirm=\"{}\">{}<input type=\"hidden\" name=\"on\" \
+         value=\"off\"><button>{}</button></form></div></section>",
+        t("Turn off Remote Control? Codex restarts, and the Codex app can no longer reach it."),
+        csrf(c),
+        t("Turn Remote Control off"),
     )
 }
 
@@ -5842,23 +6768,28 @@ fn codex_items_html(items: &[crate::codex::Item]) -> String {
                 crate::markdown::to_html(&it.text)
             )),
             "plan" => out.push_str(&format!(
-                "<div class=\"msg assistant plan\"><p class=\"item-meta\">Plan</p>{}</div>",
+                "<div class=\"msg assistant plan\"><p class=\"item-meta\">{}</p>{}</div>",
+                t("Plan"),
                 crate::markdown::to_html(&it.text)
             )),
             "reasoning" => out.push_str(&format!(
-                "<details class=\"tool thinking\" data-id=\"{id}\"><summary>Thinking</summary>\
+                "<details class=\"tool thinking\" data-id=\"{id}\"><summary>{}</summary>\
                  <div class=\"msg assistant\">{}</div></details>",
+                t("Thinking"),
                 crate::markdown::to_html(&it.text)
             )),
             "command" => {
                 let first = it.text.lines().next().unwrap_or("");
                 let more = if it.text.lines().nth(1).is_some() { " …" } else { "" };
                 let status = match (it.status.as_str(), it.exit) {
-                    ("inProgress", _) => "<span class=\"badge ok\">running</span>".to_string(),
-                    ("declined", _) => "<span class=\"badge\">declined</span>".to_string(),
+                    ("inProgress", _) => format!("<span class=\"badge ok\">{}</span>", t("running")),
+                    ("declined", _) => format!("<span class=\"badge\">{}</span>", t("declined")),
                     (_, Some(0)) => String::new(),
-                    (_, Some(e)) => format!("<span class=\"badge bad\">exit {e}</span>"),
-                    ("failed", None) => "<span class=\"badge bad\">failed</span>".to_string(),
+                    (_, Some(e)) => format!(
+                        "<span class=\"badge bad\">{}</span>",
+                        tr!("exit {code}", code = e)
+                    ),
+                    ("failed", None) => format!("<span class=\"badge bad\">{}</span>", t("failed")),
                     _ => String::new(),
                 };
                 let cmd = if more.is_empty() {
@@ -5870,15 +6801,15 @@ fn codex_items_html(items: &[crate::codex::Item]) -> String {
                     "<details class=\"tool\" data-id=\"{id}\"><summary><span class=\"tool-name\">$</span> <code>{}{more}</code> {status}</summary>\
                      <pre class=\"code\">{cmd}{}</pre></details>",
                     esc(first),
-                    if it.detail.is_empty() { "(no output)".to_string() } else { esc(&it.detail) }
+                    if it.detail.is_empty() { t("(no output)").to_string() } else { esc(&it.detail) }
                 ));
             }
             "files" => {
                 let lines: Vec<&str> = it.text.lines().collect();
                 let summary = match lines.as_slice() {
-                    [] => "files".to_string(),
+                    [] => t("files").to_string(),
                     [one] => one.to_string(),
-                    [first, rest @ ..] => format!("{first} and {} more", rest.len()),
+                    [first, rest @ ..] => trt!("{first} and {n} more", first = first, n = rest.len()),
                 };
                 let diff: String = it
                     .detail
@@ -5897,21 +6828,22 @@ fn codex_items_html(items: &[crate::codex::Item]) -> String {
                     })
                     .collect();
                 let status = match it.status.as_str() {
-                    "declined" => " <span class=\"badge\">declined</span>",
-                    "failed" => " <span class=\"badge bad\">failed</span>",
-                    "inProgress" => " <span class=\"badge ok\">changing</span>",
-                    _ => "",
+                    "declined" => format!(" <span class=\"badge\">{}</span>", t("declined")),
+                    "failed" => format!(" <span class=\"badge bad\">{}</span>", t("failed")),
+                    "inProgress" => format!(" <span class=\"badge ok\">{}</span>", t("changing")),
+                    _ => String::new(),
                 };
                 out.push_str(&format!(
-                    "<details class=\"tool\" data-id=\"{id}\"><summary><span class=\"tool-name\">Edit</span> <code>{}</code>{status}</summary>\
+                    "<details class=\"tool\" data-id=\"{id}\"><summary><span class=\"tool-name\">{}</span> <code>{}</code>{status}</summary>\
                      <pre class=\"code\">{diff}</pre></details>",
+                    t("Edit"),
                     esc(&summary)
                 ));
             }
             "tool" | "search" => out.push_str(&format!(
                 "<details class=\"tool\" data-id=\"{id}\"><summary><span class=\"tool-name\">{}</span> <code>{}</code></summary>\
                  <pre class=\"code\">{}</pre></details>",
-                if it.kind == "search" { "Search" } else { "Tool" },
+                if it.kind == "search" { t("Search") } else { t("Tool") },
                 esc(&it.text),
                 esc(&it.detail)
             )),
@@ -5925,19 +6857,19 @@ fn codex_items_html(items: &[crate::codex::Item]) -> String {
 /// What Codex waits on, and whether it works, with what can be done.
 fn codex_state_html(c: &Ctx, n: &str, id: &str, feed: &crate::codex::Feed) -> String {
     let may = c.chat && may_use_level(feed.level);
-    let who = esc(if feed.who.is_empty() {
+    let who = if feed.who.is_empty() {
         "Codex"
     } else {
-        &feed.who
-    });
+        feed.who.as_str()
+    };
     let action = format!("/space/{n}/codex/{}/answer", esc(id));
     let mut out = String::new();
     for a in &feed.asks {
         let what = match a.kind.as_str() {
-            "command" => format!("{who} asks to run"),
-            "files" => format!("{who} asks to change files"),
-            "permissions" => format!("{who} asks for more access"),
-            _ => format!("{who} asks"),
+            "command" => tr!("{agent} asks to run", agent = who),
+            "files" => tr!("{agent} asks to change files", agent = who),
+            "permissions" => tr!("{agent} asks for more access", agent = who),
+            _ => tr!("{agent} asks", agent = who),
         };
         let body = match a.kind.as_str() {
             "command" => format!(
@@ -5982,7 +6914,7 @@ fn codex_state_html(c: &Ctx, n: &str, id: &str, feed: &crate::codex::Feed) -> St
                     let other = if q.other || q.options.is_empty() {
                         format!(
                             "<label>{} <input name=\"{name}-other\" type=\"{}\" autocomplete=\"off\"></label>",
-                            if q.options.is_empty() { "Answer" } else { "Or your own answer" },
+                            if q.options.is_empty() { t("Answer") } else { t("Or your own answer") },
                             if q.secret { "password" } else { "text" }
                         )
                     } else {
@@ -5998,10 +6930,12 @@ fn codex_state_html(c: &Ctx, n: &str, id: &str, feed: &crate::codex::Feed) -> St
             format!(
                 "<form method=\"post\" action=\"{action}\" class=\"stack codex-answer\">{}\
                  <input type=\"hidden\" name=\"ask\" value=\"{}\">{qs}<div class=\"buttons\">\
-                 <button name=\"decision\" value=\"accept\" class=\"primary\">Answer</button>\
-                 <button name=\"decision\" value=\"decline\">Skip</button></div></form>",
+                 <button name=\"decision\" value=\"accept\" class=\"primary\">{}</button>\
+                 <button name=\"decision\" value=\"decline\">{}</button></div></form>",
                 csrf(c),
-                a.key
+                a.key,
+                t("Answer"),
+                t("Skip"),
             )
         } else {
             let b = |d: &str, label: &str, class: &str| {
@@ -6015,10 +6949,10 @@ fn codex_state_html(c: &Ctx, n: &str, id: &str, feed: &crate::codex::Feed) -> St
             };
             format!(
                 "<div class=\"buttons\">{}{}{}{}</div>",
-                b("accept", "Allow once", "primary"),
-                b("session", "Allow for this chat", ""),
-                b("decline", "Decline", ""),
-                b("cancel", "Decline and stop", "danger")
+                b("accept", t("Allow once"), "primary"),
+                b("session", t("Allow for this chat"), ""),
+                b("decline", t("Decline"), ""),
+                b("cancel", t("Decline and stop"), "danger")
             )
         };
         out.push_str(&format!(
@@ -6026,28 +6960,37 @@ fn codex_state_html(c: &Ctx, n: &str, id: &str, feed: &crate::codex::Feed) -> St
         ));
     }
     if !feed.asks.is_empty() && !may {
-        out.push_str(if c.chat {
-            "<p class=\"hint\">Answering needs <b>use</b> of the space.</p>"
-        } else {
-            "<p class=\"hint\">To answer, unlock this browser below.</p>"
-        });
+        out.push_str(&format!(
+            "<p class=\"hint\">{}</p>",
+            if c.chat {
+                t("Answering needs <b>use</b> of the space.")
+            } else {
+                t("To answer, unlock this browser below.")
+            }
+        ));
     }
     match feed.state.as_str() {
         "working" => out.push_str(&format!(
-            "<div class=\"chat-state busy\"><span class=\"dot\"></span>{who} is working{}</div>",
+            "<div class=\"chat-state busy\"><span class=\"dot\"></span>{}{}</div>",
+            tr!("{agent} is working", agent = who),
             if may {
                 format!(
                     "<form method=\"post\" action=\"/space/{n}/codex/{}/stop\" class=\"inline codex-stop\">{}\
-                     <button>Stop</button></form>",
+                     <button>{}</button></form>",
                     esc(id),
-                    csrf(c)
+                    csrf(c),
+                    t("Stop")
                 )
             } else {
                 String::new()
             }
         )),
         "error" => out.push_str(&format!(
-            "<div class=\"chat-state\">{who} hit an error in this chat; a new message tries again.</div>"
+            "<div class=\"chat-state\">{}</div>",
+            tr!(
+                "{agent} hit an error in this chat; a new message tries again.",
+                agent = who
+            )
         )),
         _ => {}
     }
@@ -6070,7 +7013,7 @@ fn codex_page(
 ) -> Reply {
     let n = url_encode(name);
     if !crate::codex::id_ok(id) {
-        return Reply::Html(404, page(c, "Not found", "<h1>Not found</h1>", flash));
+        return not_found(c, flash);
     }
     let turns: u32 = query
         .get("turns")
@@ -6092,20 +7035,23 @@ fn codex_page(
                 esc(name),
                 esc(&e)
             );
-            return Reply::Html(404, page(c, "Chat", &body, flash));
+            return Reply::Html(404, page(c, t("Chat"), &body, flash));
         }
     };
     let here = format!("/space/{n}/codex/{}", esc(id));
     let may = may_use_level(feed.level);
-    let who = esc(if feed.who.is_empty() {
+    let who = if feed.who.is_empty() {
         "Codex"
     } else {
-        &feed.who
-    });
+        feed.who.as_str()
+    };
     let composer = if !may {
-        "<p class=\"hint\">You may read this chat; typing into it needs <b>use</b> of the space.</p>".to_string()
+        format!(
+            "<p class=\"hint\">{}</p>",
+            t("You may read this chat; typing into it needs <b>use</b> of the space.")
+        )
     } else if !c.chat {
-        unlock_form(c, &format!("{here}/unlock"), &format!("a {who}"))
+        unlock_form(c, &format!("{here}/unlock"), who)
     } else {
         let models = get::<Vec<crate::codex::Model>>(c, Op::CodexModels { name: name.into() })
             .unwrap_or_default();
@@ -6113,14 +7059,17 @@ fn codex_page(
             "<form method=\"post\" action=\"{here}/send\" id=\"composer\" class=\"composer\">{}\
              <div id=\"attached\" class=\"attached\"></div>\
              <div class=\"composer-row\">\
-             <button type=\"button\" class=\"plus\" id=\"attach\" aria-label=\"Add files or pictures\" \
-             title=\"Add files or pictures\" hidden>+</button>\
-             <textarea name=\"text\" id=\"chat-text\" rows=\"1\" placeholder=\"Message {who}\"></textarea>\
-             <button class=\"primary send\">Send</button></div>\
+             <button type=\"button\" class=\"plus\" id=\"attach\" aria-label=\"{attach}\" \
+             title=\"{attach}\" hidden>+</button>\
+             <textarea name=\"text\" id=\"chat-text\" rows=\"1\" placeholder=\"{}\"></textarea>\
+             <button class=\"primary send\">{}</button></div>\
              <div class=\"composer-foot\">{}</div>\
              <input type=\"file\" id=\"chat-file\" multiple hidden></form>",
             csrf(c),
+            tr!("Message {agent}", agent = who),
+            t("Send"),
             codex_model_picker(&models, &feed.model, &feed.effort, true),
+            attach = t("Add files or pictures"),
         )
     };
     let export = (if feed.level >= Some(crate::state::Level::Manage) {
@@ -6132,14 +7081,15 @@ fn codex_page(
         pop_dialog(
             c,
             &format!("{here}/rename"),
-            "Rename",
+            t("Rename"),
             "",
-            "Rename this chat",
+            t("Rename this chat"),
             &format!(
-                "<label>New name <input name=\"title\" value=\"{}\" required maxlength=\"100\" autocomplete=\"off\"></label>",
+                "<label>{} <input name=\"title\" value=\"{}\" required maxlength=\"100\" autocomplete=\"off\"></label>",
+                t("New name"),
                 esc(&feed.title)
             ),
-            "Save",
+            t("Save"),
         )
     } else {
         String::new()
@@ -6149,20 +7099,25 @@ fn codex_page(
         .map_or(true, |l| l >= crate::state::Level::Manage)
     {
         format!(
-            "<form method=\"post\" action=\"{here}/archive\" class=\"inline\" data-confirm=\"Archive this chat? It is kept; it leaves this list.\">\
-             {}<button class=\"link\">Archive</button></form>\
-             <form method=\"post\" action=\"{here}/delete\" class=\"inline\" data-confirm=\"Delete this chat for good? \
-             It cannot be brought back.\">{}<button class=\"link danger-text\">Delete</button></form>",
+            "<form method=\"post\" action=\"{here}/archive\" class=\"inline\" data-confirm=\"{}\">\
+             {}<button class=\"link\">{}</button></form>\
+             <form method=\"post\" action=\"{here}/delete\" class=\"inline\" data-confirm=\"{}\">{}\
+             <button class=\"link danger-text\">{}</button></form>",
+            t("Archive this chat? It is kept; it leaves this list."),
             csrf(c),
-            csrf(c)
+            t("Archive"),
+            t("Delete this chat for good? It cannot be brought back."),
+            csrf(c),
+            t("Delete"),
         )
     } else {
         String::new()
     };
     let older = if feed.more {
         format!(
-            "<p class=\"older\"><a href=\"{here}?turns={}\">Show earlier messages</a></p>",
-            turns.saturating_mul(3).min(500)
+            "<p class=\"older\"><a href=\"{here}?turns={}\">{}</a></p>",
+            turns.saturating_mul(3).min(500),
+            t("Show earlier messages")
         )
     } else {
         String::new()
@@ -6176,13 +7131,13 @@ fn codex_page(
         feed.version,
         esc(&c.csrf),
         esc(name),
-        esc(if feed.title.is_empty() { "New chat" } else { feed.title.as_str() }),
+        esc(if feed.title.is_empty() { t("New chat") } else { feed.title.as_str() }),
         esc(&id[..8]),
         codex_items_html(&feed.items),
         codex_state_html(c, &n, id, &feed),
     );
     let title = if feed.title.is_empty() {
-        "Chat".to_string()
+        t("Chat").to_string()
     } else {
         feed.title.clone()
     };
@@ -6261,7 +7216,7 @@ fn codex_post(
                     with: codex_with(form),
                 },
             ),
-            "sent",
+            t("sent"),
             &here,
         ),
         "upload" => answer(
@@ -6273,7 +7228,7 @@ fn codex_post(
                     data: f(form, "data").into(),
                 },
             ),
-            "saved",
+            t("saved"),
             &here,
         ),
         "stop" => answer(
@@ -6284,7 +7239,7 @@ fn codex_post(
                     id: id.into(),
                 },
             ),
-            "stopped",
+            t("stopped"),
             &here,
         ),
         "answer" => {
@@ -6313,7 +7268,7 @@ fn codex_post(
                         answers,
                     },
                 ),
-                "answered",
+                t("answered"),
                 &here,
             )
         }
@@ -6327,7 +7282,7 @@ fn codex_post(
                     title: f(form, "title").into(),
                 },
             ),
-            "renamed",
+            t("renamed"),
             &here,
         ),
         "archive" => answer(
@@ -6338,7 +7293,7 @@ fn codex_post(
                     id: id.into(),
                 },
             ),
-            "archived",
+            t("archived"),
             &format!("/space/{n}#chats"),
         ),
         "delete" => answer(
@@ -6349,7 +7304,7 @@ fn codex_post(
                     id: id.into(),
                 },
             ),
-            "deleted",
+            t("deleted"),
             &format!("/space/{n}#chats"),
         ),
         _ => Reply::Json(404, "{\"error\":\"no such action\"}".into()),
@@ -6370,7 +7325,7 @@ fn unlock(c: &Ctx, form: &HashMap<String, String>, to: &str) -> Reply {
             let age = v["max_age"].as_u64().unwrap_or(24 * 3600);
             let sep = if to.contains('?') { '&' } else { '?' };
             Reply::Redirect(
-                format!("{to}{sep}ok=unlocked"),
+                format!("{to}{sep}ok={}", url_encode(t("unlocked"))),
                 Some(format!(
                     "{CHAT_COOKIE}={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={age}"
                 )),
@@ -6407,7 +7362,10 @@ fn codex_model_picker(
         ));
     }
     if !live {
-        opts.push_str("<option value=\"\">Default model</option>");
+        opts.push_str(&format!(
+            "<option value=\"\">{}</option>",
+            t("Default model")
+        ));
     }
     for m in models {
         opts.push_str(&format!(
@@ -6422,7 +7380,11 @@ fn codex_model_picker(
                 ""
             },
             esc(&m.name),
-            if m.images { "" } else { " (no pictures)" }
+            if m.images {
+                String::new()
+            } else {
+                format!(" {}", t("(no pictures)"))
+            }
         ));
     }
     let efforts: Vec<String> = match current {
@@ -6440,7 +7402,7 @@ fn codex_model_picker(
     let mut eopts = if live {
         String::new()
     } else {
-        "<option value=\"\">Default effort</option>".to_string()
+        format!("<option value=\"\">{}</option>", t("Default effort"))
     };
     if live && !effort.is_empty() && !efforts.iter().any(|e| e == effort) {
         eopts.push_str(&format!(
@@ -6456,12 +7418,17 @@ fn codex_model_picker(
         ));
     }
     format!(
-        "<div class=\"codex-model\"><label>Model <select name=\"model\" class=\"model-pick\">{opts}</select></label>\
-         <label>Effort <select name=\"effort\" class=\"effort-pick\">{eopts}</select></label>{}</div>",
+        "<div class=\"codex-model\"><label>{} <select name=\"model\" class=\"model-pick\">{opts}</select></label>\
+         <label>{} <select name=\"effort\" class=\"effort-pick\">{eopts}</select></label>{}</div>",
+        t("Model"),
+        t("Effort"),
         if live {
-            "<span class=\"hint model-note\" hidden>from your next message</span>"
+            format!(
+                "<span class=\"hint model-note\" hidden>{}</span>",
+                t("from your next message")
+            )
         } else {
-            ""
+            String::new()
         }
     )
 }
@@ -6497,7 +7464,7 @@ fn codex_new(c: &Ctx, name: &str, form: &HashMap<String, String>) -> Reply {
         }
         Ok(_) => back(
             &format!("/space/{n}#chats"),
-            Err("Codex did not start a chat".into()),
+            Err(t("the agent did not start a chat").into()),
         ),
         Err(e) => back(&format!("/space/{n}#chats"), Err(e)),
     }
@@ -6519,6 +7486,7 @@ mod tests {
             session: String::new(),
             chat: false,
             admin: true,
+            lang: crate::i18n::AUTO.into(),
         };
         let p = page(&c, "Machines", "<h1>x</h1>", &Flash::default());
         assert!(p.contains("<title>Machines · blackthorn</title>"), "{p}");

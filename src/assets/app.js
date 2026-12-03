@@ -1,4 +1,20 @@
 // blackthorn web UI: small enhancements. Every page works without this.
+
+// The page's language: the messages below come with the page (see
+// i18n.rs), English where it has none. Each message is a string literal
+// right in the call to t(), so the tests can find it.
+var BT_I18N = (function () {
+  var el = document.getElementById("bt-i18n");
+  try { return el ? JSON.parse(el.textContent) : {}; } catch (e) { return {}; }
+})();
+function t(s, args) {
+  var out = Object.prototype.hasOwnProperty.call(BT_I18N, s) ? BT_I18N[s] : s;
+  if (!args) return out;
+  return out.replace(/\{([A-Za-z0-9_]+)\}/g, function (m, k) {
+    return Object.prototype.hasOwnProperty.call(args, k) ? String(args[k]) : m;
+  });
+}
+
 (function () {
   "use strict";
 
@@ -68,22 +84,22 @@
       if (!el) return;
       var text = el.textContent;
       var done = function () {
-        b.textContent = "Copied";
-        setTimeout(function () { b.textContent = "Copy"; }, 1500);
+        b.textContent = t("Copied");
+        setTimeout(function () { b.textContent = t("Copy"); }, 1500);
       };
       if (navigator.clipboard && window.isSecureContext) {
         navigator.clipboard.writeText(text).then(done, function () {});
         return;
       }
-      var t = document.createElement("textarea");
-      t.value = text;
-      t.setAttribute("readonly", "");
-      t.style.position = "fixed";
-      t.style.opacity = "0";
-      document.body.appendChild(t);
-      t.select();
+      var area = document.createElement("textarea");
+      area.value = text;
+      area.setAttribute("readonly", "");
+      area.style.position = "fixed";
+      area.style.opacity = "0";
+      document.body.appendChild(area);
+      area.select();
       try { if (document.execCommand("copy")) done(); } catch (e) { /* nothing to do */ }
-      document.body.removeChild(t);
+      document.body.removeChild(area);
     });
   });
 
@@ -113,7 +129,7 @@
       body: "purpose=" + purpose + "&csrf=" + encodeURIComponent(csrfValue())
     }).then(function (r) {
       return r.json().then(function (j) {
-        if (!r.ok) throw new Error(j.error || "the hub refused");
+        if (!r.ok) throw new Error(j.error || t("the hub refused"));
         return j;
       });
     });
@@ -161,7 +177,7 @@
   // Add a passkey (the code field above confirms it is you).
   document.querySelectorAll("form.passkey-add").forEach(function (f) {
     var err = f.querySelector(".dialog-error");
-    if (!canPasskey) { say(err, "This browser cannot use passkeys here."); return; }
+    if (!canPasskey) { say(err, t("This browser cannot use passkeys here.")); return; }
     f.addEventListener("submit", function (e) {
       if (f.querySelector("input[name=answer]").value) return;
       e.preventDefault();
@@ -169,7 +185,7 @@
       begin("register").then(createAnswer).then(function (a) {
         f.querySelector("input[name=answer]").value = a;
         f.submit();
-      }).catch(function (x) { say(err, x.name === "NotAllowedError" ? "Cancelled." : x.message); });
+      }).catch(function (x) { say(err, x.name === "NotAllowedError" ? t("Cancelled.") : x.message); });
     });
   });
 
@@ -179,7 +195,7 @@
       var f = input.form;
       if (!f || f.classList.contains("passkey-add")) return;
       var b = document.createElement("button");
-      b.type = "button"; b.className = "link passkey-step"; b.textContent = "or use a passkey";
+      b.type = "button"; b.className = "link passkey-step"; b.textContent = t("or use a passkey");
       input.parentNode.appendChild(b);
       b.addEventListener("click", function () {
         if (!f.reportValidity || !Array.prototype.every.call(f.elements, function (el) {
@@ -255,13 +271,13 @@
           b = b ? { x1: Math.min(b.x1, r.x1), y1: Math.min(b.y1, r.y1), x2: Math.max(b.x2, r.x2), y2: Math.max(b.y2, r.y2) } : r;
         });
         if (!b) return;
-        var rect = f.querySelector(".frame-body"), t = f.querySelector(".frame-title");
+        var rect = f.querySelector(".frame-body"), label = f.querySelector(".frame-title");
         var pad = +f.getAttribute("data-pad") || PAD;
         var x = b.x1 - pad, y = b.y1 - pad - FRAME_TITLE;
         rect.setAttribute("x", x); rect.setAttribute("y", y);
         rect.setAttribute("width", b.x2 - b.x1 + 2 * pad);
         rect.setAttribute("height", b.y2 - b.y1 + 2 * pad + FRAME_TITLE);
-        if (t) { t.setAttribute("x", x + 12); t.setAttribute("y", y + 18); }
+        if (label) { label.setAttribute("x", x + 12); label.setAttribute("y", y + 18); }
       });
     }
 
@@ -479,7 +495,7 @@
       if (!list.length) {
         var none = document.createElement("span");
         none.className = "none";
-        none.textContent = "(empty)";
+        none.textContent = t("(empty)");
         chips.appendChild(none);
       }
       list.forEach(function (a) {
@@ -489,9 +505,9 @@
         code.textContent = a;
         c.appendChild(code);
         var ip = hostOf(a), p = peerOf(ip), note = [];
-        if (picker.you === ip) note.push("this device");
-        if (p) note.push(p.name + (p.hub ? " (this hub)" : "") + " · " + (p.online ? "online" : "offline"));
-        else if (picker.peers.length && ip !== "0.0.0.0" && ip !== "::") note.push("not on the tailnet");
+        if (picker.you === ip) note.push(t("this device"));
+        if (p) note.push((p.hub ? t("{name} (this hub)", { name: p.name }) : p.name) + " · " + (p.online ? t("online") : t("offline")));
+        else if (picker.peers.length && ip !== "0.0.0.0" && ip !== "::") note.push(t("not on the tailnet"));
         if (note.length) {
           var s = document.createElement("small");
           s.textContent = note.join(" · ");
@@ -499,7 +515,7 @@
         }
         var x = document.createElement("button");
         x.type = "button";
-        x.title = "Remove " + a;
+        x.title = t("Remove {name}", { name: a });
         x.textContent = "×";
         x.addEventListener("click", function () {
           raw.value = split(raw.value).filter(function (y) { return y !== a; }).join(", ");
@@ -511,7 +527,7 @@
       var add = document.createElement("button");
       add.type = "button";
       add.className = "add";
-      add.textContent = "+ Add";
+      add.textContent = t("+ Add");
       add.addEventListener("click", function () { open(box, raw, kind, render); });
       chips.appendChild(add);
     }
@@ -532,9 +548,9 @@
       if (have.indexOf(value) >= 0) return;
       var b = document.createElement("button");
       b.type = "button";
-      var t = document.createElement("span");
-      t.textContent = label;
-      b.appendChild(t);
+      var head = document.createElement("span");
+      head.textContent = label;
+      b.appendChild(head);
       var s = document.createElement("small");
       s.textContent = note;
       b.appendChild(s);
@@ -544,25 +560,25 @@
     var withPort = function (ip) { return ip.indexOf(":") >= 0 ? "[" + ip + "]:7180" : ip + ":7180"; };
     if (kind === "socket") {
       picker.peers.filter(function (p) { return p.hub; }).forEach(function (p) {
-        p.ips.forEach(function (ip) { offer(withPort(ip), "this hub on the tailnet", withPort(ip)); });
+        p.ips.forEach(function (ip) { offer(withPort(ip), t("this hub on the tailnet"), withPort(ip)); });
       });
-      offer("0.0.0.0:7180", "every address of this hub", "0.0.0.0:7180");
+      offer("0.0.0.0:7180", t("every address of this hub"), "0.0.0.0:7180");
     } else {
-      if (picker.you) offer(picker.you, "the device you are on", picker.you);
+      if (picker.you) offer(picker.you, t("the device you are on"), picker.you);
       picker.peers.forEach(function (p) {
         p.ips.forEach(function (ip) {
           if (ip === picker.you) return;
-          offer(ip, p.name + (p.hub ? " (this hub)" : ""), ip + " · " + (p.os || "?") + " · " + (p.online ? "online" : "offline"));
+          offer(ip, p.hub ? t("{name} (this hub)", { name: p.name }) : p.name, ip + " · " + (p.os || "?") + " · " + (p.online ? t("online") : t("offline")));
         });
       });
     }
     function check() {
       var v = input.value.trim();
       var msg = "";
-      if (!v) msg = "Type an address, or pick one below.";
-      else if (kind === "socket" && !isSocket(v)) msg = "Use address:port, e.g. 100.80.0.6:7180 or [fd7a:115c:a1e0::6]:7180.";
-      else if (kind !== "socket" && !isIp(v)) msg = "That is not an IP address (like 100.80.0.2 or fd7a:115c:a1e0::2).";
-      else if (have.indexOf(v) >= 0) msg = "It is in the list already.";
+      if (!v) msg = t("Type an address, or pick one below.");
+      else if (kind === "socket" && !isSocket(v)) msg = t("Use address:port, e.g. 100.80.0.6:7180 or [fd7a:115c:a1e0::6]:7180.");
+      else if (kind !== "socket" && !isIp(v)) msg = t("That is not an IP address (like 100.80.0.2 or fd7a:115c:a1e0::2).");
+      else if (have.indexOf(v) >= 0) msg = t("It is in the list already.");
       err.textContent = msg;
       err.hidden = !msg;
       return !msg;
@@ -672,13 +688,15 @@ document.querySelectorAll("time[data-local]").forEach(function (t) {
       }
       // Adding a machine: its usual login.
       if (access) {
-        var usual = ["user", "read-only"].filter(function (t) { return has[t]; });
+        var usual = ["user", "read-only"].filter(function (u) { return has[u]; });
         access.innerHTML = "";
         if (!usual.length) {
           // Reached only as root, not set up: its spaces log in as root.
-          access.add(new Option("root (all it has)", "user"));
+          access.add(new Option(t("root (all it has)"), "user"));
         }
-        usual.forEach(function (t) { access.add(new Option(t, t)); });
+        usual.forEach(function (u) {
+          access.add(new Option(u === "user" ? t("user") : t("read-only"), u));
+        });
       }
       if (note) {
         var text = o.getAttribute("data-limits") || "";
@@ -707,7 +725,7 @@ document.querySelectorAll("time[data-local]").forEach(function (t) {
       // Spaces, capitals and underscores become what the rules allow.
       var v = name.value.toLowerCase().replace(/[\s_.]+/g, "-");
       if (v !== name.value) name.value = v;
-      var why = taken.indexOf(v) >= 0 ? "There is already a space named " + v + "." : "";
+      var why = taken.indexOf(v) >= 0 ? t("There is already a space named {name}.", { name: v }) : "";
       name.setCustomValidity(why);
       if (said) {
         said.textContent = why;
@@ -749,7 +767,7 @@ document.querySelectorAll("time[data-local]").forEach(function (t) {
       .then(function (r) {
         if (r.redirected && new URL(r.url).pathname === "/login") {
           window.location.assign("/login");
-          throw new Error("logged out");
+          throw new Error(t("logged out"));
         }
         return r.json();
       })
@@ -785,7 +803,7 @@ document.querySelectorAll("time[data-local]").forEach(function (t) {
       .then(function (r) {
         if (r.redirected && new URL(r.url).pathname === "/login") {
           window.location.assign("/login");
-          throw new Error("logged out");
+          throw new Error(t("logged out"));
         }
         return r.json();
       })
@@ -831,7 +849,7 @@ document.querySelectorAll("time[data-local]").forEach(function (t) {
   if (older) {
     older.addEventListener("click", function () {
       older.disabled = true;
-      older.textContent = "Loading…";
+      older.textContent = t("Loading…");
       fetch(feedUrl + "?before=" + encodeURIComponent(older.getAttribute("data-start")), { credentials: "same-origin" })
         .then(function (r) { return r.json(); })
         .then(function (j) {
@@ -842,14 +860,14 @@ document.querySelectorAll("time[data-local]").forEach(function (t) {
           if (j.cut) {
             older.setAttribute("data-start", j.start);
             older.disabled = false;
-            older.textContent = "Load earlier messages";
+            older.textContent = t("Load earlier messages");
           } else {
             older.parentNode.remove();
           }
         })
         .catch(function (err) {
           older.disabled = false;
-          older.textContent = "Load earlier messages (" + err.message + ")";
+          older.textContent = t("Load earlier messages ({error})", { error: err.message });
         });
     });
   }
@@ -876,15 +894,15 @@ document.querySelectorAll("time[data-local]").forEach(function (t) {
   var pending = 0;
 
   var send = function () {
-    var t = text.value.trim();
+    var msg = text.value.trim();
     var refs = files.filter(function (f) { return f.path; })
       .map(function (f) { return "@" + f.path; });
-    if (!t && !refs.length) return;
-    if (pending) { showError("A file is still being added."); return; }
-    if (refs.length) t = (t ? t + "\n\n" : "") + refs.join(" ");
+    if (!msg && !refs.length) return;
+    if (pending) { showError(t("A file is still being added.")); return; }
+    if (refs.length) msg = (msg ? msg + "\n\n" : "") + refs.join(" ");
     var button = form.querySelector(".send");
     button.disabled = true;
-    post("send", { text: t })
+    post("send", { text: msg })
       .then(function () {
         text.value = "";
         files = [];
@@ -989,7 +1007,7 @@ document.querySelectorAll("time[data-local]").forEach(function (t) {
     var f = { name: blob.name || "pasted.png", path: null, preview: null, error: null };
     files.push(f);
     if (blob.size > 10 * 1024 * 1024) {
-      f.error = "over 10 MB";
+      f.error = t("over 10 MB");
       drawFiles();
       return;
     }
@@ -1004,7 +1022,7 @@ document.querySelectorAll("time[data-local]").forEach(function (t) {
         .catch(function (err) { f.error = err.message; })
         .then(function () { pending -= 1; drawFiles(); });
     };
-    r.onerror = function () { pending -= 1; f.error = "could not be read"; drawFiles(); };
+    r.onerror = function () { pending -= 1; f.error = t("could not be read"); drawFiles(); };
     r.readAsDataURL(blob);
   };
   file.addEventListener("change", function () {
@@ -1149,7 +1167,7 @@ document.querySelectorAll("time[data-local]").forEach(function (t) {
   var json = function (r) {
     if (r.redirected && new URL(r.url).pathname === "/login") {
       window.location.assign("/login");
-      throw new Error("logged out");
+      throw new Error(t("logged out"));
     }
     return r.json();
   };
@@ -1311,7 +1329,7 @@ document.querySelectorAll("time[data-local]").forEach(function (t) {
     var f = { name: blob.name || "pasted.png", path: null, preview: null, error: null };
     files.push(f);
     if (blob.size > 10 * 1024 * 1024) {
-      f.error = "over 10 MB";
+      f.error = t("over 10 MB");
       drawFiles();
       return;
     }
@@ -1326,7 +1344,7 @@ document.querySelectorAll("time[data-local]").forEach(function (t) {
         .catch(function (err) { f.error = err.message; })
         .then(function () { pending -= 1; drawFiles(); });
     };
-    r.onerror = function () { pending -= 1; f.error = "could not be read"; drawFiles(); };
+    r.onerror = function () { pending -= 1; f.error = t("could not be read"); drawFiles(); };
     r.readAsDataURL(blob);
   };
   if (attach && fileInput && attached) {
@@ -1362,7 +1380,7 @@ document.querySelectorAll("time[data-local]").forEach(function (t) {
   var send = function () {
     var ready = files.filter(function (f) { return f.path; });
     if (!text.value.trim() && !ready.length) return;
-    if (pending) { showError("A file is still being added."); return; }
+    if (pending) { showError(t("A file is still being added.")); return; }
     var fields = {
       text: text.value,
       files: ready.map(function (f) { return f.path; }).join("\n")
@@ -1412,11 +1430,11 @@ document.querySelectorAll("time[data-local]").forEach(function (t) {
       var file = input.files && input.files[0];
       if (!file) return;
       if (file.size > 12 * 1024 * 1024) {
-        status.textContent = "Over 12 MB: import it with sudo thorn chat import on the hub.";
+        status.textContent = t("Over 12 MB: import it with sudo thorn chat import on the hub.");
         return;
       }
       button.disabled = true;
-      status.textContent = "Importing…";
+      status.textContent = t("Importing…");
       var r = new FileReader();
       r.onload = function () {
         var body = new URLSearchParams();
@@ -1428,11 +1446,11 @@ document.querySelectorAll("time[data-local]").forEach(function (t) {
           .then(function (x) { return x.json(); })
           .then(function (j) {
             if (j.error) throw new Error(j.error);
-            window.location.assign(j.data + "?ok=" + encodeURIComponent("imported"));
+            window.location.assign(j.data + "?ok=" + encodeURIComponent(j.ok || t("imported")));
           })
           .catch(function (err) { status.textContent = err.message; button.disabled = false; });
       };
-      r.onerror = function () { status.textContent = "the file could not be read"; button.disabled = false; };
+      r.onerror = function () { status.textContent = t("the file could not be read"); button.disabled = false; };
       r.readAsDataURL(file);
     });
   });

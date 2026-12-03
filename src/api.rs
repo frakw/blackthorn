@@ -523,6 +523,11 @@ pub enum Op {
         new: String,
         code: String,
     },
+    /// The logged-in account's language for the web UI ("auto": the hub's
+    /// default, else the browser's).
+    LangSet {
+        lang: String,
+    },
     NotifyShow,
     NotifySet {
         url: String,
@@ -975,6 +980,7 @@ fn dispatch(req: Request, server: &Mutex<Server>) -> Out {
             let r = ctx::read_only().and_then(|(cfg, _)| {
                 Ok(serde_json::json!({
                     "listen": cfg.web.listen,
+                    "lang": cfg.web.language,
                     "hub": sys::hostname(),
                     "tls": crate::tls::material(&cfg)?,
                 }))
@@ -1114,6 +1120,7 @@ fn need(op: &Op) -> Need {
         | Op::AccountTotpBegin { .. }
         | Op::AccountTotpFinish { .. }
         | Op::AccountRename { .. }
+        | Op::LangSet { .. }
         | Op::PasskeyBegin { .. }
         | Op::PasskeyLogin { .. }
         | Op::PasskeyAdd { .. }
@@ -1864,6 +1871,8 @@ fn run_op(
             json(serde_json::json!({
                 "user": user, "csrf": csrf, "passkey": passkey, "session": session, "chat": chat,
                 "admin": admin,
+                "lang": crate::i18n::account_lang(user),
+                "lang_default": ctx::read_only().map(|(c, _)| c.web.language).unwrap_or_default(),
             }))
         }
         Op::Overview => {
@@ -2093,6 +2102,10 @@ fn run_op(
                 s.pending_totp.insert(new.clone(), p);
             }
             json(new)
+        }
+        Op::LangSet { lang } => {
+            crate::i18n::set_account_lang(user, &lang, None)?;
+            json(lang)
         }
         Op::NotifyShow => json(crate::notify::view()),
         Op::NotifySet { url, token, .. } => {
@@ -2553,6 +2566,7 @@ pub fn all_op_names() -> Vec<String> {
             new: s(),
             code: s(),
         },
+        Op::LangSet { lang: s() },
         Op::NotifyShow,
         Op::NotifySet {
             url: s(),
@@ -2777,6 +2791,7 @@ pub fn all_op_names() -> Vec<String> {
             | Op::ChatOpen { .. }
             | Op::HostRename { .. }
             | Op::AccountRename { .. }
+            | Op::LangSet { .. }
             | Op::NotifyShow
             | Op::NotifySet { .. }
             | Op::NotifyTest

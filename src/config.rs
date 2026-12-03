@@ -93,6 +93,14 @@ pub struct Web {
     /// A web login also ends after `idle_minutes` without use.
     pub idle_logout: bool,
     pub idle_minutes: u32,
+    /// The pages' language for the login page and for accounts that chose
+    /// none: "auto" (each browser's own) or a code of i18n::LANGS.
+    #[serde(skip_serializing_if = "is_auto")]
+    pub language: String,
+}
+
+fn is_auto(s: &str) -> bool {
+    s == crate::i18n::AUTO
 }
 
 impl Default for Web {
@@ -106,6 +114,7 @@ impl Default for Web {
             session_hours: 24,
             idle_logout: true,
             idle_minutes: 30,
+            language: crate::i18n::AUTO.to_string(),
         }
     }
 }

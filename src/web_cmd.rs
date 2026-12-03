@@ -341,6 +341,8 @@ pub fn rename_account(old: &str, new: &str) -> Result<()> {
         .with_context(|| format!("no account named {old}"))?;
     users.users.insert(new.to_string(), u);
     users.save(users_path())?;
+    // Its language goes with it (losing it only shows another language).
+    let _ = crate::i18n::set_account_lang(old, "", Some(new));
     crate::ops::rename_in_shares(old, new)
 }
 

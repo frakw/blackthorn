@@ -3930,42 +3930,67 @@ pub fn ssh_client() -> Option<IpAddr> {
 pub const SETTINGS: &[(&str, &str)] = &[
     (
         "inbound.admin_from",
-        "Your devices: only these addresses may connect to the hub's SSH and web UI. \
-         Empty: anything that can reach the hub may try.",
+        crate::i18n::nt(
+            "Your devices: only these addresses may connect to the hub's SSH and web UI. \
+             Empty: anything that can reach the hub may try.",
+        ),
     ),
     (
         "never_manage",
-        "Machines blackthorn must never manage, such as your tailnet's control server. \
-         Their connections to the hub are dropped.",
+        crate::i18n::nt(
+            "Machines blackthorn must never manage, such as your tailnet's control server. \
+             Their connections to the hub are dropped.",
+        ),
     ),
     (
         "inbound.deny_from",
-        "More addresses whose connections to the hub are always dropped.",
+        crate::i18n::nt(
+            "More addresses whose connections to the hub are always dropped.",
+        ),
     ),
     (
         "web.listen",
-        "Where the web UI listens, as address:port, e.g. the hub's tailnet address :7180.",
+        crate::i18n::nt(
+            "Where the web UI listens, as address:port, e.g. the hub's tailnet address :7180.",
+        ),
     ),
     (
         "web.session_hours",
-        "How long a web login lasts, in hours (1 to 720), and a browser's unlock to type into chats.",
+        crate::i18n::nt(
+            "How long a web login lasts, in hours (1 to 720), and a browser's unlock to type into chats.",
+        ),
     ),
     (
         "web.idle_logout",
-        "Log out of the web UI after a while without use (true or false).",
+        crate::i18n::nt(
+            "Log out of the web UI after a while without use (true or false).",
+        ),
     ),
     (
         "web.idle_minutes",
-        "How long without use, with web.idle_logout, in minutes (1 to 1440).",
+        crate::i18n::nt(
+            "How long without use, with web.idle_logout, in minutes (1 to 1440).",
+        ),
     ),
     (
         "ssh_from",
-        "The hub's own addresses for from=\"...\" in key lines. Empty: found for each machine.",
+        crate::i18n::nt(
+            "The hub's own addresses for from=\"...\" in key lines. Empty: found for each machine.",
+        ),
     ),
     (
         "egress.https_anywhere",
-        "Spaces may open HTTPS to the internet (true or false): any public address, never a \
-         private, tailnet or link-local one. Claude Code needs it.",
+        crate::i18n::nt(
+            "Spaces may open HTTPS to the internet (true or false): any public address, never a \
+             private, tailnet or link-local one. Claude Code needs it.",
+        ),
+    ),
+    (
+        "web.language",
+        crate::i18n::nt(
+            "The web UI's language for the login page and for accounts that chose none: auto \
+             (each browser's own), or en, zh-TW, zh-CN, ja, ko, es, fr, de.",
+        ),
     ),
 ];
 
@@ -4004,6 +4029,7 @@ fn setting_value(cfg: &Config, key: &str) -> String {
         "web.session_hours" => cfg.web.session_hours.to_string(),
         "web.idle_logout" => cfg.web.idle_logout.to_string(),
         "web.idle_minutes" => cfg.web.idle_minutes.to_string(),
+        "web.language" => cfg.web.language.clone(),
         "ssh_from" => list(&cfg.ssh_from),
         "egress.https_anywhere" => cfg.egress.https_anywhere.to_string(),
         _ => String::new(),
@@ -4080,6 +4106,19 @@ pub fn config_set(
             "web.listen" => {
                 cfg.web.listen = parse_list::<SocketAddr>(key, value)?;
                 doc["web"]["listen"] = toml_list(&cfg.web.listen);
+            }
+            "web.language" => {
+                let v = value.trim();
+                cfg.web.language = if v.is_empty() || v.eq_ignore_ascii_case(crate::i18n::AUTO) {
+                    crate::i18n::AUTO.to_string()
+                } else {
+                    crate::i18n::known(v)
+                        .with_context(|| {
+                            format!("{key} is auto or one of en, zh-TW, zh-CN, ja, ko, es, fr, de")
+                        })?
+                        .to_string()
+                };
+                doc["web"]["language"] = toml_edit::value(cfg.web.language.as_str());
             }
             "web.idle_logout" => {
                 cfg.web.idle_logout = parse_bool(key, value)?;

@@ -225,6 +225,12 @@ The web UI is the everyday way to run blackthorn, on a laptop or a phone:
 - **Account**: rename it, change your password, or move to a new
   authenticator app; see where it is logged in (browser, system, address,
   last used) and end any of those logins.
+- **Language**: the pages come in English, 繁體中文, 简体中文, 日本語,
+  한국어, Español, Français and Deutsch. Each account picks its own on its
+  Account page (it follows it to every device and the apps); one that picks
+  *Automatic* gets the hub's default (`web.language`, set on the Settings
+  page; it is also the login page's), else its browser's language. Chats,
+  terminals, code and what the agents write stay as they are.
 
 The command line can do everything it can, for when it is down.
 
@@ -937,6 +943,17 @@ and an "admin laptop", and checks isolation between spaces, the inbound
 firewall, the web UI (login, CSRF, step-up codes, Claude sign-in), spaces on several machines,
 blocks, renames, SSH two-factor with its automatic undo, reboots and
 removal, using a fake `claude`.
+
+### Translating
+
+The web UI's text is marked in the source: `t("Activity")`,
+`tr!("Moved {chat} to {space}.", chat = id, space = name)` in Rust,
+`t("Copied")` in `src/assets/app.js`. Each language is one file,
+`src/i18n/<lang>.toml`, of `"English" = "translation"` lines;
+`tests/i18n/missing.py <lang>` prints what a language lacks, ready to fill
+in. `cargo test` fails if any language misses a message or changes its
+`{parts}` or tags, so every page is translated whole. See
+[src/i18n/README.md](src/i18n/README.md).
 
 ## License
 
