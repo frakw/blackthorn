@@ -1,6 +1,6 @@
 [package]
 name = "blackthorn-app"
-version = "0.27.0"
+version = "0.28.0"
 description = "blackthorn on your desktop and phone: the hub's web UI in an app"
 edition = "2021"
 license = "MIT"
