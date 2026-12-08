@@ -787,7 +787,7 @@ pub fn run(name: &str, h: &Host, script: &str) -> Result<Vec<String>> {
 /// The key line for one of blackthorn's keys on a machine: limited to the
 /// hub's addresses, restricted, with the logger.
 fn logged_line(cfg: &crate::config::Config, h: &Host, public: &str) -> String {
-    keys::logged_key_line(public, &crate::ops::hub_addresses(cfg, h.address))
+    keys::logged_key_line(public, &crate::ops::from_for(cfg, h))
 }
 
 /// What setting a machine up did.
@@ -828,7 +828,7 @@ fn script_for(
         .nth(1)
         .context("the management public key has no key part")?
         .to_string();
-    let from = crate::ops::hub_addresses(cfg, h.address);
+    let from = crate::ops::from_for(cfg, h);
     setup_script(&SetupInput {
         admin_user: &h.user,
         admin_key: &admin_key,

@@ -273,6 +273,9 @@ pub fn space_principals(
     };
     let mut names = Vec::new();
     let mut from = Vec::new();
+    // A machine without the address limit takes the certificate from
+    // anywhere; one list for all would shut it out.
+    let mut open = false;
     for l in state.logins(space, now) {
         if !uses_cert(l.h, &s.key) {
             continue;
@@ -283,12 +286,16 @@ pub fn space_principals(
         } else {
             user_principal(&s.key, &m.key_id)
         });
-        from.extend(crate::ops::hub_addresses(cfg, l.h.address));
+        open |= l.h.open_from;
+        from.extend(crate::ops::from_for(cfg, l.h));
     }
     names.sort();
     names.dedup();
     from.sort();
     from.dedup();
+    if open {
+        from.clear();
+    }
     (names, from)
 }
 
@@ -412,7 +419,7 @@ fn manage_cert_with(
     let meta = PathBuf::from(format!("{}.meta", to.display()));
     let now = crate::state::now();
     let _l = lock()?;
-    let from = crate::ops::hub_addresses(cfg, h.address);
+    let from = crate::ops::from_for(cfg, h);
     let window = crate::clock::window(crate::clock::offset(name));
     let fresh_for_hub = ca == Path::new(HUB_CA);
     if fresh_for_hub && to.exists() {
@@ -463,7 +470,7 @@ pub fn wide_manage_cert(name: &str, h: &Host) -> Result<PathBuf> {
         secs: 60,
         early: crate::clock::MAX_FIX as u64,
         late: crate::clock::MAX_FIX as u64,
-        from: &crate::ops::hub_addresses(&cfg, h.address),
+        from: &crate::ops::from_for(&cfg, h),
     })?;
     Ok(to)
 }
@@ -793,7 +800,7 @@ pub fn drop_key(name: &str) -> Result<()> {
         secs: 120,
         early: 0,
         late: 0,
-        from: &crate::ops::hub_addresses(&cfg, h.address),
+        from: &crate::ops::from_for(&cfg, &h),
     });
     drop(_l);
     let cleanup = || {

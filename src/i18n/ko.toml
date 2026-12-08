@@ -811,3 +811,17 @@
 "Over 12 MB: import it with sudo thorn chat import on the hub." = "12 MB 초과: hub에서 sudo thorn chat import로 가져오세요."
 "Importing…" = "가져오는 중…"
 "the file could not be read" = "파일을 읽을 수 없습니다"
+
+# The address limit of a machine's key lines (src/web.rs)
+"Its key lines work from anywhere: the hub reaches it through NAT." = "키 줄을 어디서나 쓸 수 있습니다: hub가 NAT를 거쳐 접속합니다."
+"no address limit" = "주소 제한 없음"
+"This line has no address limit: it works from anywhere. {machine} is on the internet and the hub reaches it through NAT, so it never sees the hub's own address. Allow SSH to it only from your own address at its firewall, or put it on your tailnet and move it to its tailnet address." = "이 줄에는 주소 제한이 없어 어디서나 쓸 수 있습니다. {machine}은(는) 인터넷에 있고 hub가 NAT를 거쳐 접속하므로 hub 자체 주소를 볼 수 없습니다. 그 방화벽에서 내 주소만 SSH를 허용하거나, tailnet에 넣고 tailnet 주소로 옮기세요."
+"The line works only from the hub's own address (<code>from=</code>). A machine on the internet that the hub reaches through NAT sees another one: put it on your tailnet, or turn the limit off for it." = "이 줄은 hub 자체 주소에서만 쓸 수 있습니다(<code>from=</code>). hub가 NAT를 거쳐 접속하는 인터넷의 머신은 다른 주소를 봅니다: tailnet에 넣거나, 그 머신의 제한을 끄세요."
+"Limit to the hub's address…" = "hub 주소로 제한…"
+"Limit {machine}'s key lines to the hub's address" = "{machine}의 키 줄을 hub 주소로 제한"
+"Only where the machine sees the hub's own address (on your LAN or tailnet), or <code>ssh_from</code> says which one it sees; else blackthorn can no longer log in. Replace the key line on it afterwards." = "머신이 hub 자체 주소를 볼 수 있을 때(LAN이나 tailnet)나 <code>ssh_from</code>에 그 주소를 지정했을 때만 쓰세요. 아니면 blackthorn이 더 이상 로그인할 수 없습니다. 그 뒤 머신의 키 줄을 바꾸세요."
+"Limit" = "제한"
+"Remove the address limit…" = "주소 제한 없애기…"
+"Key lines for {machine} without an address limit" = "{machine}의 키 줄을 주소 제한 없이"
+"Its key lines then work from anywhere: a space's agent that copied its key out could log in from elsewhere, past the hub's blocks. Allow SSH to the machine only from your own address at its firewall, if you can (on DigitalOcean, a Cloud Firewall). Replace the key line on it afterwards." = "그러면 키 줄을 어디서나 쓸 수 있습니다: 스페이스의 에이전트가 자기 키를 빼돌리면 hub의 차단을 피해 다른 곳에서 로그인할 수 있습니다. 가능하면 머신의 방화벽에서 내 주소만 SSH를 허용하세요(DigitalOcean이라면 Cloud Firewall). 그 뒤 머신의 키 줄을 바꾸세요."
+"Remove the limit" = "제한 없애기"

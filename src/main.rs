@@ -846,6 +846,16 @@ enum HostCmd {
     /// alone logs in, then remove blackthorn's key line from it, so no
     /// long-lived key of the hub opens it.
     DropKey { name: String },
+    /// Whether the key lines for a machine only work from the hub's
+    /// addresses (from="...", on by default). Off for a machine on the
+    /// internet that the hub reaches through NAT (it is off by itself for
+    /// one added at a public address then), when you would rather not put
+    /// it on your tailnet: the key works from anywhere.
+    Limit {
+        name: String,
+        #[arg(value_parser = ["on", "off"])]
+        state: String,
+    },
     /// Check that blackthorn can log in, and learn the machine's OS.
     Check { name: String },
     /// Set a Linux machine up for logins of each space's own: bt-<id>, an
@@ -1385,6 +1395,11 @@ fn run(cli: Cli) -> Result<()> {
                 println!("{name} now takes only certificates from blackthorn's management login");
                 Ok(())
             }
+            HostCmd::Limit { name, state } => {
+                sys::require_root()?;
+                println!("{}", ops::host_open_from(&name, state == "off")?);
+                host_cmd::pubkey(&name)
+            }
             HostCmd::Check { name } => host_cmd::check(&name),
             HostCmd::Rescan { name, yes } => host_cmd::rescan(&name, yes),
             HostCmd::Setup {
@@ -1597,6 +1612,7 @@ mod tests {
             ("secret_rm", &["secret", "rm"]),
             ("ca_recovery", &["ca", "recovery"]),
             ("host_drop_key", &["host", "drop-key"]),
+            ("host_open_from", &["host", "limit"]),
             ("claude_show", &["claude", "status"]),
             ("claude_install", &["claude", "install"]),
             ("antigravity_show", &["antigravity", "status"]),

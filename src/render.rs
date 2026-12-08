@@ -488,6 +488,7 @@ mod tests {
                 ca: false,
                 ca_problem: None,
                 key_dropped: false,
+                open_from: false,
             },
         );
         st.hosts.insert(
@@ -509,6 +510,7 @@ mod tests {
                 ca: false,
                 ca_problem: None,
                 key_dropped: false,
+                open_from: false,
             },
         );
         st.hosts.insert(
@@ -534,6 +536,7 @@ mod tests {
                 ca: false,
                 ca_problem: None,
                 key_dropped: false,
+                open_from: false,
             },
         );
         for (n, h) in [

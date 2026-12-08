@@ -811,3 +811,17 @@
 "Over 12 MB: import it with sudo thorn chat import on the hub." = "Más de 12 MB: impórtalo con sudo thorn chat import en el hub."
 "Importing…" = "Importando…"
 "the file could not be read" = "no se pudo leer el archivo"
+
+# The address limit of a machine's key lines (src/web.rs)
+"Its key lines work from anywhere: the hub reaches it through NAT." = "Sus líneas de clave sirven desde cualquier sitio: el hub llega a ella a través de NAT."
+"no address limit" = "sin límite de dirección"
+"This line has no address limit: it works from anywhere. {machine} is on the internet and the hub reaches it through NAT, so it never sees the hub's own address. Allow SSH to it only from your own address at its firewall, or put it on your tailnet and move it to its tailnet address." = "Esta línea no tiene límite de dirección: sirve desde cualquier sitio. {machine} está en internet y el hub llega a ella a través de NAT, así que nunca ve la dirección propia del hub. Permite SSH hacia ella solo desde tu dirección en su cortafuegos, o métela en tu tailnet y muévela a su dirección de tailnet."
+"The line works only from the hub's own address (<code>from=</code>). A machine on the internet that the hub reaches through NAT sees another one: put it on your tailnet, or turn the limit off for it." = "La línea solo sirve desde la dirección propia del hub (<code>from=</code>). Una máquina en internet a la que el hub llega a través de NAT ve otra: métela en tu tailnet, o quita el límite para ella."
+"Limit to the hub's address…" = "Limitar a la dirección del hub…"
+"Limit {machine}'s key lines to the hub's address" = "Limitar las líneas de clave de {machine} a la dirección del hub"
+"Only where the machine sees the hub's own address (on your LAN or tailnet), or <code>ssh_from</code> says which one it sees; else blackthorn can no longer log in. Replace the key line on it afterwards." = "Solo donde la máquina ve la dirección propia del hub (en tu LAN o tailnet), o <code>ssh_from</code> dice cuál ve; si no, blackthorn ya no puede entrar. Después reemplaza la línea de clave en ella."
+"Limit" = "Limitar"
+"Remove the address limit…" = "Quitar el límite de dirección…"
+"Key lines for {machine} without an address limit" = "Líneas de clave de {machine} sin límite de dirección"
+"Its key lines then work from anywhere: a space's agent that copied its key out could log in from elsewhere, past the hub's blocks. Allow SSH to the machine only from your own address at its firewall, if you can (on DigitalOcean, a Cloud Firewall). Replace the key line on it afterwards." = "Sus líneas de clave servirán desde cualquier sitio: el agente de un espacio que sacara su clave podría entrar desde otro lugar, saltándose los bloqueos del hub. Si puedes, permite SSH a la máquina solo desde tu dirección en su cortafuegos (en DigitalOcean, un Cloud Firewall). Después reemplaza la línea de clave en ella."
+"Remove the limit" = "Quitar el límite"

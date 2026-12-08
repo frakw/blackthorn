@@ -363,6 +363,13 @@ pub enum Op {
         name: String,
         code: String,
     },
+    /// Turns the from="..." limit of a machine's key lines off (`open`) or
+    /// on again.
+    HostOpenFrom {
+        name: String,
+        open: bool,
+        code: String,
+    },
     /// The Antigravity CLI on the hub: its version, an install running.
     AntigravityShow,
     /// Installs or updates the Antigravity CLI on the hub.
@@ -682,6 +689,7 @@ impl Op {
             | Op::CodexPair { code, .. }
             | Op::CaRecovery { code, .. }
             | Op::HostDropKey { code, .. }
+            | Op::HostOpenFrom { code, .. }
             | Op::SecretSet { code, .. }
             | Op::SecretRm { code, .. }
             | Op::AccountPassword { code, .. }
@@ -1161,6 +1169,7 @@ fn need(op: &Op) -> Need {
         | Op::CaShow
         | Op::CaRecovery { .. }
         | Op::HostDropKey { .. }
+        | Op::HostOpenFrom { .. }
         | Op::SecretAll => Need::Admin,
         Op::SecretList { name } => one(name, View),
         Op::SecretSet { name, .. } | Op::SecretRm { name, .. } => one(name, Manage),
@@ -2006,6 +2015,7 @@ fn run_op(
         Op::SecretRm { name, secret, .. } => json(crate::secrets::remove(&name, &secret, user)?),
         Op::CaRecovery { replace, .. } => json(crate::ca::make_recovery(replace)?),
         Op::HostDropKey { name, .. } => json(crate::ca::drop_key(&name)?),
+        Op::HostOpenFrom { name, open, .. } => json(ops::host_open_from(&name, open)?),
         Op::CodexInstall { .. } => json(ops::codex_install()?),
         Op::ClaudeInstall { .. } => json(ops::claude_install()?),
         Op::AntigravityInstall { .. } => json(ops::antigravity_install()?),
@@ -2639,6 +2649,11 @@ pub fn all_op_names() -> Vec<String> {
             name: s(),
             code: s(),
         },
+        Op::HostOpenFrom {
+            name: s(),
+            open: false,
+            code: s(),
+        },
         Op::CodexChats { name: s() },
         Op::CodexFeed {
             name: s(),
@@ -2764,6 +2779,7 @@ pub fn all_op_names() -> Vec<String> {
             | Op::CaShow
             | Op::CaRecovery { .. }
             | Op::HostDropKey { .. }
+            | Op::HostOpenFrom { .. }
             | Op::SecretList { .. }
             | Op::SecretAll
             | Op::SecretSet { .. }

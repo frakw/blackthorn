@@ -811,3 +811,17 @@
 "Over 12 MB: import it with sudo thorn chat import on the hub." = "12 MB を超えています：hub で sudo thorn chat import を使ってインポートしてください。"
 "Importing…" = "インポート中…"
 "the file could not be read" = "ファイルを読み込めませんでした"
+
+# The address limit of a machine's key lines (src/web.rs)
+"Its key lines work from anywhere: the hub reaches it through NAT." = "鍵の行はどこからでも使えます：hub は NAT 越しに接続しています。"
+"no address limit" = "アドレス制限なし"
+"This line has no address limit: it works from anywhere. {machine} is on the internet and the hub reaches it through NAT, so it never sees the hub's own address. Allow SSH to it only from your own address at its firewall, or put it on your tailnet and move it to its tailnet address." = "この行にはアドレス制限がなく、どこからでも使えます。{machine} はインターネット上にあり、hub は NAT 越しに接続するため、hub 自身のアドレスは見えません。そのファイアウォールで SSH を自分のアドレスからだけに許可するか、tailnet に参加させて tailnet のアドレスに移してください。"
+"The line works only from the hub's own address (<code>from=</code>). A machine on the internet that the hub reaches through NAT sees another one: put it on your tailnet, or turn the limit off for it." = "この行は hub 自身のアドレスからだけ使えます（<code>from=</code>）。hub が NAT 越しに接続するインターネット上のマシンには別のアドレスが見えます：tailnet に参加させるか、そのマシンの制限をオフにしてください。"
+"Limit to the hub's address…" = "hub のアドレスに制限…"
+"Limit {machine}'s key lines to the hub's address" = "{machine} の鍵の行を hub のアドレスに制限"
+"Only where the machine sees the hub's own address (on your LAN or tailnet), or <code>ssh_from</code> says which one it sees; else blackthorn can no longer log in. Replace the key line on it afterwards." = "マシンに hub 自身のアドレスが見える場合（LAN や tailnet 上）か、<code>ssh_from</code> でそのアドレスを指定した場合だけにしてください。そうでないと blackthorn はログインできなくなります。その後、マシン上の鍵の行を置き換えてください。"
+"Limit" = "制限する"
+"Remove the address limit…" = "アドレス制限を外す…"
+"Key lines for {machine} without an address limit" = "{machine} の鍵の行をアドレス制限なしにする"
+"Its key lines then work from anywhere: a space's agent that copied its key out could log in from elsewhere, past the hub's blocks. Allow SSH to the machine only from your own address at its firewall, if you can (on DigitalOcean, a Cloud Firewall). Replace the key line on it afterwards." = "鍵の行がどこからでも使えるようになります：スペースのエージェントが自分の鍵を持ち出せば、hub のブロックを越えて別の場所からログインできます。できれば、マシンのファイアウォールで SSH を自分のアドレスからだけに許可してください（DigitalOcean なら Cloud Firewall）。その後、マシン上の鍵の行を置き換えてください。"
+"Remove the limit" = "制限を外す"

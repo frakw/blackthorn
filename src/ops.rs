@@ -230,6 +230,9 @@ pub struct HostView {
     pub ca_problem: Option<String>,
     #[serde(default)]
     pub key_dropped: bool,
+    /// Its key lines have no from="..." limit (Host::open_from).
+    #[serde(default)]
+    pub open_from: bool,
     /// Its clock is off: what to do about it.
     #[serde(default)]
     pub clock: Option<String>,
@@ -439,6 +442,7 @@ pub fn overview(with_version: bool) -> Result<Overview> {
             ca: h.ca,
             ca_problem: h.ca_problem.clone(),
             key_dropped: h.key_dropped,
+            open_from: h.open_from,
             clock: crate::clock::problem(crate::clock::offset_in(&clocks, name, t)),
             ask: h.can_ask(),
             limits: h.limits(name),
@@ -3650,6 +3654,7 @@ pub fn host_add(
             ca: false,
             ca_problem: None,
             key_dropped: false,
+            open_from: behind_nat(&ctx.cfg, address),
         },
     );
     ctx.commit()?;
@@ -3688,19 +3693,100 @@ pub fn host_move(
              move it anyway (--new-keys; on the web, the box saying so)"
         );
     }
+    let open = behind_nat(&ctx.cfg, address);
     let h = ctx.state.hosts.get_mut(name).expect("exists");
+    if h.open_from != open && h.setup.is_some() {
+        // Its logins there get the new lines.
+        h.setup_version = 0;
+    }
     h.address = address;
     h.port = port;
     h.user = user;
     h.host_keys = host_keys;
+    h.open_from = open;
     ctx.commit()?;
     authorized_keys_line(&ctx.cfg, &ctx.state, name)
 }
 
 /// The authorized_keys line for a host, limited to the hub's addresses.
 pub fn authorized_keys_line(cfg: &Config, state: &State, name: &str) -> Result<String> {
-    let from = hub_addresses(cfg, state.host(name)?.address);
+    let from = from_for(cfg, state.host(name)?);
     keys::authorized_keys_line(name, &from)
+}
+
+/// The addresses the key lines and certificates for a machine are limited
+/// to: none for one that has the limit off (Host::open_from).
+pub(crate) fn from_for(cfg: &Config, h: &Host) -> Vec<IpAddr> {
+    if h.open_from {
+        Vec::new()
+    } else {
+        hub_addresses(cfg, h.address)
+    }
+}
+
+/// The hub reaches a machine on the internet through NAT: the machine is
+/// at a public address, and the hub's own address on the way there is a
+/// private one, which the machine never sees (it sees the router's). Unless
+/// ssh_from says which addresses those are.
+pub(crate) fn behind_nat(cfg: &Config, target: IpAddr) -> bool {
+    cfg.ssh_from.is_empty()
+        && is_public(&target)
+        && hub_addresses(cfg, target).iter().all(|a| !is_public(a))
+}
+
+/// An address on the internet: not private, tailnet, loopback, link-local
+/// or otherwise special.
+pub(crate) fn is_public(ip: &IpAddr) -> bool {
+    if crate::map::is_tailnet(ip)
+        || crate::map::is_lan(ip)
+        || ip.is_loopback()
+        || ip.is_unspecified()
+    {
+        return false;
+    }
+    match ip {
+        IpAddr::V4(v) => {
+            !(v.is_link_local() || v.is_broadcast() || v.is_documentation() || v.octets()[0] == 0)
+        }
+        IpAddr::V6(v) => (v.segments()[0] & 0xe000) == 0x2000,
+    }
+}
+
+/// Turns the from="..." limit on a machine's key lines on or off. On a
+/// set-up machine its logins are set up again, with the new lines.
+pub fn host_open_from(name: &str, open: bool) -> Result<String> {
+    let mut ctx = Ctx::open()?;
+    let h = ctx
+        .state
+        .hosts
+        .get_mut(name)
+        .with_context(|| format!("no machine named {name}"))?;
+    if h.open_from == open {
+        return Ok(if open {
+            format!("{name}'s key lines already have no address limit")
+        } else {
+            format!("{name}'s key lines are already limited to the hub's addresses")
+        });
+    }
+    h.open_from = open;
+    let set_up = h.setup.is_some();
+    if set_up {
+        h.setup_version = 0;
+    }
+    ctx.commit()?;
+    Ok(format!(
+        "{}; replace blackthorn's key line on {name} with the one shown now{}",
+        if open {
+            format!("{name}'s key lines no longer have an address limit")
+        } else {
+            format!("{name}'s key lines are limited to the hub's addresses again")
+        },
+        if set_up {
+            ", and its spaces' logins there are set up again within a minute"
+        } else {
+            ""
+        }
+    ))
 }
 
 /// The addresses a machine sees the hub's connections come from: ssh_from
@@ -4250,6 +4336,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn public_addresses() {
+        let p = |a: &str| is_public(&a.parse().unwrap());
+        assert!(p("142.93.86.50"));
+        assert!(p("2604:a880:400:d0::1"));
+        assert!(!p("192.168.10.106"));
+        assert!(!p("10.0.0.5"));
+        assert!(!p("100.80.0.6"));
+        assert!(!p("fd7a:115c:a1e0::6"));
+        assert!(!p("127.0.0.1"));
+        assert!(!p("169.254.1.1"));
+        assert!(!p("fe80::1"));
+    }
+
+    #[test]
     fn networks_of_the_hub() {
         assert_eq!(
             control_name(r#"{"ControlURL":"https://headscale.example.com:443/"}"#).as_deref(),
@@ -4302,6 +4402,7 @@ mod tests {
                 ca: false,
                 ca_problem: None,
                 key_dropped: false,
+                open_from: false,
             },
         );
         let local = [ip("127.0.0.1"), ip("100.64.0.10")];

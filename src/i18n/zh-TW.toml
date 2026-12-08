@@ -811,3 +811,17 @@
 "Over 12 MB: import it with sudo thorn chat import on the hub." = "超過 12 MB：請在 hub 上用 sudo thorn chat import 匯入。"
 "Importing…" = "匯入中…"
 "the file could not be read" = "無法讀取檔案"
+
+# The address limit of a machine's key lines (src/web.rs)
+"Its key lines work from anywhere: the hub reaches it through NAT." = "它的金鑰行可以從任何地方使用：hub 是經過 NAT 連到它的。"
+"no address limit" = "沒有位址限制"
+"This line has no address limit: it works from anywhere. {machine} is on the internet and the hub reaches it through NAT, so it never sees the hub's own address. Allow SSH to it only from your own address at its firewall, or put it on your tailnet and move it to its tailnet address." = "這一行沒有位址限制：可以從任何地方使用。{machine} 在網際網路上，hub 經過 NAT 連到它，所以它永遠看不到 hub 自己的位址。請在它的防火牆只允許你自己的位址連 SSH，或把它加入你的 tailnet，再改用它的 tailnet 位址。"
+"The line works only from the hub's own address (<code>from=</code>). A machine on the internet that the hub reaches through NAT sees another one: put it on your tailnet, or turn the limit off for it." = "這一行只能從 hub 自己的位址使用（<code>from=</code>）。hub 經過 NAT 連到的網際網路機器看到的是另一個位址：請把它加入你的 tailnet，或替它關閉這個限制。"
+"Limit to the hub's address…" = "限制為 hub 的位址…"
+"Limit {machine}'s key lines to the hub's address" = "把 {machine} 的金鑰行限制為 hub 的位址"
+"Only where the machine sees the hub's own address (on your LAN or tailnet), or <code>ssh_from</code> says which one it sees; else blackthorn can no longer log in. Replace the key line on it afterwards." = "只在機器看得到 hub 自己的位址時使用（在你的區網或 tailnet 上），或 <code>ssh_from</code> 指明它看到的位址；否則 blackthorn 將無法登入。之後請替換它上面的金鑰行。"
+"Limit" = "限制"
+"Remove the address limit…" = "移除位址限制…"
+"Key lines for {machine} without an address limit" = "{machine} 的金鑰行不設位址限制"
+"Its key lines then work from anywhere: a space's agent that copied its key out could log in from elsewhere, past the hub's blocks. Allow SSH to the machine only from your own address at its firewall, if you can (on DigitalOcean, a Cloud Firewall). Replace the key line on it afterwards." = "這樣它的金鑰行就能從任何地方使用：空間的 agent 如果把自己的金鑰複製出去，就能從別處登入，繞過 hub 的封鎖。可以的話，請在機器的防火牆只允許你自己的位址連 SSH（DigitalOcean 上用 Cloud Firewall）。之後請替換它上面的金鑰行。"
+"Remove the limit" = "移除限制"

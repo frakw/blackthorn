@@ -883,6 +883,22 @@ Headscale, a tag or other options, run `tailscale up` yourself:
 - Register machines by their tailnet IP. The key line then carries
   `from="<hub's tailnet IP>"` automatically.
 
+### Machines on the internet, outside your tailnet
+
+A machine you would rather not put on your tailnet (a VPS for a while,
+say) can be added at its public address. The hub reaches it through your
+router's NAT, so it never sees the hub's own address, and a `from="..."`
+line would shut blackthorn out: its key lines (and its spaces' logins and
+certificates there) then carry no address limit. blackthorn turns the limit
+off by itself when it adds a machine at a public address from behind NAT;
+the machine's page says so, and *Remove the address limit* / *Limit to the
+hub's address* (or `sudo thorn host limit fig off|on`) change it.
+
+Without the limit a key works from anywhere: a space's agent that copied
+its key out could log in from elsewhere, past the hub's blocks. Allow SSH
+to such a machine only from your own address at its firewall (on
+DigitalOcean, a Cloud Firewall), or put it on the tailnet when it stays.
+
 ### Starting on a LAN, moving to a tailnet later
 
 Everything works on a plain LAN: the web UI listens on every address, and

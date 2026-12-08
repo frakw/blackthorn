@@ -87,8 +87,10 @@ fn print_line(line: &str) {
     println!("{line}\n");
     if !line.starts_with("from=") {
         println!(
-            "(no from=\"...\" limit: the hub found no address of its own to limit the key to; \
-             set ssh_from in /etc/blackthorn/config.toml)\n"
+            "(no from=\"...\" limit: the key works from anywhere. Either the machine is on the \
+             internet and the hub reaches it through NAT, so it never sees the hub's own address \
+             (put it on your tailnet, or limit it at its firewall), or the hub found no address of \
+             its own: set ssh_from in /etc/blackthorn/config.toml, then thorn host limit NAME on)\n"
         );
     }
 }

@@ -1021,6 +1021,7 @@ mod tests {
             ask: false,
             limits: None,
             key_dropped: false,
+            open_from: false,
         };
         let machine = |n: &str, h: &str| MachineView {
             host: h.into(),

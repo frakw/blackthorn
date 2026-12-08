@@ -147,6 +147,9 @@ for t in t1 t2; do
   echo "$line" | docker exec -i "$P-$t" sh -c 'cat >> /home/alice/.ssh/authorized_keys; chown alice /home/alice/.ssh/authorized_keys; chmod 600 /home/alice/.ssh/authorized_keys'
   thorn host check "$t" | grep -q "(linux)" && ok "host check $t learns its OS" || fail "host check $t learns its OS"
 done
+out=$(thorn host limit t2 off)
+echo "$out" | grep -q "no longer have an address limit" && echo "$out" | tail -1 | grep -q '^restrict ssh-ed25519 ' && ok "thorn host limit off drops the key line's from=" || fail "limit off: $out"
+thorn host limit t2 on | tail -1 | grep -q "^from=\"$HUB\",restrict ssh-ed25519 " && ok "and on brings it back" || fail "limit on: $(thorn host pubkey t2)"
 # Same machine, re-registered at its address (here unchanged): spaces stay.
 thorn host set-address t2 "alice@$T2" --yes | grep -q "replace its blackthorn line" && ok "host set-address" || fail "host set-address"
 thorn host check t2 | grep -q "(linux)" && ok "t2 still logs in after set-address" || fail "t2 after set-address"

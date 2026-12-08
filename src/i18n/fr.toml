@@ -811,3 +811,17 @@
 "Over 12 MB: import it with sudo thorn chat import on the hub." = "Plus de 12 Mo : importez-le avec sudo thorn chat import sur le hub."
 "Importing…" = "Import en cours…"
 "the file could not be read" = "le fichier n’a pas pu être lu"
+
+# The address limit of a machine's key lines (src/web.rs)
+"Its key lines work from anywhere: the hub reaches it through NAT." = "Ses lignes de clé fonctionnent depuis partout : le hub l’atteint à travers un NAT."
+"no address limit" = "sans limite d’adresse"
+"This line has no address limit: it works from anywhere. {machine} is on the internet and the hub reaches it through NAT, so it never sees the hub's own address. Allow SSH to it only from your own address at its firewall, or put it on your tailnet and move it to its tailnet address." = "Cette ligne n’a pas de limite d’adresse : elle fonctionne depuis partout. {machine} est sur Internet et le hub l’atteint à travers un NAT, elle ne voit donc jamais l’adresse propre du hub. N’autorisez le SSH vers elle que depuis votre adresse, sur son pare-feu, ou ajoutez-la à votre tailnet et passez à son adresse tailnet."
+"The line works only from the hub's own address (<code>from=</code>). A machine on the internet that the hub reaches through NAT sees another one: put it on your tailnet, or turn the limit off for it." = "La ligne ne fonctionne que depuis l’adresse propre du hub (<code>from=</code>). Une machine sur Internet que le hub atteint à travers un NAT en voit une autre : ajoutez-la à votre tailnet, ou désactivez la limite pour elle."
+"Limit to the hub's address…" = "Limiter à l’adresse du hub…"
+"Limit {machine}'s key lines to the hub's address" = "Limiter les lignes de clé de {machine} à l’adresse du hub"
+"Only where the machine sees the hub's own address (on your LAN or tailnet), or <code>ssh_from</code> says which one it sees; else blackthorn can no longer log in. Replace the key line on it afterwards." = "Seulement si la machine voit l’adresse propre du hub (sur votre LAN ou votre tailnet), ou si <code>ssh_from</code> indique celle qu’elle voit ; sinon blackthorn ne peut plus se connecter. Remplacez ensuite la ligne de clé sur la machine."
+"Limit" = "Limiter"
+"Remove the address limit…" = "Retirer la limite d’adresse…"
+"Key lines for {machine} without an address limit" = "Lignes de clé de {machine} sans limite d’adresse"
+"Its key lines then work from anywhere: a space's agent that copied its key out could log in from elsewhere, past the hub's blocks. Allow SSH to the machine only from your own address at its firewall, if you can (on DigitalOcean, a Cloud Firewall). Replace the key line on it afterwards." = "Ses lignes de clé fonctionneront alors depuis partout : l’agent d’un espace qui aurait copié sa clé pourrait se connecter d’ailleurs, en contournant les blocages du hub. Si possible, n’autorisez le SSH vers la machine que depuis votre adresse, sur son pare-feu (chez DigitalOcean, un Cloud Firewall). Remplacez ensuite la ligne de clé sur la machine."
+"Remove the limit" = "Retirer la limite"

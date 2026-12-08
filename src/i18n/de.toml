@@ -811,3 +811,17 @@
 "Over 12 MB: import it with sudo thorn chat import on the hub." = "Über 12 MB: importiere sie mit sudo thorn chat import auf dem Hub."
 "Importing…" = "Importiert…"
 "the file could not be read" = "die Datei konnte nicht gelesen werden"
+
+# The address limit of a machine's key lines (src/web.rs)
+"Its key lines work from anywhere: the hub reaches it through NAT." = "Ihre Schlüsselzeilen gelten von überall: Der Hub erreicht sie über NAT."
+"no address limit" = "keine Adressbindung"
+"This line has no address limit: it works from anywhere. {machine} is on the internet and the hub reaches it through NAT, so it never sees the hub's own address. Allow SSH to it only from your own address at its firewall, or put it on your tailnet and move it to its tailnet address." = "Diese Zeile hat keine Adressbindung: Sie gilt von überall. {machine} steht im Internet, und der Hub erreicht sie über NAT, daher sieht sie nie die eigene Adresse des Hubs. Erlaube SSH zu ihr in ihrer Firewall nur von deiner eigenen Adresse, oder nimm sie in dein Tailnet auf und stelle sie auf ihre Tailnet-Adresse um."
+"The line works only from the hub's own address (<code>from=</code>). A machine on the internet that the hub reaches through NAT sees another one: put it on your tailnet, or turn the limit off for it." = "Die Zeile gilt nur von der eigenen Adresse des Hubs aus (<code>from=</code>). Eine Maschine im Internet, die der Hub über NAT erreicht, sieht eine andere: Nimm sie in dein Tailnet auf, oder schalte die Bindung für sie aus."
+"Limit to the hub's address…" = "An die Adresse des Hubs binden…"
+"Limit {machine}'s key lines to the hub's address" = "Die Schlüsselzeilen von {machine} an die Adresse des Hubs binden"
+"Only where the machine sees the hub's own address (on your LAN or tailnet), or <code>ssh_from</code> says which one it sees; else blackthorn can no longer log in. Replace the key line on it afterwards." = "Nur wenn die Maschine die eigene Adresse des Hubs sieht (im LAN oder Tailnet) oder <code>ssh_from</code> angibt, welche sie sieht; sonst kann sich blackthorn nicht mehr anmelden. Ersetze danach die Schlüsselzeile auf ihr."
+"Limit" = "Binden"
+"Remove the address limit…" = "Adressbindung entfernen…"
+"Key lines for {machine} without an address limit" = "Schlüsselzeilen für {machine} ohne Adressbindung"
+"Its key lines then work from anywhere: a space's agent that copied its key out could log in from elsewhere, past the hub's blocks. Allow SSH to the machine only from your own address at its firewall, if you can (on DigitalOcean, a Cloud Firewall). Replace the key line on it afterwards." = "Ihre Schlüsselzeilen gelten dann von überall: Der Agent eines Space, der seinen Schlüssel kopiert hat, könnte sich von anderswo anmelden, an den Sperren des Hubs vorbei. Erlaube SSH zur Maschine in ihrer Firewall nur von deiner eigenen Adresse, wenn du kannst (bei DigitalOcean eine Cloud Firewall). Ersetze danach die Schlüsselzeile auf ihr."
+"Remove the limit" = "Bindung entfernen"

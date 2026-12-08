@@ -152,6 +152,11 @@ pub struct Host {
     /// certificate logs in.
     #[serde(default, skip_serializing_if = "is_false")]
     pub key_dropped: bool,
+    /// Its key lines and certificates carry no `from="..."` limit: a
+    /// machine on the internet that the hub reaches through NAT, where the
+    /// hub cannot know the address it shows (see ops::from_for).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub open_from: bool,
 }
 
 /// A space's logins on a machine: `bt-<key>` (user, and root with sudo)
@@ -1214,6 +1219,7 @@ mod tests {
             ca: false,
             ca_problem: None,
             key_dropped: false,
+            open_from: false,
         }
     }
 

@@ -4291,6 +4291,14 @@ fn host_card(h: &HostView) -> String {
                 tr!("read-only login: {user}", user = u)
             ),
             None => String::new(),
+        } + &if h.open_from {
+            format!(
+                " <span class=\"badge warn\" title=\"{}\">{}</span>",
+                t("Its key lines work from anywhere: the hub reaches it through NAT."),
+                t("no address limit")
+            )
+        } else {
+            String::new()
         },
         esc(&h.user),
         h.address,
@@ -4567,8 +4575,8 @@ fn host_page(c: &Ctx, name: &str, flash: &Flash) -> Reply {
         ),
     );
     b.push_str(&format!(
-        "<section class=\"card\"><h2>{}</h2><p>{}</p>{}\
-         <p class=\"hint\">{}</p>{}{others}<div class=\"buttons\">{}{}</div></section>",
+        "<section class=\"card\" id=\"key\"><h2>{}</h2><p>{}</p>{}\
+         <p class=\"hint\">{}</p>{}{limit}{others}<div class=\"buttons\">{}{}{limit_button}</div></section>",
         t("Key"),
         tr!(
             "blackthorn logs in to {machine} with its own key. Put this line in \
@@ -4596,7 +4604,60 @@ fn host_page(c: &Ctx, name: &str, flash: &Flash) -> Reply {
             t("Check its host keys again"),
             "",
             ""
-        )
+        ),
+        limit = if h.open_from {
+            format!(
+                "<p class=\"t-warn\">{}</p>",
+                tr!(
+                    "This line has no address limit: it works from anywhere. {machine} is on the internet \
+                     and the hub reaches it through NAT, so it never sees the hub's own address. Allow SSH to \
+                     it only from your own address at its firewall, or put it on your tailnet and move it to \
+                     its tailnet address.",
+                    machine = h.name
+                )
+            )
+        } else {
+            format!(
+                "<p class=\"hint\">{}</p>",
+                t("The line works only from the hub's own address (<code>from=</code>). A machine on the \
+                   internet that the hub reaches through NAT sees another one: put it on your tailnet, or \
+                   turn the limit off for it.")
+            )
+        },
+        limit_button = if h.open_from {
+            pop_dialog(
+                c,
+                &format!("/host/{n}/limit-on"),
+                t("Limit to the hub's address…"),
+                "",
+                &trt!("Limit {machine}'s key lines to the hub's address", machine = h.name),
+                &format!(
+                    "<p class=\"hint\">{}</p>{}",
+                    t("Only where the machine sees the hub's own address (on your LAN or tailnet), or \
+                       <code>ssh_from</code> says which one it sees; else blackthorn can no longer log in. \
+                       Replace the key line on it afterwards."),
+                    code_field()
+                ),
+                t("Limit"),
+            )
+        } else {
+            pop_dialog(
+                c,
+                &format!("/host/{n}/limit-off"),
+                t("Remove the address limit…"),
+                "",
+                &trt!("Key lines for {machine} without an address limit", machine = h.name),
+                &format!(
+                    "<p class=\"hint\">{}</p>{}",
+                    t("Its key lines then work from anywhere: a space's agent that copied its key out could \
+                       log in from elsewhere, past the hub's blocks. Allow SSH to the machine only from your \
+                       own address at its firewall, if you can (on DigitalOcean, a Cloud Firewall). Replace \
+                       the key line on it afterwards."),
+                    code_field()
+                ),
+                t("Remove the limit"),
+            )
+        },
     ));
     b.push_str(&logins_card(c, h));
     b.push_str("<section class=\"row\">");
@@ -4892,6 +4953,17 @@ fn host_post(c: &Ctx, name: &str, action: &str, form: &HashMap<String, String>) 
                 }
                 m
             }),
+        ),
+        "limit-on" | "limit-off" => back(
+            &format!("{here}#key"),
+            get::<String>(
+                c,
+                Op::HostOpenFrom {
+                    name: name.into(),
+                    open: action == "limit-off",
+                    code: f(form, "code").into(),
+                },
+            ),
         ),
         "drop-key" => back(
             &here,
