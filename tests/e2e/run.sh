@@ -613,7 +613,7 @@ say "logins of each space's own on t1; root for a time"
 # blackthorn reaches t1 as alice, who has no sudo: the printed script, run
 # there as root, also lets blackthorn's key in as root.
 # Its sshd lets only some groups in, as OpenMediaVault's does (_ssh).
-docker exec "$P-t1" sh -c 'groupadd _ssh && sed -i "1i AllowGroups root alice _ssh" /etc/ssh/sshd_config'
+docker exec "$P-t1" sh -c 'getent group _ssh >/dev/null || groupadd _ssh; sed -i "1i AllowGroups root alice _ssh" /etc/ssh/sshd_config'
 out=$(thorn host setup t1 --print 2>/dev/null | docker exec -i "$P-t1" sh 2>&1)
 echo "$out" | grep -q "bt: done" && ok "the printed setup script ran on t1" || fail "setup script: $out"
 out=$(thorn host setup t1 --verify 2>&1)
