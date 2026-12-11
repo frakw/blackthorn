@@ -40,6 +40,8 @@ pub const API_SOCKET: &str = "/run/blackthorn-api/api.sock";
 pub const WEB_USER: &str = "blackthorn-web";
 
 pub const SYSTEMD_DIR: &str = "/etc/systemd/system";
+/// Age limits for files in the spaces' /tmp (see units::TMPFILES).
+pub const TMPFILES_FILE: &str = "/etc/tmpfiles.d/blackthorn.conf";
 pub const THORN_BIN: &str = "/usr/local/bin/thorn";
 
 pub fn key_file(host: &str) -> PathBuf {

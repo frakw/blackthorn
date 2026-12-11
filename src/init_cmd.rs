@@ -123,6 +123,12 @@ pub fn init(opts: InitOpts) -> Result<()> {
             None,
         )?;
     }
+    sys::write_file(
+        Path::new(paths::TMPFILES_FILE),
+        units::TMPFILES,
+        0o644,
+        None,
+    )?;
     sys::systemctl(&["daemon-reload"])?;
     {
         let _lock = StateLock::acquire(Path::new(paths::LOCK_FILE))?;

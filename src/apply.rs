@@ -155,7 +155,7 @@ pub fn run_files(
     sys::write_file_at(
         &ssh_dir,
         "config",
-        &render::ssh_config(&r.key, &logins),
+        &render::ssh_config(&r.key, &logins, &state.unavailable(name, now)),
         0o644,
     )?;
     sys::write_file_at(
@@ -170,7 +170,7 @@ pub fn run_files(
         sys::write_file_at(
             &workdir,
             &cfg.instructions_file(&r.agent),
-            &render::instructions(name, state, now),
+            &render::instructions(name, state, now, &render::hub_tools()),
             0o644,
         )?;
     }

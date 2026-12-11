@@ -548,6 +548,9 @@ thorn host block t1 --for 70s --reason test >/dev/null
 expect_reach 10 t1-claude t1 FAIL
 n=$(hub env SSH_AUTH_SOCK="/run/blackthorn-agent/$k1/agent.sock" ssh-add -L 2>/dev/null | grep -c ssh- || true)
 [ "$n" = 0 ] && ok "key taken out of t1-claude's agent while blocked" || fail "key taken out of t1-claude's agent while blocked"
+r=$(hub runuser -u "bt-$k1" -- ssh -o ConnectTimeout=5 t1 true 2>&1)
+echo "$r" | grep -q "blocked-by-the-administrator" && ok "ssh t1 says why it does not connect" || fail "blocked ssh: $r"
+hub grep -q "^- \`t1\`: blocked by the administrator" "/var/lib/blackthorn/spaces/$k1/t1-claude/CLAUDE.md" && ok "and its instructions too" || fail "blocked CLAUDE.md: $(hub cat "/var/lib/blackthorn/spaces/$k1/t1-claude/CLAUDE.md")"
 echo "   waiting for the block to expire (tick runs every minute)..."
 expect_reach 150 t1-claude t1 ok
 
@@ -609,10 +612,14 @@ admin curl -s -o /dev/null -w '%{http_code}' "http://$HUB:7180/login" | grep -q 
 say "logins of each space's own on t1; root for a time"
 # blackthorn reaches t1 as alice, who has no sudo: the printed script, run
 # there as root, also lets blackthorn's key in as root.
+# Its sshd lets only some groups in, as OpenMediaVault's does (_ssh).
+docker exec "$P-t1" sh -c 'groupadd _ssh && sed -i "1i AllowGroups root alice _ssh" /etc/ssh/sshd_config'
 out=$(thorn host setup t1 --print 2>/dev/null | docker exec -i "$P-t1" sh 2>&1)
 echo "$out" | grep -q "bt: done" && ok "the printed setup script ran on t1" || fail "setup script: $out"
 out=$(thorn host setup t1 --verify 2>&1)
 echo "$out" | grep -q "is set up" && ok "thorn host setup --verify" || fail "setup verify: $out"
+echo "$out" | grep -q "put in group _ssh" && docker exec "$P-t1" id -nG "bt-$k1" | grep -qw _ssh && ok "sshd lets only some groups in: the space's logins were put in _ssh" || fail "AllowGroups: $out"
+docker exec "$P-t1" sh -c 'sed -i "/^AllowGroups root alice _ssh/d" /etc/ssh/sshd_config && kill -HUP "$(cat /run/sshd.pid)"'
 thorn host ls | grep "^t1 " | grep -q "their own" && ok "host ls: spaces there have logins of their own" || fail "host ls: $(thorn host ls)"
 thorn host ls | grep "^t1 " | grep -q " root " && ok "blackthorn itself now logs in to t1 as root" || fail "host ls login: $(thorn host ls)"
 docker exec "$P-t1" grep -q 'command="/usr/local/libexec/blackthorn-ssh"' /root/.ssh/authorized_keys && ok "blackthorn's key logs its commands on t1" || fail "root key line"
@@ -635,6 +642,7 @@ hub runuser -u "bt-$k1" -- ssh t1 'touch /srv/t1-main/x' && ok "it writes there"
 if hub runuser -u "bt-$k1" -- ssh t1 'sudo -n true' 2>/dev/null; then fail "a user login can use sudo"; else ok "a user login has no sudo"; fi
 if hub runuser -u "bt-$k1" -- ssh t1 'touch /etc/x' 2>/dev/null; then fail "a user login wrote to /etc"; else ok "nor writes outside its own"; fi
 hub grep -q "/srv/t1-main" "/var/lib/blackthorn/spaces/$k1/ops-box/CLAUDE.md" && ok "its instructions point to its folder" || fail "CLAUDE.md srv: $(hub ls /var/lib/blackthorn/spaces/$k1)"
+hub systemd-tmpfiles --clean /etc/tmpfiles.d/blackthorn.conf && ok "systemd-tmpfiles takes the age limit of the spaces' copies" || fail "tmpfiles: $(hub systemd-tmpfiles --clean /etc/tmpfiles.d/blackthorn.conf 2>&1)"
 
 out=$(thorn new t1 --name t1-dev 2>&1)
 echo "$out" | grep -q "logs in as root" && ok "a new space has root by default" || fail "default root: $(echo "$out" | tr '\n' '|')"

@@ -573,6 +573,18 @@ script; run it there as root (it also lets blackthorn's key log in as
 root), then `thorn host setup NAME --verify`. Run the setup again after
 the machine moves address.
 
+A setup does not pull a machine out from under a chat at work on it: a
+space that was logging in there keeps that login until its own are made,
+and blackthorn first logs in as each new login itself, as the space will,
+before switching the space to it. One that does not get in stays as it
+was, with the reason on the machine's page, and is tried again. Where sshd
+lets only some users or groups in (`AllowUsers`, `AllowGroups`), the setup
+puts the spaces' logins in a group that is there for SSH alone
+(OpenMediaVault's `_ssh`, for one), or else stops and says so.
+OpenMediaVault also writes `/etc/ssh/sshd_config` anew whenever its SSH
+settings are saved: copy the lines blackthorn put at its top into those
+settings' extra options.
+
 ### SSH certificates
 
 On a set-up machine, the spaces and blackthorn itself log in with
@@ -686,6 +698,12 @@ spaces need.
   started). The machine's page in the web UI has the PowerShell commands.
   Tested on Windows 10 IoT LTSC with Win32-OpenSSH 10.4, and on macOS 26.4.
 
+A space works on Windows through SSH with a key, which does not carry your
+Windows password: the network drives you map (and `\\server\share` paths)
+are not there for it. To have it work on a NAS's files, add the NAS to the
+space as a machine of its own. Its instructions say so, and to run more
+than a line as a PowerShell script saved as UTF-8 with a BOM.
+
 `thorn host check NAME` (or Check login on its page) finds out which it is,
 and on Windows whether its SSH server runs commands in cmd.exe or
 PowerShell; the spaces' instructions say so, with how to quote for it. The
@@ -698,6 +716,22 @@ Every shell command a Claude space runs is copied from its chats into
 `/var/log/blackthorn/<space>.log` once a minute, by root: `thorn log SPACE`,
 or the space's *Activity* card. The chats belong to the space and it could
 rewrite them; the copy is root's, and a chat that shrinks is noted.
+
+### Copies and tools on the hub
+
+A space works on its machines, but what it reads there passes through the
+hub: a file it edits is copied here and back, and its chat holds what it
+looked at. Its instructions have it keep copies only in `/tmp/copies` (in a
+`/tmp` of its own), which loses anything a day old, and delete them when
+the task is done; and move files from one machine to another by streaming
+them (`ssh a 'tar cf - ...' | ssh b 'tar xf - ...'`), never kept on the hub.
+
+Nothing is installed on the hub for the spaces. To let them check what
+they made (a PDF's pages, an image, a video's frames), install a few tools
+yourself, e.g. `apt install poppler-utils`: the instructions list those of
+`pdftoppm`, `pdfinfo`, `pdftotext`, `qpdf`, `ffprobe`, `ffmpeg`, ImageMagick,
+`exiftool` and `jq` that are there. Each reads files a space gives it, so
+keep to these few: poppler-utils is enough to look at PDFs.
 
 ### Names in the Claude app
 

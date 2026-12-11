@@ -22,6 +22,14 @@ pub const WEB: &str = "blackthorn-web.service";
 pub const ASKS: &str = "blackthorn-asks.service";
 pub const SPACES_SLICE: &str = "blackthorn-spaces.slice";
 
+/// systemd-tmpfiles: what a space copies to work on (its /tmp/copies, in
+/// the /tmp of its own that PrivateTmp gives it) is not kept past a day:
+/// it may be the user's private files, passing through the hub.
+pub const TMPFILES: &str = "\
+# Installed by thorn init. Copies the spaces work on (/tmp/copies) go after a day.
+e /tmp/systemd-private-%b-blackthorn-space@*.service-*/tmp/copies - - - 1d
+";
+
 pub fn all() -> Vec<(&'static str, String)> {
     vec![
         (FIREWALL, firewall()),

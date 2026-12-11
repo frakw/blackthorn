@@ -347,23 +347,7 @@ pub fn refresh_space(
     if fresh {
         return Ok(false);
     }
-    if !key.exists() {
-        let _ = std::fs::remove_file(PathBuf::from(format!("{}.pub", key.display())));
-        sys::run(
-            "ssh-keygen",
-            &[
-                "-q",
-                "-t",
-                "ed25519",
-                "-N",
-                "",
-                "-C",
-                &format!("blackthorn space {} (in memory)", s.key),
-                "-f",
-                key.to_str().context("key path")?,
-            ],
-        )?;
-    }
+    make_space_key(&s.key, &key)?;
     ensure_hub_ca()?;
     let public = read_line(Path::new(&format!("{}.pub", key.display())))?;
     sign(&Sign {
@@ -390,6 +374,59 @@ pub fn refresh_space(
         None,
     )?;
     Ok(true)
+}
+
+/// A space's key in memory, made if missing (the caller holds the lock).
+fn make_space_key(space_key: &str, key: &Path) -> Result<()> {
+    if key.exists() {
+        return Ok(());
+    }
+    let _ = std::fs::remove_file(PathBuf::from(format!("{}.pub", key.display())));
+    sys::run(
+        "ssh-keygen",
+        &[
+            "-q",
+            "-t",
+            "ed25519",
+            "-N",
+            "",
+            "-C",
+            &format!("blackthorn space {space_key} (in memory)"),
+            "-f",
+            key.to_str().context("key path")?,
+        ],
+    )?;
+    Ok(())
+}
+
+/// A certificate of two minutes for a space's key, naming one login of
+/// it on `host`: to try that login before the space is switched to it.
+/// The key file and the certificate's, which the caller removes.
+pub fn test_cert(
+    space: &str,
+    key: &str,
+    principal: &str,
+    host: &str,
+) -> Result<(PathBuf, PathBuf)> {
+    let k = space_key(key);
+    let _l = lock()?;
+    make_space_key(key, &k)?;
+    ensure_hub_ca()?;
+    let public = read_line(Path::new(&format!("{}.pub", k.display())))?;
+    let to = Path::new(CERT_DIR).join(format!("try-{key}-{}-cert.pub", std::process::id()));
+    let window = crate::clock::window(crate::clock::offset(host));
+    sign(&Sign {
+        ca: Path::new(HUB_CA),
+        public: &public,
+        to: &to,
+        id: &format!("{space}@{} trying {host}", sys::hostname()),
+        principals: &[principal.to_string()],
+        secs: 120,
+        early: window.0,
+        late: window.1,
+        from: &[],
+    })?;
+    Ok((k, to))
 }
 
 /// The management login's certificate for a machine that trusts the CA,

@@ -357,6 +357,9 @@ else
     chmod 644 "$conf.bt"
     mv -f "$conf.bt" "$conf"
   fi
+  if [ -d /etc/openmediavault ]; then
+    echo "bt: OpenMediaVault writes $conf again when its SSH settings are saved, which drops the lines blackthorn put at its top: copy them into those settings' extra options too"
+  fi
 fi
 "$sshd" -t || {{ echo "sshd does not accept its configuration" >&2; exit 1; }}
 if "$sshd" -T 2>/dev/null | grep -i '^authorizedkeysfile' | grep -qF "{keys}/%u"; then :; else
@@ -505,6 +508,48 @@ make_user() {{
     echo "$1 is in the docker group, which is root: remove it with: gpasswd -d $1 docker" >&2
     exit 1
   fi
+  let_in "$1"
+}}
+# sshd may let only some users or groups in (OpenMediaVault: the group
+# _ssh). A group there only for SSH logins takes the space's; anything
+# else is the administrator's to decide.
+let_in() {{
+  sshd=$(command -v sshd 2>/dev/null || echo /usr/sbin/sshd)
+  conf=$("$sshd" -T 2>/dev/null || true)
+  set -f
+  users=$(printf '%s\n' "$conf" | awk 'tolower($1) == "allowusers" {{ for (i = 2; i <= NF; i++) print $i }}' | tr '\n' ' ')
+  groups=$(printf '%s\n' "$conf" | awk 'tolower($1) == "allowgroups" {{ for (i = 2; i <= NF; i++) print $i }}' | tr '\n' ' ')
+  if [ -n "$users" ]; then
+    ok=
+    for p in $users; do case "$1" in ${{p%%@*}}) ok=1 ;; esac; done
+    if [ -z "$ok" ]; then
+      echo "sshd here lets only some users in (AllowUsers $users); add $1 to them yourself" >&2
+      exit 1
+    fi
+  fi
+  if [ -n "$groups" ]; then
+    mine=$(id -nG "$1")
+    for p in $groups; do
+      for g in $mine; do
+        case "$g" in $p) set +f; return 0 ;; esac
+      done
+    done
+    for g in $groups; do
+      case "$g" in
+        _ssh|ssh|sshusers|ssh-users|ssh_users|sshlogin)
+          if grep -q "^$g:" /etc/group; then
+            if have usermod; then usermod -a -G "$g" "$1"; else addgroup "$1" "$g"; fi
+            echo "bt: $1 put in group $g, which sshd lets in"
+            set +f
+            return 0
+          fi
+          ;;
+      esac
+    done
+    echo "sshd here lets only the groups $groups in (AllowGroups), none of them only for SSH: put $1 in one yourself" >&2
+    exit 1
+  fi
+  set +f
 }}
 key_line() {{
   if [ "$ca" = 1 ]; then
@@ -917,11 +962,39 @@ pub fn setup(name: &str, run_it: bool) -> Result<SetupDone> {
         .map(String::from);
     {
         let mut ctx = Ctx::open()?;
+        // The spaces at work there now, with the machine's own login: they
+        // keep it until theirs are made and let in, so the setup does not
+        // take the machine away from a chat in the middle of its work.
+        let now = ctx.now;
+        let keep: Vec<String> = ctx
+            .state
+            .spaces
+            .iter()
+            .filter(|(n, s)| {
+                !h.accounts.contains_key(&s.key)
+                    && ctx.state.logins(n, now).iter().any(|l| l.host == name)
+            })
+            .map(|(_, s)| s.key.clone())
+            .collect();
         let x = ctx
             .state
             .hosts
             .get_mut(name)
             .with_context(|| format!("{name} was removed meanwhile"))?;
+        for k in keep {
+            match x
+                .pending
+                .iter_mut()
+                .find(|p| matches!(p, Pending::Accounts { key, .. } if *key == k))
+            {
+                Some(Pending::Accounts { keep, .. }) => *keep = true,
+                _ => x.pending.push(Pending::Accounts {
+                    key: k,
+                    full: true,
+                    keep: true,
+                }),
+            }
+        }
         x.user = h.user.clone();
         x.setup = Some(ctx.now);
         x.setup_version = SETUP_VERSION;
@@ -977,7 +1050,11 @@ pub fn make_accounts(name: &str) -> Result<(Vec<String>, Vec<String>)> {
         {
             continue;
         }
-        match make_one(&cfg, name, &h, &key, &key_id, &space) {
+        let made = make_one(&cfg, name, &h, &key, &key_id, &space).and_then(|r| {
+            try_login(name, &h, &key, &key_id, &space)?;
+            Ok(r)
+        });
+        match made {
             Ok(r) => {
                 report.extend(r.into_iter().map(|l| format!("{space}: {l}")));
                 // Root it already has (given before its logins were made, or
@@ -1009,6 +1086,13 @@ pub fn make_accounts(name: &str) -> Result<(Vec<String>, Vec<String>)> {
                     );
                     x.pending
                         .retain(|p| !matches!(p, Pending::Accounts { key: k, .. } if *k == key));
+                    let ours = format!("the logins of space {space}:");
+                    if x.problem
+                        .as_ref()
+                        .is_some_and(|p| p.text.starts_with(&ours))
+                    {
+                        x.problem = None;
+                    }
                 }
                 ctx.commit()?;
             }
@@ -1017,13 +1101,23 @@ pub fn make_accounts(name: &str) -> Result<(Vec<String>, Vec<String>)> {
                 waiting.push(space.clone());
                 let mut ctx = Ctx::open()?;
                 if let Some(x) = ctx.state.hosts.get_mut(name) {
-                    let p = Pending::Accounts {
-                        key: key.clone(),
-                        full,
-                    };
-                    if !x.pending.contains(&p) {
-                        x.pending.push(p);
+                    // Tried again later; one that keeps its login of before
+                    // keeps it meanwhile.
+                    if !x
+                        .pending
+                        .iter()
+                        .any(|p| matches!(p, Pending::Accounts { key: k, .. } if *k == key))
+                    {
+                        x.pending.push(Pending::Accounts {
+                            key: key.clone(),
+                            full,
+                            keep: false,
+                        });
                     }
+                    x.problem = Some(Problem {
+                        at: ctx.now,
+                        text: format!("the logins of space {space}: {e:#}"),
+                    });
                 }
                 ctx.commit()?;
             }
@@ -1066,6 +1160,44 @@ fn make_one(
         ca: h.ca,
     })?;
     run(name, h, &script)
+}
+
+/// Logs in to a machine as a space's new user login there, the way the
+/// space will: sshd may refuse it (a machine that lets only some users or
+/// groups in), and the space is switched to it only once it gets in.
+fn try_login(name: &str, h: &Host, key: &str, key_id: &str, space: &str) -> Result<()> {
+    let user = paths::unix_user(key);
+    let out = if h.ca {
+        let (k, cert) =
+            crate::ca::test_cert(space, key, &crate::ca::user_principal(key, key_id), name)?;
+        let r = remote::ssh_with(name, h, &k, Some(cert.as_path()), &user, "true", None);
+        let _ = std::fs::remove_file(&cert);
+        r?
+    } else {
+        remote::ssh(
+            name,
+            h,
+            &paths::space_key_file(key, key_id),
+            &user,
+            "true",
+            None,
+        )?
+    };
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr);
+        let err = err
+            .lines()
+            .map(str::trim)
+            .rev()
+            .find(|l| !l.is_empty())
+            .unwrap_or("no reason given");
+        bail!(
+            "{user} was made there, but does not get in ({err}); the space keeps its login of \
+             before meanwhile, if it had one. Does sshd there let only some users or groups in \
+             (AllowUsers, AllowGroups, DenyUsers, DenyGroups)?"
+        );
+    }
+    Ok(())
 }
 
 /// Removes the shared read-only login of before from a machine whose

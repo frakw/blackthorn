@@ -176,12 +176,45 @@ pub struct Account {
     pub ca: bool,
 }
 
+/// Why a space cannot reach one of its machines right now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unavailable {
+    /// Blocked by the administrator for a time.
+    Blocked,
+    /// The machine was set up for logins of each space's own, and this
+    /// space's are not made yet (or could not be: the machine's page says
+    /// why).
+    NotReady,
+    /// Its access there does not match a login the machine has.
+    NoLogin,
+}
+
+impl Unavailable {
+    /// Words for a host name that does not resolve: what ssh shows when
+    /// the space tries it anyway.
+    pub fn label(self) -> &'static str {
+        match self {
+            Unavailable::Blocked => "blocked-by-the-administrator",
+            Unavailable::NotReady => "own-login-not-ready-yet",
+            Unavailable::NoLogin => "no-login-for-this-space",
+        }
+    }
+}
+
 /// Work a machine still needs from the hub.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "do", rename_all = "kebab-case")]
 pub enum Pending {
-    /// Make a space's logins there (`full`: the user one too).
-    Accounts { key: String, full: bool },
+    /// Make a space's logins there (`full`: the user one too). With
+    /// `keep`: until they are made (and log in), the space keeps logging in
+    /// as it did before the machine was set up, so a setup in the middle
+    /// of its work does not take the machine away from it.
+    Accounts {
+        key: String,
+        full: bool,
+        #[serde(default, skip_serializing_if = "is_false")]
+        keep: bool,
+    },
     /// Take a space's root away (sudo) and end its sessions.
     Revoke { key: String },
     /// Remove a space's logins (and, with `purge`, its /srv folder).
@@ -738,6 +771,14 @@ impl Host {
         self.block.as_ref().is_some_and(|b| b.active(now))
     }
 
+    /// Space `key` still logs in as before the machine was set up: its
+    /// own logins there are waiting to be made (see Pending::Accounts).
+    pub fn keeps_old_login(&self, key: &str) -> bool {
+        self.pending
+            .iter()
+            .any(|p| matches!(p, Pending::Accounts { key: k, keep: true, .. } if k == key))
+    }
+
     /// Blackthorn logs in as root (directly; not through sudo).
     pub fn root_login(&self) -> bool {
         self.user == "root"
@@ -977,7 +1018,9 @@ impl State {
     ///
     /// A machine set up for it: its own logins there, `bt-<key>` (user, or
     /// root through sudo; with the machine's own key) or `bt-<key>-ro`, by
-    /// how far it goes there now. None until they are made.
+    /// how far it goes there now. None until they are made, except for a
+    /// space that was at work there when the machine was set up: it keeps
+    /// the login it had until then (see Pending::Accounts).
     ///
     /// Any other machine: the machine's own logins, its shared read-only
     /// one or blackthorn's (root, or a user's). Nothing if the login it
@@ -992,8 +1035,7 @@ impl State {
             .filter_map(|(name, h)| {
                 let m = s.machine(name)?;
                 let want = m.tier(now);
-                if h.setup.is_some() {
-                    let a = h.accounts.get(&s.key)?;
+                if let Some(a) = h.setup.and(h.accounts.get(&s.key)) {
                     let tier = if a.full { want } else { Tier::ReadOnly };
                     let (user, key) = if tier == Tier::ReadOnly {
                         (
@@ -1017,6 +1059,11 @@ impl State {
                         key,
                         tier,
                     });
+                }
+                // Set up, and its own logins not made yet: none, unless it
+                // keeps the one it had until they are.
+                if h.setup.is_some() && !h.keeps_old_login(&s.key) {
+                    return None;
                 }
                 let ro = h.readonly.as_ref().filter(|_| want == Tier::ReadOnly);
                 if let Some(u) = ro {
@@ -1044,6 +1091,35 @@ impl State {
                     key: crate::paths::key_file(name),
                     tier,
                 })
+            })
+            .collect()
+    }
+
+    /// A space's machines it has no login on right now, and why.
+    pub fn unavailable<'a>(&'a self, space: &str, now: u64) -> Vec<(&'a str, Unavailable)> {
+        let Some(s) = self.spaces.get(space) else {
+            return Vec::new();
+        };
+        let have: Vec<&'a str> = self
+            .logins(space, now)
+            .into_iter()
+            .map(|l| l.host)
+            .collect();
+        s.machines
+            .iter()
+            .filter_map(|m| {
+                let (name, h) = self.hosts.get_key_value(&m.host)?;
+                if have.contains(&name.as_str()) {
+                    return None;
+                }
+                let why = if h.blocked(now) {
+                    Unavailable::Blocked
+                } else if h.setup.is_some() && !h.accounts.contains_key(&s.key) {
+                    Unavailable::NotReady
+                } else {
+                    Unavailable::NoLogin
+                };
+                Some((name.as_str(), why))
             })
             .collect()
     }
@@ -1463,6 +1539,69 @@ mod tests {
     }
 
     #[test]
+    fn a_setup_does_not_take_the_machine_away() {
+        let mut st = State::default();
+        let mut fig = host(None);
+        fig.user = "root".into();
+        st.hosts.insert("fig".into(), fig);
+        let mut s = space("fig");
+        s.key = "a1b2c3d4".into();
+        s.machines[0].root = Some(Root {
+            since: 0,
+            until: None,
+            ask: false,
+        });
+        st.spaces.insert("ops".into(), s);
+        let before = st.logins("ops", 5);
+        assert_eq!(
+            (before[0].user.as_str(), before[0].tier),
+            ("root", Tier::Root)
+        );
+        let before_key = before[0].key.clone();
+
+        // Set up, with its logins on the way: the login of before stays.
+        let fig = st.hosts.get_mut("fig").unwrap();
+        fig.setup = Some(1);
+        fig.pending.push(Pending::Accounts {
+            key: "a1b2c3d4".into(),
+            full: true,
+            keep: true,
+        });
+        let l = st.logins("ops", 5);
+        assert_eq!((l[0].user.as_str(), l[0].tier), ("root", Tier::Root));
+        assert_eq!(l[0].key, before_key);
+        assert!(st.unavailable("ops", 5).is_empty());
+
+        // Without it (a space added later): none until made, and why.
+        st.hosts.get_mut("fig").unwrap().pending.clear();
+        assert!(st.logins("ops", 5).is_empty());
+        assert_eq!(
+            st.unavailable("ops", 5),
+            vec![("fig", Unavailable::NotReady)]
+        );
+        st.hosts.get_mut("fig").unwrap().block = forever();
+        assert_eq!(
+            st.unavailable("ops", 5),
+            vec![("fig", Unavailable::Blocked)]
+        );
+
+        // Made: its own, and nothing unavailable.
+        let fig = st.hosts.get_mut("fig").unwrap();
+        fig.block = None;
+        fig.accounts.insert(
+            "a1b2c3d4".into(),
+            Account {
+                full: true,
+                srv: Some("ops".into()),
+                ca: false,
+            },
+        );
+        let l = st.logins("ops", 5);
+        assert_eq!((l[0].user.as_str(), l[0].tier), ("bt-a1b2c3d4", Tier::Root));
+        assert!(st.unavailable("ops", 5).is_empty());
+    }
+
+    #[test]
     fn spaces_of_before_get_their_machine() {
         let text = r#"
 [hosts.fig]
@@ -1611,6 +1750,7 @@ since = 1
             Pending::Accounts {
                 key: "a".into(),
                 full: true,
+                keep: true,
             },
             Pending::Revoke { key: "b".into() },
             Pending::Remove {
