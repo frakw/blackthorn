@@ -548,7 +548,7 @@ thorn host block t1 --for 70s --reason test >/dev/null
 expect_reach 10 t1-claude t1 FAIL
 n=$(hub env SSH_AUTH_SOCK="/run/blackthorn-agent/$k1/agent.sock" ssh-add -L 2>/dev/null | grep -c ssh- || true)
 [ "$n" = 0 ] && ok "key taken out of t1-claude's agent while blocked" || fail "key taken out of t1-claude's agent while blocked"
-r=$(hub runuser -u "bt-$k1" -- ssh -o ConnectTimeout=5 t1 true 2>&1)
+r=$(hub runuser -u "bt-$k1" -- ssh -o ConnectTimeout=5 t1 true 2>&1 || true)
 echo "$r" | grep -q "blocked-by-the-administrator" && ok "ssh t1 says why it does not connect" || fail "blocked ssh: $r"
 hub grep -q "^- \`t1\`: blocked by the administrator" "/var/lib/blackthorn/spaces/$k1/t1-claude/CLAUDE.md" && ok "and its instructions too" || fail "blocked CLAUDE.md: $(hub cat "/var/lib/blackthorn/spaces/$k1/t1-claude/CLAUDE.md")"
 echo "   waiting for the block to expire (tick runs every minute)..."
