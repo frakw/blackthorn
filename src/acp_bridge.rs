@@ -487,12 +487,13 @@ pub const APP_HOME: &str = "app";
 fn remote_wanted(key: &str) -> Option<String> {
     let text = std::fs::read_to_string(paths::launch_file(key)).ok()?;
     let l: Launch = toml::from_str(&text).ok()?;
-    l.antigravity_remote.then(|| {
-        if l.antigravity_name.is_empty() {
-            l.rc_name
-        } else {
-            l.antigravity_name
-        }
+    if !l.antigravity_remote {
+        return None;
+    }
+    Some(if l.antigravity_name.is_empty() {
+        l.rc_name
+    } else {
+        l.antigravity_name
     })
 }
 
