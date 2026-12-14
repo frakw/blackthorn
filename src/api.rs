@@ -240,6 +240,12 @@ pub enum Op {
         name: String,
         on: bool,
     },
+    /// Remote Control of an Antigravity space, for the Antigravity app:
+    /// on or off (the space restarts).
+    AntigravityRemoteSet {
+        name: String,
+        on: bool,
+    },
     /// Which permission requests of the space's ACP agent (Antigravity)
     /// the hub allows by itself. Allowing more needs a code.
     AgentAutoAllow {
@@ -1229,6 +1235,7 @@ fn need(op: &Op) -> Need {
         | Op::SpaceRoot { name, .. }
         | Op::SpaceRemote { name, .. }
         | Op::CodexRemoteSet { name, .. }
+        | Op::AntigravityRemoteSet { name, .. }
         | Op::CodexPair { name, .. }
         | Op::CodexDevices { name }
         | Op::CodexUnpair { name, .. }
@@ -1809,6 +1816,9 @@ fn run_op(
         Op::CodexRemoteSet { name, on } => json(ops::space_set_codex_remote(&name, on, user)?),
         Op::AgentAutoAllow { name, allow, .. } => {
             json(ops::space_set_auto_allow(&name, allow, user)?)
+        }
+        Op::AntigravityRemoteSet { name, on } => {
+            json(ops::space_set_antigravity_remote(&name, on, user)?)
         }
         Op::CodexPair { name, .. } => json(crate::codex::pair(&name, user)?),
         Op::CodexDevices { name } => json(crate::codex::devices(&name)?),
@@ -2625,6 +2635,10 @@ pub fn all_op_names() -> Vec<String> {
             allow: Default::default(),
             code: s(),
         },
+        Op::AntigravityRemoteSet {
+            name: s(),
+            on: true,
+        },
         Op::CodexPair {
             name: s(),
             code: s(),
@@ -2818,6 +2832,7 @@ pub fn all_op_names() -> Vec<String> {
             | Op::CodexRemote { .. }
             | Op::CodexRemoteSet { .. }
             | Op::AgentAutoAllow { .. }
+            | Op::AntigravityRemoteSet { .. }
             | Op::CodexPair { .. }
             | Op::CodexDevices { .. }
             | Op::CodexUnpair { .. }

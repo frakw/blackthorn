@@ -71,6 +71,9 @@ pub struct SpaceView {
     /// Codex: reachable from the Codex app.
     #[serde(default)]
     pub codex_remote: bool,
+    /// Antigravity: reachable from the Antigravity app.
+    #[serde(default)]
+    pub antigravity_remote: bool,
     /// Its agent whose chats are on the hub (Codex, or one speaking ACP).
     #[serde(default)]
     pub bridged: Option<String>,
@@ -364,6 +367,7 @@ pub fn overview(with_version: bool) -> Result<Overview> {
                 mode: s.mode,
                 remote_control: s.remote_control,
                 codex_remote: s.codex_remote,
+                antigravity_remote: s.antigravity_remote,
                 bridged: s
                     .agents
                     .iter()
@@ -2720,6 +2724,44 @@ pub fn space_set_auto_allow(
         ),
     )?;
     Ok(agent)
+}
+
+/// Turns Remote Control on or off for an Antigravity space: the
+/// Antigravity app (antigravity.google.com) reaches it through Google.
+/// Returns whether the space was restarted for it.
+pub fn space_set_antigravity_remote(name: &str, on: bool, by: &str) -> Result<bool> {
+    let mut ctx = Ctx::open()?;
+    let s = ctx
+        .state
+        .spaces
+        .get_mut(name)
+        .with_context(|| format!("no space named {name:?} (thorn ls lists them)"))?;
+    let Some(r) = s.run(crate::config::ANTIGRAVITY) else {
+        bail!("space {name} runs no Antigravity");
+    };
+    let (unit, key) = (paths::space_unit(&r.key), s.key.clone());
+    if s.antigravity_remote == on {
+        return Ok(false);
+    }
+    s.antigravity_remote = on;
+    ctx.commit()?;
+    drop(ctx);
+    crate::activity::record(
+        &key,
+        "",
+        by,
+        "",
+        if on {
+            "turned on Remote Control for the Antigravity app"
+        } else {
+            "turned off Remote Control for the Antigravity app"
+        },
+    )?;
+    if sys::unit_state(&unit) == "active" {
+        sys::systemctl(&["restart", &unit])?;
+        return Ok(true);
+    }
+    Ok(false)
 }
 
 /// Turns Remote Control on or off for a Codex space: the Codex app on

@@ -1067,6 +1067,7 @@ mod tests {
             mode: Mode::Server,
             remote_control: n != "fig-aider",
             codex_remote: false,
+            antigravity_remote: false,
             bridged: None,
             rc_name: n.into(),
             state: st.into(),

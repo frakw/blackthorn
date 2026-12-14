@@ -837,3 +837,13 @@
 "Needed to allow more; not to ask again." = "더 허용할 때 필요합니다. 다시 묻기로 바꿀 때는 필요 없습니다."
 "Saved" = "저장했습니다"
 "pick one" = "하나를 고르세요"
+
+# Remote Control of an Antigravity space (src/web.rs)
+"Remote Control on; Antigravity restarted" = "Remote Control을 켰습니다. Antigravity를 다시 시작했습니다"
+"Remote Control off; Antigravity restarted" = "Remote Control을 껐습니다. Antigravity를 다시 시작했습니다"
+"On: the Antigravity app lists it as <b>{name}</b>, under Remote Control." = "켜짐: Antigravity 앱의 Remote Control에 <b>{name}</b>(으)로 표시됩니다."
+"Turn off Remote Control? Antigravity restarts, and the Antigravity app can no longer reach it." = "Remote Control을 끌까요? Antigravity가 다시 시작되고, Antigravity 앱에서 더 이상 접속할 수 없습니다."
+"Off: Antigravity's chats are reached from this hub only." = "꺼짐: Antigravity의 채팅은 이 hub에서만 사용할 수 있습니다."
+"Turn on Remote Control? Antigravity restarts, and what it is doing stops." = "Remote Control을 켤까요? Antigravity가 다시 시작되고, 하던 작업은 멈춥니다."
+"Antigravity app" = "Antigravity 앱"
+"Turned on, the Antigravity app (antigravity.google.com, signed in to the Google account this space uses) lists this space and can start chats in it, which also see the chats started here. It goes through Google: the hub connects out, nothing connects in. Chats started in the app ask for permission there, not here, and are not in this hub's list or log; on machines set up for it, what they run is recorded as always." = "켜면 Antigravity 앱(antigravity.google.com, 이 스페이스가 쓰는 Google 계정으로 로그인)에 이 스페이스가 표시되고, 거기서 채팅을 시작할 수 있으며 여기서 시작한 채팅도 보입니다. 연결은 Google을 거치며, hub가 밖으로 연결할 뿐 들어오는 연결은 없습니다. 앱에서 시작한 채팅의 권한 요청은 여기가 아니라 앱에서 답하고, 이 hub의 목록과 기록에는 나오지 않습니다. 설정된 머신에서는 실행한 명령이 평소처럼 기록됩니다."

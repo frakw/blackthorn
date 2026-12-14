@@ -2109,6 +2109,9 @@ fn space_page(c: &Ctx, name: &str, flash: &Flash) -> Reply {
     if let Some(a) = s.agents.iter().find(|a| a.acp) {
         b.push_str(&auto_allow_card(c, s, a));
     }
+    if s.has(crate::config::ANTIGRAVITY) {
+        b.push_str(&antigravity_remote_card(c, s));
+    }
     b.push_str(&agents_card(c, s, &o.agents));
     b.push_str(&sharing_card(c, s, lvl));
     b.push_str(&format!(
@@ -3990,6 +3993,28 @@ fn space_post(c: &Ctx, name: &str, action: &str, form: &HashMap<String, String>)
                     },
                 )
                 .map(|_| t("Saved").to_string()),
+            )
+        }
+        "antigravity-remote" => {
+            let on = f(form, "on") == "on";
+            back(
+                &format!("{here}#antigravity-app"),
+                get::<bool>(
+                    c,
+                    Op::AntigravityRemoteSet {
+                        name: name.into(),
+                        on,
+                    },
+                )
+                .map(|restarted| {
+                    match (on, restarted) {
+                        (true, true) => t("Remote Control on; Antigravity restarted"),
+                        (true, false) => t("Remote Control on"),
+                        (false, true) => t("Remote Control off; Antigravity restarted"),
+                        (false, false) => t("Remote Control off"),
+                    }
+                    .to_string()
+                }),
             )
         }
         "codex-remote" => {
@@ -6699,6 +6724,46 @@ fn auto_allow_card(c: &Ctx, s: &SpaceView, a: &crate::ops::AgentView) -> String 
         t("Authenticator code"),
         t("Needed to allow more; not to ask again."),
         t("Save"),
+    )
+}
+
+/// Remote Control of an Antigravity space, for the Antigravity app.
+fn antigravity_remote_card(c: &Ctx, s: &SpaceView) -> String {
+    let n = url_encode(&s.name);
+    let (text, on, confirm, label, class) = if s.antigravity_remote {
+        (
+            tr!(
+                "On: the Antigravity app lists it as <b>{name}</b>, under Remote Control.",
+                name = s.rc_name
+            ),
+            "off",
+            t("Turn off Remote Control? Antigravity restarts, and the Antigravity app can no longer reach it."),
+            t("Turn Remote Control off"),
+            "",
+        )
+    } else {
+        (
+            t("Off: Antigravity's chats are reached from this hub only.").to_string(),
+            "on",
+            t("Turn on Remote Control? Antigravity restarts, and what it is doing stops."),
+            t("Turn Remote Control on"),
+            "primary",
+        )
+    };
+    format!(
+        "<section class=\"card\" id=\"antigravity-app\"><h2>{}</h2><p>{text}</p><p class=\"hint\">{}</p>\
+         <div class=\"buttons\"><form method=\"post\" action=\"/space/{n}/antigravity-remote\" class=\"inline\" \
+         data-confirm=\"{}\">{}<input type=\"hidden\" name=\"on\" value=\"{on}\"><button class=\"{class}\">{}</button>\
+         </form></div></section>",
+        t("Antigravity app"),
+        t("Turned on, the Antigravity app (antigravity.google.com, signed in to the Google account this \
+           space uses) lists this space and can start chats in it, which also see the chats started here. \
+           It goes through Google: the hub connects out, nothing connects in. Chats started in the app ask \
+           for permission there, not here, and are not in this hub's list or log; on machines set up for \
+           it, what they run is recorded as always."),
+        esc(confirm),
+        csrf(c),
+        label,
     )
 }
 

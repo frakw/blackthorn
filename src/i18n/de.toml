@@ -837,3 +837,13 @@
 "Needed to allow more; not to ask again." = "Nötig, um mehr zu erlauben; nicht, um wieder zu fragen."
 "Saved" = "Gespeichert"
 "pick one" = "wähle eine Option"
+
+# Remote Control of an Antigravity space (src/web.rs)
+"Remote Control on; Antigravity restarted" = "Remote Control an; Antigravity neu gestartet"
+"Remote Control off; Antigravity restarted" = "Remote Control aus; Antigravity neu gestartet"
+"On: the Antigravity app lists it as <b>{name}</b>, under Remote Control." = "An: Die Antigravity-App führt ihn als <b>{name}</b> unter Remote Control."
+"Turn off Remote Control? Antigravity restarts, and the Antigravity app can no longer reach it." = "Remote Control ausschalten? Antigravity startet neu, und die Antigravity-App erreicht ihn nicht mehr."
+"Off: Antigravity's chats are reached from this hub only." = "Aus: Die Chats von Antigravity sind nur über diesen Hub erreichbar."
+"Turn on Remote Control? Antigravity restarts, and what it is doing stops." = "Remote Control einschalten? Antigravity startet neu, und was es gerade tut, wird abgebrochen."
+"Antigravity app" = "Antigravity-App"
+"Turned on, the Antigravity app (antigravity.google.com, signed in to the Google account this space uses) lists this space and can start chats in it, which also see the chats started here. It goes through Google: the hub connects out, nothing connects in. Chats started in the app ask for permission there, not here, and are not in this hub's list or log; on machines set up for it, what they run is recorded as always." = "Eingeschaltet führt die Antigravity-App (antigravity.google.com, angemeldet mit dem Google-Konto dieses Bereichs) diesen Bereich und kann darin Chats beginnen, die auch die hier begonnenen sehen. Es läuft über Google: Der Hub verbindet sich nach außen, nichts verbindet sich herein. In der App begonnene Chats fragen dort nach Berechtigungen, nicht hier, und stehen nicht in der Liste oder im Protokoll dieses Hubs; auf dafür eingerichteten Maschinen wird, was sie ausführen, wie immer aufgezeichnet."

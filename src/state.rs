@@ -437,6 +437,11 @@ pub struct Space {
     /// from the hub, through OpenAI's relay. Off unless turned on.
     #[serde(default, skip_serializing_if = "is_false")]
     pub codex_remote: bool,
+    /// Antigravity only: also reachable from the Antigravity app (Remote
+    /// Control), through Google: `agy remote-control serve` runs beside
+    /// the chats of the hub's page. Off unless turned on.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub antigravity_remote: bool,
     /// Name shown in Remote Control on your phone or laptop. The Claude app
     /// names the environment after the work folder, so it is also the
     /// name of each agent's work folder.
@@ -682,6 +687,7 @@ impl Space {
             mode: Mode::Server,
             remote_control: true,
             codex_remote: false,
+            antigravity_remote: false,
             rc_name: rc_name.to_string(),
             conversation: String::new(),
             created,

@@ -626,6 +626,14 @@ enum AntigravityCmd {
         #[arg(value_parser = ["ask", "ssh", "all"])]
         level: Option<String>,
     },
+    /// Remote Control: the space's Antigravity in the Antigravity app
+    /// (antigravity.google.com), under its Remote Control name, through
+    /// Google. With no on or off: how it stands.
+    Remote {
+        space: String,
+        #[arg(value_parser = ["on", "off"])]
+        state: Option<String>,
+    },
     #[command(flatten)]
     Chat(BridgeChatCmd),
 }
@@ -1363,6 +1371,9 @@ fn run(cli: Cli) -> Result<()> {
             AntigravityCmd::Status => config_cmd::antigravity_status(),
             AntigravityCmd::Install => config_cmd::antigravity_install(),
             AntigravityCmd::Allow { space, level } => s::auto_allow(&space, level.as_deref()),
+            AntigravityCmd::Remote { space, state } => {
+                s::antigravity_remote(&space, state.as_deref())
+            }
             AntigravityCmd::Chat(c) => chat_cmd(c),
         },
         Cmd::Tailscale(t) => match t {
@@ -1629,6 +1640,7 @@ mod tests {
             ("antigravity_show", &["antigravity", "status"]),
             ("antigravity_install", &["antigravity", "install"]),
             ("agent_auto_allow", &["antigravity", "allow"]),
+            ("antigravity_remote_set", &["antigravity", "remote"]),
             ("codex_show", &["codex", "status"]),
             ("codex_install", &["codex", "install"]),
             ("codex_chats", &["codex", "chats"]),

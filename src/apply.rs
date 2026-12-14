@@ -166,13 +166,18 @@ pub fn run_files(
     )?;
 
     // The work folder is in the home too.
+    let text = render::instructions(name, state, now, &render::hub_tools());
     if let Some(workdir) = sys::dir_in(&home, &r.dir)? {
-        sys::write_file_at(
-            &workdir,
-            &cfg.instructions_file(&r.agent),
-            &render::instructions(name, state, now, &render::hub_tools()),
-            0o644,
-        )?;
+        sys::write_file_at(&workdir, &cfg.instructions_file(&r.agent), &text, 0o644)?;
+    }
+    // Antigravity's chats from its app need not start in the work folder:
+    // its global rules have the same.
+    if r.agent == config::ANTIGRAVITY {
+        if let Some(gemini) = sys::dir_in(&home, ".gemini")? {
+            if let Err(e) = sys::write_file_at(&gemini, "GEMINI.md", &text, 0o644) {
+                eprintln!("warning: Antigravity's global rules for space {name}: {e:#}");
+            }
+        }
     }
 
     // Read by the agent's own user (thorn _run) and root alone: another

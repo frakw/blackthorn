@@ -287,10 +287,11 @@ pub fn run(key: &str) -> Result<()> {
         .unwrap_or("the agent")
         .to_string();
     let mut cmd = Command::new(&launch.bin);
-    if let Ok(text) = std::fs::read_to_string(dir.join(ENV_FILE)) {
-        for (k, v) in env_lines(&text) {
-            cmd.env(k, v);
-        }
+    let env: Vec<(String, String)> = std::fs::read_to_string(dir.join(ENV_FILE))
+        .map(|t| env_lines(&t))
+        .unwrap_or_default();
+    for (k, v) in &env {
+        cmd.env(k, v);
     }
     cmd.args(&launch.args)
         .current_dir(&workdir)
@@ -368,6 +369,15 @@ pub fn run(key: &str) -> Result<()> {
         init["protocolVersion"]
     ));
     authenticate(&bridge);
+    if launch.antigravity_remote {
+        let (launch, home, workdir, key) = (
+            launch.clone(),
+            home.clone(),
+            bridge.workdir.clone(),
+            key.to_string(),
+        );
+        std::thread::spawn(move || remote_serve(&launch, &home, &workdir, &key, &env));
+    }
 
     let sock = paths::codex_socket(key);
     let _ = std::fs::remove_file(&sock);
@@ -462,6 +472,116 @@ fn read_agent(b: &Bridge, stdout: std::process::ChildStdout) {
             }
             _ => {}
         }
+    }
+}
+
+/// The name Antigravity's Remote Control shows the space under, in its
+/// settings (~/.gemini/config/config.json, which `agy remote-control start
+/// --name` writes too).
+fn name_instance(home: &Path, name: &str) -> Result<()> {
+    let dir = home.join(".gemini/config");
+    std::fs::create_dir_all(&dir)?;
+    let path = dir.join("config.json");
+    let mut v: Value = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .filter(Value::is_object)
+        .unwrap_or_else(|| json!({}));
+    if v["cliRemoteControlHostname"] == name {
+        return Ok(());
+    }
+    v["cliRemoteControlHostname"] = json!(name);
+    let tmp = dir.join("config.json.blackthorn");
+    std::fs::write(&tmp, serde_json::to_string_pretty(&v)?)?;
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))?;
+    }
+    std::fs::rename(&tmp, &path)?;
+    Ok(())
+}
+
+/// Antigravity's Remote Control, for the Antigravity app: `agy
+/// remote-control serve` beside the chats of the hub's page, a process of
+/// the bridge's (so in the space's sandbox, and it ends with the space),
+/// in its work folder and with its keys, under the space's name. Started
+/// again when it ends, waiting longer each time it ends soon.
+fn remote_serve(launch: &Launch, home: &Path, workdir: &str, key: &str, env: &[(String, String)]) {
+    if let Err(e) = name_instance(home, &launch.rc_name) {
+        log(&format!(
+            "Remote Control: naming it {}: {e:#}",
+            launch.rc_name
+        ));
+    }
+    let mut wait = 10;
+    loop {
+        let started = now();
+        let mut cmd = Command::new(&launch.bin);
+        for (k, v) in env {
+            cmd.env(k, v);
+        }
+        cmd.args(["remote-control", "serve"])
+            .current_dir(workdir)
+            .env("HOME", home)
+            .env("SSH_AUTH_SOCK", paths::agent_socket(key))
+            .env("NO_COLOR", "1")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        {
+            use std::os::unix::process::CommandExt;
+            // SAFETY: prctl is async-signal-safe. It ends with the bridge.
+            unsafe {
+                cmd.pre_exec(|| {
+                    libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
+                    Ok(())
+                });
+            }
+        }
+        match cmd.spawn() {
+            Ok(mut child) => {
+                log(&format!(
+                    "Remote Control on: the Antigravity app lists this space as {}",
+                    launch.rc_name
+                ));
+                for out in [
+                    child
+                        .stdout
+                        .take()
+                        .map(|o| Box::new(o) as Box<dyn Read + Send>),
+                    child
+                        .stderr
+                        .take()
+                        .map(|o| Box::new(o) as Box<dyn Read + Send>),
+                ]
+                .into_iter()
+                .flatten()
+                {
+                    std::thread::spawn(move || {
+                        for line in BufReader::new(out).lines() {
+                            let Ok(line) = line else { break };
+                            eprintln!("[remote control] {line}");
+                        }
+                    });
+                }
+                let status = child.wait();
+                log(&format!(
+                    "Remote Control ended ({}); starting it again in {wait} s",
+                    status
+                        .map(|s| s.to_string())
+                        .unwrap_or_else(|e| e.to_string())
+                ));
+            }
+            Err(e) => log(&format!(
+                "Remote Control did not start: {e}; trying again in {wait} s"
+            )),
+        }
+        std::thread::sleep(Duration::from_secs(wait));
+        wait = if now().saturating_sub(started) > 300 {
+            10
+        } else {
+            (wait * 2).min(600)
+        };
     }
 }
 

@@ -837,3 +837,13 @@
 "Needed to allow more; not to ask again." = "放宽时需要；改回询问不需要。"
 "Saved" = "已保存"
 "pick one" = "请选一项"
+
+# Remote Control of an Antigravity space (src/web.rs)
+"Remote Control on; Antigravity restarted" = "Remote Control 已开启；Antigravity 已重新启动"
+"Remote Control off; Antigravity restarted" = "Remote Control 已关闭；Antigravity 已重新启动"
+"On: the Antigravity app lists it as <b>{name}</b>, under Remote Control." = "已开启：Antigravity app 在 Remote Control 下以 <b>{name}</b> 列出它。"
+"Turn off Remote Control? Antigravity restarts, and the Antigravity app can no longer reach it." = "要关闭 Remote Control 吗？Antigravity 会重新启动，Antigravity app 将再也连不到它。"
+"Off: Antigravity's chats are reached from this hub only." = "已关闭：Antigravity 的对话只能从这台 hub 使用。"
+"Turn on Remote Control? Antigravity restarts, and what it is doing stops." = "要开启 Remote Control 吗？Antigravity 会重新启动，正在进行的工作会停止。"
+"Antigravity app" = "Antigravity app"
+"Turned on, the Antigravity app (antigravity.google.com, signed in to the Google account this space uses) lists this space and can start chats in it, which also see the chats started here. It goes through Google: the hub connects out, nothing connects in. Chats started in the app ask for permission there, not here, and are not in this hub's list or log; on machines set up for it, what they run is recorded as always." = "开启后，Antigravity app（antigravity.google.com，登录这个空间所用的 Google 账号）会列出这个空间，并可以在其中开始对话，也看得到在这里开始的对话。连接经过 Google：由 hub 向外连接，没有任何连入。在 app 开始的对话，权限请求在 app 上回答，不在这里，也不会出现在这台 hub 的列表和记录中；在已设置的机器上，它们执行的命令照常记录。"

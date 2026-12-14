@@ -213,6 +213,11 @@ case "$1 $2" in
     echo "Logged in."
     exit 0 ;;
   "acp "*) exec python3 -c "$ACP" ;;
+  "remote-control serve")
+    # Remote Control for the Antigravity app: says where it runs, and under
+    # which name, then stays.
+    echo "remote-control serve in $(pwd) as $(grep -o '"cliRemoteControlHostname": *"[^"]*"' "$HOME/.gemini/config/config.json" | cut -d'"' -f4)" >> "$HOME/fake-acp.args"
+    exec sleep infinity ;;
 esac
 echo "fake agy: $*" >&2
 exit 2

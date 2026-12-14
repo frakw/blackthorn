@@ -316,6 +316,7 @@ restores the old settings at any time.
 | `thorn codex remote SPACE [on\|off]` / `pair` / `devices` / `unpair SPACE DEVICE` | The Codex app's Remote Control of a space: on or off, a pairing code, the devices paired |
 | `thorn antigravity status` / `install` | Google's Antigravity CLI on the hub: its version; install or update it |
 | `thorn antigravity allow SPACE [ask\|ssh\|all]` | Which of its permission requests the hub allows by itself |
+| `thorn antigravity remote SPACE [on\|off]` | Remote Control for the Antigravity app |
 | `thorn antigravity chats\|show\|new\|send\|stop\|answer\|rename\|archive\|rm SPACE ...` | An Antigravity (or other ACP agent's) space's chats, as for Codex (`thorn agy` for short) |
 | `thorn start\|stop\|restart SPACE... \| --all [--agent A]` | Control spaces (each of their agents, or one) |
 | `thorn connect SPACE HOST [--access read-only\|user]` / `thorn disconnect SPACE HOST` | Let a space work on one more machine (read-only by default); take one from it |
@@ -480,9 +481,18 @@ ask|ssh|all`) lets the hub answer some by itself, with no restart:
 Allowing more needs an authenticator code on the web; going back to ask
 does not. Each request allowed this way is noted in its chat.
 
-Antigravity's own Remote Control (the Antigravity app listing the
-machine) is not offered for now: `agy acp`, which the hub runs, has no
-switch for it, only the separate `agy remote-control` daemon.
+**Remote Control for the Antigravity app** (antigravity.google.com) is off
+unless you turn it on, on the space's *Antigravity app* card or with `sudo
+thorn antigravity remote SPACE on` (the space restarts). The bridge then
+also runs `agy remote-control serve`, in the space (its sandbox, work
+folder and keys) and under its Remote Control name: the app lists the space
+and can start chats in it, which see the chats started on the hub too. It
+connects out to Google over HTTPS; nothing connects in. Chats started in
+the app answer their permission requests there, not on the hub, and are
+not in the hub's chat list or log (what they run on set-up machines is
+recorded there as always). The space's instructions are also written to
+Antigravity's global rules (`~/.gemini/GEMINI.md`), for chats that do not
+start in its work folder.
 
 v0.25 ran Google's Gemini CLI here instead; Google stopped serving Gemini
 CLI to personal accounts in June 2026 (it answers "This client is no

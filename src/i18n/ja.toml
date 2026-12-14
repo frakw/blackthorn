@@ -837,3 +837,13 @@
 "Needed to allow more; not to ask again." = "許可を広げるときに必要です（確認に戻すときは不要）。"
 "Saved" = "保存しました"
 "pick one" = "いずれかを選んでください"
+
+# Remote Control of an Antigravity space (src/web.rs)
+"Remote Control on; Antigravity restarted" = "Remote Control をオンにしました。Antigravity を再起動しました"
+"Remote Control off; Antigravity restarted" = "Remote Control をオフにしました。Antigravity を再起動しました"
+"On: the Antigravity app lists it as <b>{name}</b>, under Remote Control." = "オン：Antigravity アプリの Remote Control に <b>{name}</b> として表示されます。"
+"Turn off Remote Control? Antigravity restarts, and the Antigravity app can no longer reach it." = "Remote Control をオフにしますか？Antigravity が再起動し、Antigravity アプリからは接続できなくなります。"
+"Off: Antigravity's chats are reached from this hub only." = "オフ：Antigravity のチャットはこの hub からのみ使えます。"
+"Turn on Remote Control? Antigravity restarts, and what it is doing stops." = "Remote Control をオンにしますか？Antigravity が再起動し、実行中の作業は止まります。"
+"Antigravity app" = "Antigravity アプリ"
+"Turned on, the Antigravity app (antigravity.google.com, signed in to the Google account this space uses) lists this space and can start chats in it, which also see the chats started here. It goes through Google: the hub connects out, nothing connects in. Chats started in the app ask for permission there, not here, and are not in this hub's list or log; on machines set up for it, what they run is recorded as always." = "オンにすると、Antigravity アプリ（antigravity.google.com、このスペースが使う Google アカウントでサインイン）にこのスペースが表示され、そこでチャットを始められます。ここで始めたチャットも見えます。接続は Google 経由で、hub から外へ接続するだけで、内向きの接続はありません。アプリで始めたチャットの許可リクエストはここではなくアプリで答え、この hub の一覧やログには載りません。セットアップ済みのマシンでは、実行したコマンドはいつも通り記録されます。"
