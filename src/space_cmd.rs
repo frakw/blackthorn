@@ -1037,6 +1037,50 @@ fn hub_by() -> String {
     )
 }
 
+/// What each setting of `thorn antigravity allow` does, in a line.
+fn auto_allow_text(a: crate::state::AutoAllow) -> &'static str {
+    match a {
+        crate::state::AutoAllow::Ask => "each permission request waits for an answer on the hub",
+        crate::state::AutoAllow::Ssh => {
+            "commands that are only ssh and scp to its machines are allowed by themselves; \
+             the rest waits for an answer on the hub"
+        }
+        crate::state::AutoAllow::All => {
+            "every permission request is allowed by itself: the access each machine gives \
+             the space is the only limit"
+        }
+    }
+}
+
+/// thorn antigravity allow SPACE [ask|ssh|all]
+pub fn auto_allow(space: &str, level: Option<&str>) -> Result<()> {
+    match level {
+        Some(l) => {
+            let allow = crate::state::AutoAllow::parse(l).context("ask, ssh or all")?;
+            let agent = ops::space_set_auto_allow(space, allow, &hub_by())?;
+            println!(
+                "{space}: {} {}",
+                crate::config::agent_title(&agent),
+                auto_allow_text(allow)
+            );
+        }
+        None => {
+            let (cfg, state) = ctx::read_only()?;
+            let s = state.space(space)?;
+            let Some(r) = s.agents.iter().find(|r| cfg.acp(&r.agent)) else {
+                bail!("space {space} has no agent behind the hub's ACP bridge (Antigravity)");
+            };
+            println!(
+                "{space}: {} ({}): {}",
+                crate::config::agent_title(&r.agent),
+                r.auto_allow.word(),
+                auto_allow_text(r.auto_allow)
+            );
+        }
+    }
+    Ok(())
+}
+
 /// thorn codex remote SPACE [on|off]
 pub fn codex_remote(space: &str, state: Option<&str>) -> Result<()> {
     let by = hub_by();

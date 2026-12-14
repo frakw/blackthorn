@@ -825,3 +825,15 @@
 "Key lines for {machine} without an address limit" = "{machine} 的金鑰行不設位址限制"
 "Its key lines then work from anywhere: a space's agent that copied its key out could log in from elsewhere, past the hub's blocks. Allow SSH to the machine only from your own address at its firewall, if you can (on DigitalOcean, a Cloud Firewall). Replace the key line on it afterwards." = "這樣它的金鑰行就能從任何地方使用：空間的 agent 如果把自己的金鑰複製出去，就能從別處登入，繞過 hub 的封鎖。可以的話，請在機器的防火牆只允許你自己的位址連 SSH（DigitalOcean 上用 Cloud Firewall）。之後請替換它上面的金鑰行。"
 "Remove the limit" = "移除限制"
+
+# Permission requests of an agent behind the ACP bridge (src/web.rs)
+"Permission requests" = "權限請求"
+"What {agent} asks before it acts waits for an answer here, unless this allows it." = "{agent} 在動作前提出的請求，會在這裡等你回覆，除非下面的設定允許它。"
+"Ask every time" = "每次都詢問"
+"Allow ssh and scp to its machines" = "允許 ssh 和 scp 到它的機器"
+"A command made only of ssh and scp to this space's machines, with plain options and local files only in /tmp, runs without asking: what it does on a machine is then up to the access this space has there. Anything else still asks." = "只由 ssh 和 scp 組成、連到這個空間的機器、只用一般選項、本機檔案只在 /tmp 的指令，不用詢問就會執行：它在機器上能做什麼，就取決於這個空間在那台機器的權限。其他指令仍會詢問。"
+"Allow everything" = "全部允許"
+"Nothing waits for you: the access each machine gives this space is the only limit." = "不會等你回覆：每台機器給這個空間的權限就是唯一的限制。"
+"Needed to allow more; not to ask again." = "放寬時需要；改回詢問不需要。"
+"Saved" = "已儲存"
+"pick one" = "請選一項"

@@ -825,3 +825,15 @@
 "Key lines for {machine} without an address limit" = "{machine}의 키 줄을 주소 제한 없이"
 "Its key lines then work from anywhere: a space's agent that copied its key out could log in from elsewhere, past the hub's blocks. Allow SSH to the machine only from your own address at its firewall, if you can (on DigitalOcean, a Cloud Firewall). Replace the key line on it afterwards." = "그러면 키 줄을 어디서나 쓸 수 있습니다: 스페이스의 에이전트가 자기 키를 빼돌리면 hub의 차단을 피해 다른 곳에서 로그인할 수 있습니다. 가능하면 머신의 방화벽에서 내 주소만 SSH를 허용하세요(DigitalOcean이라면 Cloud Firewall). 그 뒤 머신의 키 줄을 바꾸세요."
 "Remove the limit" = "제한 없애기"
+
+# Permission requests of an agent behind the ACP bridge (src/web.rs)
+"Permission requests" = "권한 요청"
+"What {agent} asks before it acts waits for an answer here, unless this allows it." = "{agent}가 실행 전에 요청하는 권한은 여기서 답을 기다립니다. 아래 설정으로 허용한 경우는 예외입니다."
+"Ask every time" = "매번 묻기"
+"Allow ssh and scp to its machines" = "머신으로의 ssh 및 scp 허용"
+"A command made only of ssh and scp to this space's machines, with plain options and local files only in /tmp, runs without asking: what it does on a machine is then up to the access this space has there. Anything else still asks." = "이 스페이스의 머신으로 가는 ssh와 scp로만 이루어지고, 일반 옵션만 쓰며, 로컬 파일은 /tmp 안에만 있는 명령은 묻지 않고 실행됩니다. 머신에서 무엇을 할 수 있는지는 그 머신에서 이 스페이스가 가진 권한에 달려 있습니다. 그 밖의 명령은 계속 묻습니다."
+"Allow everything" = "모두 허용"
+"Nothing waits for you: the access each machine gives this space is the only limit." = "답을 기다리지 않습니다. 각 머신이 이 스페이스에 준 권한만이 제한입니다."
+"Needed to allow more; not to ask again." = "더 허용할 때 필요합니다. 다시 묻기로 바꿀 때는 필요 없습니다."
+"Saved" = "저장했습니다"
+"pick one" = "하나를 고르세요"

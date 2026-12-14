@@ -825,3 +825,15 @@
 "Key lines for {machine} without an address limit" = "Schlüsselzeilen für {machine} ohne Adressbindung"
 "Its key lines then work from anywhere: a space's agent that copied its key out could log in from elsewhere, past the hub's blocks. Allow SSH to the machine only from your own address at its firewall, if you can (on DigitalOcean, a Cloud Firewall). Replace the key line on it afterwards." = "Ihre Schlüsselzeilen gelten dann von überall: Der Agent eines Space, der seinen Schlüssel kopiert hat, könnte sich von anderswo anmelden, an den Sperren des Hubs vorbei. Erlaube SSH zur Maschine in ihrer Firewall nur von deiner eigenen Adresse, wenn du kannst (bei DigitalOcean eine Cloud Firewall). Ersetze danach die Schlüsselzeile auf ihr."
 "Remove the limit" = "Bindung entfernen"
+
+# Permission requests of an agent behind the ACP bridge (src/web.rs)
+"Permission requests" = "Berechtigungsanfragen"
+"What {agent} asks before it acts waits for an answer here, unless this allows it." = "Was {agent} vor dem Handeln erfragt, wartet hier auf eine Antwort, außer diese Einstellung erlaubt es."
+"Ask every time" = "Jedes Mal fragen"
+"Allow ssh and scp to its machines" = "ssh und scp zu seinen Maschinen erlauben"
+"A command made only of ssh and scp to this space's machines, with plain options and local files only in /tmp, runs without asking: what it does on a machine is then up to the access this space has there. Anything else still asks." = "Ein Befehl, der nur aus ssh und scp zu den Maschinen dieses Bereichs besteht, mit einfachen Optionen und lokalen Dateien nur in /tmp, läuft ohne Nachfrage: Was er auf einer Maschine tut, hängt dann vom Zugriff dieses Bereichs dort ab. Alles andere fragt weiterhin."
+"Allow everything" = "Alles erlauben"
+"Nothing waits for you: the access each machine gives this space is the only limit." = "Nichts wartet auf dich: Der Zugriff, den jede Maschine diesem Bereich gibt, ist die einzige Grenze."
+"Needed to allow more; not to ask again." = "Nötig, um mehr zu erlauben; nicht, um wieder zu fragen."
+"Saved" = "Gespeichert"
+"pick one" = "wähle eine Option"

@@ -114,9 +114,17 @@ pub struct AgentView {
     /// environment).
     #[serde(default)]
     pub dir: String,
-    /// Its extra arguments skip permission prompts.
+    /// Its extra arguments skip permission prompts (or the bridge allows
+    /// all it asks).
     #[serde(default)]
     pub unattended: bool,
+    /// It works behind the hub's ACP bridge (Antigravity), and what of
+    /// its permission requests the bridge allows by itself ("ask", "ssh",
+    /// "all"; see state::AutoAllow).
+    #[serde(default)]
+    pub acp: bool,
+    #[serde(default)]
+    pub auto_allow: String,
 }
 
 impl SpaceView {
@@ -292,7 +300,10 @@ pub fn overview(with_version: bool) -> Result<Overview> {
                             .map(|m| model_name(&m)),
                         dir: r.dir.clone(),
                         unattended: unattended(&r.args)
-                            || (r.agent == CLAUDE && unattended(&cfg.claude_args)),
+                            || (r.agent == CLAUDE && unattended(&cfg.claude_args))
+                            || r.auto_allow == crate::state::AutoAllow::All,
+                        acp: cfg.acp(&r.agent),
+                        auto_allow: r.auto_allow.word().to_string(),
                     }
                 })
                 .collect();
@@ -2662,6 +2673,53 @@ pub fn space_set_remote(name: &str, on: bool) -> Result<bool> {
         return Ok(true);
     }
     Ok(false)
+}
+
+/// Which permission requests of a space's ACP agent (Antigravity) its
+/// bridge allows by itself. Takes effect at its next request, without a
+/// restart. Returns the agent's name.
+pub fn space_set_auto_allow(
+    name: &str,
+    allow: crate::state::AutoAllow,
+    by: &str,
+) -> Result<String> {
+    let mut ctx = Ctx::open()?;
+    let at = {
+        let s = ctx.state.space(name)?;
+        s.agents.iter().position(|r| ctx.cfg.acp(&r.agent))
+    };
+    let s = ctx
+        .state
+        .spaces
+        .get_mut(name)
+        .with_context(|| format!("no space named {name:?} (thorn ls lists them)"))?;
+    let key = s.key.clone();
+    let Some(r) = at.and_then(|i| s.agents.get_mut(i)) else {
+        bail!("space {name} has no agent behind the hub's ACP bridge (Antigravity)");
+    };
+    let agent = r.agent.clone();
+    if r.auto_allow == allow {
+        return Ok(agent);
+    }
+    r.auto_allow = allow;
+    ctx.commit()?;
+    drop(ctx);
+    crate::activity::record(
+        &key,
+        "",
+        by,
+        "",
+        &format!(
+            "{} permission requests: {}",
+            crate::config::agent_title(&agent),
+            match allow {
+                crate::state::AutoAllow::Ask => "each asks",
+                crate::state::AutoAllow::Ssh => "ssh and scp to its machines allowed by themselves",
+                crate::state::AutoAllow::All => "all allowed by themselves",
+            }
+        ),
+    )?;
+    Ok(agent)
 }
 
 /// Turns Remote Control on or off for a Codex space: the Codex app on

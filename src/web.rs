@@ -2106,6 +2106,9 @@ fn space_page(c: &Ctx, name: &str, flash: &Flash) -> Reply {
     if s.has(crate::config::CODEX) {
         b.push_str(&codex_remote_card(c, s));
     }
+    if let Some(a) = s.agents.iter().find(|a| a.acp) {
+        b.push_str(&auto_allow_card(c, s, a));
+    }
     b.push_str(&agents_card(c, s, &o.agents));
     b.push_str(&sharing_card(c, s, lvl));
     b.push_str(&format!(
@@ -3970,6 +3973,23 @@ fn space_post(c: &Ctx, name: &str, action: &str, form: &HashMap<String, String>)
                     }
                     .to_string()
                 }),
+            )
+        }
+        "auto-allow" => {
+            let Some(allow) = crate::state::AutoAllow::parse(f(form, "allow")) else {
+                return back(&format!("{here}#permissions"), Err(t("pick one").to_string()));
+            };
+            back(
+                &format!("{here}#permissions"),
+                get::<String>(
+                    c,
+                    Op::AgentAutoAllow {
+                        name: name.into(),
+                        allow,
+                        code: f(form, "code").into(),
+                    },
+                )
+                .map(|_| t("Saved").to_string()),
             )
         }
         "codex-remote" => {
@@ -6629,6 +6649,59 @@ fn codex_chats_card(c: &Ctx, s: &SpaceView) -> String {
 
 /// Remote Control for a Codex space: on or off, a pairing code for a
 /// device, and the devices paired.
+/// Which permission requests of a space's ACP agent (Antigravity) the
+/// hub allows by itself.
+fn auto_allow_card(c: &Ctx, s: &SpaceView, a: &crate::ops::AgentView) -> String {
+    let n = url_encode(&s.name);
+    let agent = crate::config::agent_title(&a.agent);
+    let now = if a.auto_allow.is_empty() {
+        "ask"
+    } else {
+        a.auto_allow.as_str()
+    };
+    let choice = |value: &str, label: &str, hint: &str| {
+        format!(
+            "<label class=\"check\"><input type=\"radio\" name=\"allow\" value=\"{value}\"{}> {label}</label>{}",
+            if value == now { " checked" } else { "" },
+            if hint.is_empty() {
+                String::new()
+            } else {
+                format!("<p class=\"hint\">{hint}</p>")
+            }
+        )
+    };
+    format!(
+        "<section class=\"card\" id=\"permissions\"><h2>{}</h2><p>{}</p>\
+         <form method=\"post\" action=\"/space/{n}/auto-allow\" class=\"stack\">{}{}{}{}\
+         <label>{} <input name=\"code\" inputmode=\"numeric\" autocomplete=\"one-time-code\" \
+         pattern=\"[0-9]{{6}}\" maxlength=\"6\" class=\"code\"></label>\
+         <p class=\"hint\">{}</p><div class=\"buttons\"><button class=\"primary\">{}</button></div>\
+         </form></section>",
+        t("Permission requests"),
+        tr!(
+            "What {agent} asks before it acts waits for an answer here, unless this allows it.",
+            agent = agent
+        ),
+        csrf(c),
+        choice("ask", t("Ask every time"), ""),
+        choice(
+            "ssh",
+            t("Allow ssh and scp to its machines"),
+            t("A command made only of ssh and scp to this space's machines, with plain options and \
+               local files only in /tmp, runs without asking: what it does on a machine is then up to \
+               the access this space has there. Anything else still asks.")
+        ),
+        choice(
+            "all",
+            t("Allow everything"),
+            t("Nothing waits for you: the access each machine gives this space is the only limit.")
+        ),
+        t("Authenticator code"),
+        t("Needed to allow more; not to ask again."),
+        t("Save"),
+    )
+}
+
 fn codex_remote_card(c: &Ctx, s: &SpaceView) -> String {
     let n = esc(&s.name);
     let head = format!(

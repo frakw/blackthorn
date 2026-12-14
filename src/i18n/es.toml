@@ -825,3 +825,15 @@
 "Key lines for {machine} without an address limit" = "Líneas de clave de {machine} sin límite de dirección"
 "Its key lines then work from anywhere: a space's agent that copied its key out could log in from elsewhere, past the hub's blocks. Allow SSH to the machine only from your own address at its firewall, if you can (on DigitalOcean, a Cloud Firewall). Replace the key line on it afterwards." = "Sus líneas de clave servirán desde cualquier sitio: el agente de un espacio que sacara su clave podría entrar desde otro lugar, saltándose los bloqueos del hub. Si puedes, permite SSH a la máquina solo desde tu dirección en su cortafuegos (en DigitalOcean, un Cloud Firewall). Después reemplaza la línea de clave en ella."
 "Remove the limit" = "Quitar el límite"
+
+# Permission requests of an agent behind the ACP bridge (src/web.rs)
+"Permission requests" = "Solicitudes de permiso"
+"What {agent} asks before it acts waits for an answer here, unless this allows it." = "Lo que {agent} pide antes de actuar espera una respuesta aquí, salvo que esto lo permita."
+"Ask every time" = "Preguntar siempre"
+"Allow ssh and scp to its machines" = "Permitir ssh y scp a sus máquinas"
+"A command made only of ssh and scp to this space's machines, with plain options and local files only in /tmp, runs without asking: what it does on a machine is then up to the access this space has there. Anything else still asks." = "Un comando hecho solo de ssh y scp a las máquinas de este espacio, con opciones simples y archivos locales solo en /tmp, se ejecuta sin preguntar: lo que haga en una máquina depende entonces del acceso que este espacio tenga allí. Todo lo demás sigue preguntando."
+"Allow everything" = "Permitir todo"
+"Nothing waits for you: the access each machine gives this space is the only limit." = "Nada te espera: el acceso que cada máquina da a este espacio es el único límite."
+"Needed to allow more; not to ask again." = "Necesario para permitir más; no para volver a preguntar."
+"Saved" = "Guardado"
+"pick one" = "elige una opción"

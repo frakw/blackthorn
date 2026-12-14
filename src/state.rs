@@ -497,6 +497,49 @@ pub struct Run {
     /// Extra arguments for it, e.g. ["--permission-mode", "acceptEdits"].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub args: Vec<String>,
+    /// An agent behind the hub's ACP bridge (Antigravity): which of its
+    /// permission requests the bridge answers by itself.
+    #[serde(default, skip_serializing_if = "AutoAllow::is_ask")]
+    pub auto_allow: AutoAllow,
+}
+
+/// Which permission requests of an agent behind the ACP bridge are
+/// allowed without a person.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum AutoAllow {
+    /// None: each waits for someone on the hub.
+    #[default]
+    Ask,
+    /// A command made only of ssh and scp to the space's machines, with
+    /// plain options and no local files outside /tmp (see
+    /// acp_bridge::only_ssh); the rest waits.
+    Ssh,
+    /// All of them.
+    All,
+}
+
+impl AutoAllow {
+    pub fn is_ask(&self) -> bool {
+        *self == AutoAllow::Ask
+    }
+
+    pub fn word(self) -> &'static str {
+        match self {
+            AutoAllow::Ask => "ask",
+            AutoAllow::Ssh => "ssh",
+            AutoAllow::All => "all",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<AutoAllow> {
+        match s {
+            "ask" => Some(AutoAllow::Ask),
+            "ssh" => Some(AutoAllow::Ssh),
+            "all" => Some(AutoAllow::All),
+            _ => None,
+        }
+    }
 }
 
 impl Run {
@@ -506,6 +549,7 @@ impl Run {
             key: key.to_string(),
             dir: dir.to_string(),
             args: Vec::new(),
+            auto_allow: AutoAllow::Ask,
         }
     }
 

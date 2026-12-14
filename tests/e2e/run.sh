@@ -1081,6 +1081,24 @@ n=$(thorn antigravity show t1-antigravity "$gid3" | sed -n 's/.*asks (command), 
 thorn antigravity answer t1-antigravity "$gid3" "$n" decline >/dev/null && ok "thorn antigravity answer declines" || fail "antigravity decline: $(thorn antigravity show t1-antigravity "$gid3" 2>&1)"
 for _ in $(seq 10); do thorn antigravity show t1-antigravity "$gid3" | grep -q "I did not run it" && break; sleep 1; done
 thorn antigravity show t1-antigravity "$gid3" | grep -q "I did not run it" && hub grep -q "permission no" "$GH/fake-acp.args" && ok "and Antigravity goes on without it" || fail "antigravity declined: $(thorn antigravity show t1-antigravity "$gid3" 2>&1)"
+thorn antigravity allow t1-antigravity | grep -q "(ask)" && ok "thorn antigravity allow: each asks at first" || fail "allow default: $(thorn antigravity allow t1-antigravity 2>&1)"
+thorn antigravity allow t1-antigravity ssh | grep -q "only ssh and scp" && ok "thorn antigravity allow ssh" || fail "allow ssh: $(thorn antigravity allow t1-antigravity ssh 2>&1)"
+out=$(thorn antigravity new t1-antigravity "run: ssh t1 'uptime -p' 2>&1")
+gid6=$(echo "$out" | awk '/started chat/{print $3}')
+for _ in $(seq 10); do thorn antigravity show t1-antigravity "$gid6" | grep -q "t1 is up" && break; sleep 1; done
+thorn antigravity show t1-antigravity "$gid6" | grep -q "allowed by itself" && thorn antigravity show t1-antigravity "$gid6" | grep -q "t1 is up" && ok "an ssh command is allowed without anyone, and the chat says so" || fail "auto ssh: $(thorn antigravity show t1-antigravity "$gid6" 2>&1)"
+out=$(thorn antigravity new t1-antigravity "run: curl -s https://example.com/x")
+gid7=$(echo "$out" | awk '/started chat/{print $3}')
+for _ in $(seq 10); do thorn antigravity show t1-antigravity "$gid7" | grep -q "asks (command)" && break; sleep 1; done
+thorn antigravity show t1-antigravity "$gid7" | grep -q "asks (command)" && ok "anything else still asks" || fail "auto other: $(thorn antigravity show t1-antigravity "$gid7" 2>&1)"
+thorn antigravity stop t1-antigravity "$gid7" >/dev/null
+C=$(csrf)
+r=$(web_post /space/t1-antigravity/auto-allow --data-urlencode "csrf=$C" --data-urlencode "allow=all")
+case "$r" in *"err="*) ok "allowing everything on the web needs an authenticator code";; *) fail "auto-allow without code: $r";; esac
+web_get /space/t1-antigravity | grep -q 'name="allow" value="ssh" checked' && ok "the space page shows what is allowed" || fail "permissions card"
+r=$(web_post /space/t1-antigravity/auto-allow --data-urlencode "csrf=$C" --data-urlencode "allow=ask")
+case "$r" in *"ok="*) ok "asking again needs no code";; *) fail "auto-allow ask: $r";; esac
+thorn antigravity allow t1-antigravity | grep -q "(ask)" && ok "and every request asks again" || fail "allow back: $(thorn antigravity allow t1-antigravity 2>&1)"
 out=$(thorn antigravity new t1-antigravity "slow work")
 gid4=$(echo "$out" | awk '/started chat/{print $3}')
 for _ in $(seq 10); do thorn antigravity chats t1-antigravity | grep "$gid4" | grep -q "working" && break; sleep 1; done

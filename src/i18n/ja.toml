@@ -825,3 +825,15 @@
 "Key lines for {machine} without an address limit" = "{machine} の鍵の行をアドレス制限なしにする"
 "Its key lines then work from anywhere: a space's agent that copied its key out could log in from elsewhere, past the hub's blocks. Allow SSH to the machine only from your own address at its firewall, if you can (on DigitalOcean, a Cloud Firewall). Replace the key line on it afterwards." = "鍵の行がどこからでも使えるようになります：スペースのエージェントが自分の鍵を持ち出せば、hub のブロックを越えて別の場所からログインできます。できれば、マシンのファイアウォールで SSH を自分のアドレスからだけに許可してください（DigitalOcean なら Cloud Firewall）。その後、マシン上の鍵の行を置き換えてください。"
 "Remove the limit" = "制限を外す"
+
+# Permission requests of an agent behind the ACP bridge (src/web.rs)
+"Permission requests" = "許可リクエスト"
+"What {agent} asks before it acts waits for an answer here, unless this allows it." = "{agent} が実行前に求める許可は、ここで回答を待ちます。ただし下の設定で許可した場合を除きます。"
+"Ask every time" = "毎回確認する"
+"Allow ssh and scp to its machines" = "マシンへの ssh と scp を許可"
+"A command made only of ssh and scp to this space's machines, with plain options and local files only in /tmp, runs without asking: what it does on a machine is then up to the access this space has there. Anything else still asks." = "このスペースのマシンへの ssh と scp だけでできていて、通常のオプションのみ、ローカルファイルは /tmp 内だけのコマンドは、確認なしで実行されます。マシン上で何ができるかは、そのマシンでこのスペースが持つ権限次第です。それ以外は引き続き確認します。"
+"Allow everything" = "すべて許可"
+"Nothing waits for you: the access each machine gives this space is the only limit." = "あなたの回答を待ちません。各マシンがこのスペースに与えた権限だけが制限になります。"
+"Needed to allow more; not to ask again." = "許可を広げるときに必要です（確認に戻すときは不要）。"
+"Saved" = "保存しました"
+"pick one" = "いずれかを選んでください"

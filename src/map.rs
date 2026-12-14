@@ -1061,6 +1061,8 @@ mod tests {
                 model: (n == "fig-claude").then(|| "Opus 5.5".to_string()),
                 dir: n.into(),
                 unattended: false,
+                acp: false,
+                auto_allow: String::new(),
             }],
             mode: Mode::Server,
             remote_control: n != "fig-aider",

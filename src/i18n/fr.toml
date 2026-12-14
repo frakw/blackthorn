@@ -825,3 +825,15 @@
 "Key lines for {machine} without an address limit" = "Lignes de clé de {machine} sans limite d’adresse"
 "Its key lines then work from anywhere: a space's agent that copied its key out could log in from elsewhere, past the hub's blocks. Allow SSH to the machine only from your own address at its firewall, if you can (on DigitalOcean, a Cloud Firewall). Replace the key line on it afterwards." = "Ses lignes de clé fonctionneront alors depuis partout : l’agent d’un espace qui aurait copié sa clé pourrait se connecter d’ailleurs, en contournant les blocages du hub. Si possible, n’autorisez le SSH vers la machine que depuis votre adresse, sur son pare-feu (chez DigitalOcean, un Cloud Firewall). Remplacez ensuite la ligne de clé sur la machine."
 "Remove the limit" = "Retirer la limite"
+
+# Permission requests of an agent behind the ACP bridge (src/web.rs)
+"Permission requests" = "Demandes d'autorisation"
+"What {agent} asks before it acts waits for an answer here, unless this allows it." = "Ce que {agent} demande avant d'agir attend une réponse ici, sauf si ce réglage l'autorise."
+"Ask every time" = "Demander à chaque fois"
+"Allow ssh and scp to its machines" = "Autoriser ssh et scp vers ses machines"
+"A command made only of ssh and scp to this space's machines, with plain options and local files only in /tmp, runs without asking: what it does on a machine is then up to the access this space has there. Anything else still asks." = "Une commande faite uniquement de ssh et scp vers les machines de cet espace, avec des options simples et des fichiers locaux seulement dans /tmp, s'exécute sans demander : ce qu'elle fait sur une machine dépend alors de l'accès de cet espace sur celle-ci. Tout le reste demande toujours."
+"Allow everything" = "Tout autoriser"
+"Nothing waits for you: the access each machine gives this space is the only limit." = "Rien ne vous attend : l'accès que chaque machine donne à cet espace est la seule limite."
+"Needed to allow more; not to ask again." = "Nécessaire pour autoriser davantage ; pas pour revenir à la demande."
+"Saved" = "Enregistré"
+"pick one" = "choisissez une option"

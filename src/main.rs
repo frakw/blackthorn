@@ -616,6 +616,16 @@ enum AntigravityCmd {
     /// against its SHA-512, into /opt/antigravity. Antigravity spaces use
     /// the new version once restarted.
     Install,
+    /// Which of its permission requests the hub allows by itself: ask
+    /// (none; each waits for an answer on the hub), ssh (commands that
+    /// are only ssh and scp to the space's machines, with plain options
+    /// and local files in /tmp alone), or all. With none given: how it
+    /// stands.
+    Allow {
+        space: String,
+        #[arg(value_parser = ["ask", "ssh", "all"])]
+        level: Option<String>,
+    },
     #[command(flatten)]
     Chat(BridgeChatCmd),
 }
@@ -1352,6 +1362,7 @@ fn run(cli: Cli) -> Result<()> {
         Cmd::Antigravity(c) => match c {
             AntigravityCmd::Status => config_cmd::antigravity_status(),
             AntigravityCmd::Install => config_cmd::antigravity_install(),
+            AntigravityCmd::Allow { space, level } => s::auto_allow(&space, level.as_deref()),
             AntigravityCmd::Chat(c) => chat_cmd(c),
         },
         Cmd::Tailscale(t) => match t {
@@ -1617,6 +1628,7 @@ mod tests {
             ("claude_install", &["claude", "install"]),
             ("antigravity_show", &["antigravity", "status"]),
             ("antigravity_install", &["antigravity", "install"]),
+            ("agent_auto_allow", &["antigravity", "allow"]),
             ("codex_show", &["codex", "status"]),
             ("codex_install", &["codex", "install"]),
             ("codex_chats", &["codex", "chats"]),

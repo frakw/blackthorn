@@ -6,7 +6,8 @@
 # with settings.json naming the Gemini API.
 ACP=$(cat <<'PY'
 # What a message says decides the turn:
-#   "run ..."   asks permission to run `ssh t1 uptime`, then "runs" it or not;
+#   "run ..."   asks permission to run `ssh t1 uptime` ("run: CMD": CMD), then
+#               "runs" it or not;
 #   "slow ..."  works until cancelled;
 #   "name ..."  names the chat (session_info_update);
 #   anything else is answered at once ("You said: ...").
@@ -82,14 +83,15 @@ def prompt(rid, p):
     save()
     waiting[sid] = (rid, text)
     if text.startswith("run"):
-        note(sid, {"sessionUpdate": "tool_call", "toolCallId": "call-1", "title": "ssh t1 uptime",
-                   "kind": "execute", "status": "pending", "rawInput": {"command": "ssh t1 uptime"}})
+        cmd = text[4:].strip() if text.startswith("run:") else "ssh t1 uptime"
+        note(sid, {"sessionUpdate": "tool_call", "toolCallId": "call-1", "title": cmd,
+                   "kind": "execute", "status": "pending", "rawInput": {"command": cmd}})
         next_id[0] += 1
         asked[next_id[0]] = sid
         out({"id": next_id[0], "method": "session/request_permission", "params": {
             "sessionId": sid,
-            "toolCall": {"toolCallId": "call-1", "title": "ssh t1 uptime", "kind": "execute",
-                         "rawInput": {"command": "ssh t1 uptime"}},
+            "toolCall": {"toolCallId": "call-1", "title": cmd, "kind": "execute",
+                         "rawInput": {"command": cmd}},
             "options": [{"optionId": "once", "name": "Allow", "kind": "allow_once"},
                         {"optionId": "always", "name": "Always allow", "kind": "allow_always"},
                         {"optionId": "no", "name": "Reject", "kind": "reject_once"}]}})

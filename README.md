@@ -315,6 +315,7 @@ restores the old settings at any time.
 | `thorn codex chats\|show\|new\|send\|stop\|answer\|rename\|archive\|rm\|models SPACE ...` | A Codex space's chats: list, read, start, write (with `--file`, `--model`, `--effort`), stop, answer what Codex asks, delete a chat; the models it offers |
 | `thorn codex remote SPACE [on\|off]` / `pair` / `devices` / `unpair SPACE DEVICE` | The Codex app's Remote Control of a space: on or off, a pairing code, the devices paired |
 | `thorn antigravity status` / `install` | Google's Antigravity CLI on the hub: its version; install or update it |
+| `thorn antigravity allow SPACE [ask\|ssh\|all]` | Which of its permission requests the hub allows by itself |
 | `thorn antigravity chats\|show\|new\|send\|stop\|answer\|rename\|archive\|rm SPACE ...` | An Antigravity (or other ACP agent's) space's chats, as for Codex (`thorn agy` for short) |
 | `thorn start\|stop\|restart SPACE... \| --all [--agent A]` | Control spaces (each of their agents, or one) |
 | `thorn connect SPACE HOST [--access read-only\|user]` / `thorn disconnect SPACE HOST` | Let a space work on one more machine (read-only by default); take one from it |
@@ -462,6 +463,26 @@ Gemini API key from Google AI Studio goes to the space's
 Antigravity reads its instructions from `AGENTS.md`, asks before what it is
 unsure of (the chat shows what and waits for your answer, as for Codex),
 and `thorn antigravity` has the same chat commands as `thorn codex`.
+
+Every command it runs here is a new `ssh ...`, so it asks often. The
+space's *Permission requests* card (or `sudo thorn antigravity allow SPACE
+ask|ssh|all`) lets the hub answer some by itself, with no restart:
+
+- **ask** (the default): each waits for you.
+- **ssh**: a command made only of `ssh` and `scp` to the space's machines
+  (joined by pipes or `&&` if need be) is allowed, as long as nothing in it
+  runs here: no `$(...)`, no ssh options beyond timeouts and the like, no
+  other user, and files here only in `/tmp`. What it does on a machine is
+  then up to the access the space has there. Anything else still asks.
+- **all**: nothing asks; the space is marked as skipping permission
+  prompts, as a Claude space with `bypassPermissions` is.
+
+Allowing more needs an authenticator code on the web; going back to ask
+does not. Each request allowed this way is noted in its chat.
+
+Antigravity's own Remote Control (the Antigravity app listing the
+machine) is not offered for now: `agy acp`, which the hub runs, has no
+switch for it, only the separate `agy remote-control` daemon.
 
 v0.25 ran Google's Gemini CLI here instead; Google stopped serving Gemini
 CLI to personal accounts in June 2026 (it answers "This client is no

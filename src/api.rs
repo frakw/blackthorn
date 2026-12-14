@@ -240,6 +240,14 @@ pub enum Op {
         name: String,
         on: bool,
     },
+    /// Which permission requests of the space's ACP agent (Antigravity)
+    /// the hub allows by itself. Allowing more needs a code.
+    AgentAutoAllow {
+        name: String,
+        allow: crate::state::AutoAllow,
+        #[serde(default)]
+        code: String,
+    },
     /// A code to pair a device's Codex app with the space.
     CodexPair {
         name: String,
@@ -710,6 +718,7 @@ impl Op {
             Op::SpaceAccess { access, code, .. } if *access != crate::state::Access::Readonly => {
                 Some(code)
             }
+            Op::AgentAutoAllow { allow, code, .. } if !allow.is_ask() => Some(code),
             _ => None,
         }
     }
@@ -1204,6 +1213,9 @@ fn need(op: &Op) -> Need {
                 Manage
             },
         ),
+        Op::AgentAutoAllow { name, allow, .. } => {
+            one(name, if allow.is_ask() { Use } else { Manage })
+        }
         Op::SpaceControl { names, .. } => Need::Spaces(names.clone(), Use),
         Op::ChatMove { name, to, .. } => Need::Spaces(vec![name.clone(), to.clone()], Manage),
         Op::ChatImport { name, .. } => one(name, Use),
@@ -1795,6 +1807,9 @@ fn run_op(
         Op::CodexDelete { name, id } => json(crate::codex::delete(&name, &id, user)?),
         Op::CodexRemote { name } => json(crate::codex::remote(&name)?),
         Op::CodexRemoteSet { name, on } => json(ops::space_set_codex_remote(&name, on, user)?),
+        Op::AgentAutoAllow { name, allow, .. } => {
+            json(ops::space_set_auto_allow(&name, allow, user)?)
+        }
         Op::CodexPair { name, .. } => json(crate::codex::pair(&name, user)?),
         Op::CodexDevices { name } => json(crate::codex::devices(&name)?),
         Op::CodexUnpair { name, device } => json(crate::codex::unpair(&name, &device, user)?),
@@ -2605,6 +2620,11 @@ pub fn all_op_names() -> Vec<String> {
             name: s(),
             on: true,
         },
+        Op::AgentAutoAllow {
+            name: s(),
+            allow: Default::default(),
+            code: s(),
+        },
         Op::CodexPair {
             name: s(),
             code: s(),
@@ -2797,6 +2817,7 @@ pub fn all_op_names() -> Vec<String> {
             | Op::CodexDelete { .. }
             | Op::CodexRemote { .. }
             | Op::CodexRemoteSet { .. }
+            | Op::AgentAutoAllow { .. }
             | Op::CodexPair { .. }
             | Op::CodexDevices { .. }
             | Op::CodexUnpair { .. }

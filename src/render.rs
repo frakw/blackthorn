@@ -399,6 +399,10 @@ pub struct Launch {
     /// Codex: reachable from the Codex app (Remote Control).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub codex_remote: bool,
+    /// An ACP agent: the permission requests the bridge allows by itself
+    /// (read again at each request, so a change needs no restart).
+    #[serde(default, skip_serializing_if = "crate::state::AutoAllow::is_ask")]
+    pub auto_allow: crate::state::AutoAllow,
     pub conversation: String,
     pub capacity: u32,
     pub args: Vec<String>,
@@ -475,6 +479,11 @@ pub fn launch(name: &str, space: &Space, run: &Run, cfg: &Config) -> Launch {
         rc_name: space.rc_name.clone(),
         remote_control: space.remote_control,
         codex_remote: space.codex_remote && kind == LaunchKind::Codex,
+        auto_allow: if kind == LaunchKind::Acp {
+            run.auto_allow
+        } else {
+            crate::state::AutoAllow::Ask
+        },
         conversation: space.conversation.clone(),
         capacity: cfg.capacity,
         args,
