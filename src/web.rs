@@ -2108,7 +2108,7 @@ fn space_page(c: &Ctx, name: &str, flash: &Flash) -> Reply {
     }
     if let Some(a) = s.agents.iter().find(|a| a.acp) {
         b.push_str(&if a.agent == crate::config::ANTIGRAVITY {
-            antigravity_card(c, s, a)
+            antigravity_space_card(c, s, a)
         } else {
             auto_allow_card(c, s, a)
         });
@@ -6747,7 +6747,7 @@ fn auto_allow_card(c: &Ctx, s: &SpaceView, a: &crate::ops::AgentView) -> String 
 
 /// An Antigravity space's settings: its permission requests, and Remote
 /// Control for the Antigravity app (on or off, and its name there).
-fn antigravity_card(c: &Ctx, s: &SpaceView, a: &crate::ops::AgentView) -> String {
+fn antigravity_space_card(c: &Ctx, s: &SpaceView, a: &crate::ops::AgentView) -> String {
     let n = url_encode(&s.name);
     let (status, on, confirm, label, class) = if s.antigravity_remote {
         (
