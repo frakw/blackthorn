@@ -1081,33 +1081,28 @@ pub fn auto_allow(space: &str, level: Option<&str>) -> Result<()> {
     Ok(())
 }
 
-/// thorn antigravity remote SPACE [on|off]
-pub fn antigravity_remote(space: &str, state: Option<&str>) -> Result<()> {
-    match state {
-        Some(s) => {
-            let on = s == "on";
-            let restarted = ops::space_set_antigravity_remote(space, on, &hub_by())?;
-            println!(
-                "{space}: Remote Control {}{}",
-                if on { "on" } else { "off" },
-                if restarted { " (restarted)" } else { "" }
-            );
-        }
-        None => {
-            let (_, st) = ctx::read_only()?;
-            let s = st.space(space)?;
-            if s.run(crate::config::ANTIGRAVITY).is_none() {
-                bail!("space {space} runs no Antigravity");
-            }
-            if s.antigravity_remote {
-                println!(
-                    "{space}: Remote Control on; the Antigravity app lists it as {}",
-                    s.rc_name
-                );
-            } else {
-                println!("{space}: Remote Control off (sudo thorn antigravity remote {space} on)");
-            }
-        }
+/// thorn antigravity remote SPACE [on|off] [--name NAME]
+pub fn antigravity_remote(space: &str, state: Option<&str>, name: Option<&str>) -> Result<()> {
+    let by = hub_by();
+    if let Some(n) = name {
+        let shown = ops::space_set_antigravity_name(space, n, &by)?;
+        println!("{space}: the Antigravity app lists it as {shown}");
+    }
+    if let Some(s) = state {
+        ops::space_set_antigravity_remote(space, s == "on", &by)?;
+    }
+    let (_, st) = ctx::read_only()?;
+    let s = st.space(space)?;
+    if s.run(crate::config::ANTIGRAVITY).is_none() {
+        bail!("space {space} runs no Antigravity");
+    }
+    let shown = s.antigravity_name.as_deref().unwrap_or(&s.rc_name);
+    if s.antigravity_remote {
+        println!("{space}: Remote Control on; the Antigravity app lists it as {shown}");
+    } else {
+        println!(
+            "{space}: Remote Control off (it would be {shown}; sudo thorn antigravity remote {space} on)"
+        );
     }
     Ok(())
 }

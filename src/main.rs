@@ -626,13 +626,18 @@ enum AntigravityCmd {
         #[arg(value_parser = ["ask", "ssh", "all"])]
         level: Option<String>,
     },
-    /// Remote Control: the space's Antigravity in the Antigravity app
-    /// (antigravity.google.com), under its Remote Control name, through
-    /// Google. With no on or off: how it stands.
+    /// Remote Control: the space in the Antigravity app
+    /// (antigravity.google.com), through Google, with chats of the app's
+    /// own (apart from the hub's). With neither on, off nor --name: how it
+    /// stands.
     Remote {
         space: String,
         #[arg(value_parser = ["on", "off"])]
         state: Option<String>,
+        /// The name the app lists it under ("" for its Remote Control
+        /// name).
+        #[arg(long)]
+        name: Option<String>,
     },
     #[command(flatten)]
     Chat(BridgeChatCmd),
@@ -1371,8 +1376,8 @@ fn run(cli: Cli) -> Result<()> {
             AntigravityCmd::Status => config_cmd::antigravity_status(),
             AntigravityCmd::Install => config_cmd::antigravity_install(),
             AntigravityCmd::Allow { space, level } => s::auto_allow(&space, level.as_deref()),
-            AntigravityCmd::Remote { space, state } => {
-                s::antigravity_remote(&space, state.as_deref())
+            AntigravityCmd::Remote { space, state, name } => {
+                s::antigravity_remote(&space, state.as_deref(), name.as_deref())
             }
             AntigravityCmd::Chat(c) => chat_cmd(c),
         },
@@ -1641,6 +1646,7 @@ mod tests {
             ("antigravity_install", &["antigravity", "install"]),
             ("agent_auto_allow", &["antigravity", "allow"]),
             ("antigravity_remote_set", &["antigravity", "remote"]),
+            ("antigravity_name", &["antigravity", "remote"]),
             ("codex_show", &["codex", "status"]),
             ("codex_install", &["codex", "install"]),
             ("codex_chats", &["codex", "chats"]),

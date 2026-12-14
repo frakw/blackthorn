@@ -1101,16 +1101,20 @@ case "$r" in *"ok="*) ok "asking again needs no code";; *) fail "auto-allow ask:
 thorn antigravity allow t1-antigravity | grep -q "(ask)" && ok "and every request asks again" || fail "allow back: $(thorn antigravity allow t1-antigravity 2>&1)"
 hub test -f "$GH/.gemini/GEMINI.md" && hub grep -q "blackthorn space" "$GH/.gemini/GEMINI.md" && ok "Antigravity's global rules hold the space's instructions" || fail "GEMINI.md: $(hub ls -la "$GH/.gemini" 2>&1)"
 thorn antigravity remote t1-antigravity | grep -q "Remote Control off" && ok "thorn antigravity remote: off at first" || fail "agy remote status: $(thorn antigravity remote t1-antigravity 2>&1)"
+acp_pid=$(hub pgrep -u "bt-$kg" -f "thorn _acp")
 C=$(csrf)
 r=$(web_post /space/t1-antigravity/antigravity-remote --data-urlencode "csrf=$C" --data-urlencode "on=on")
 case "$r" in *"ok="*) ok "Remote Control for the Antigravity app turned on from the web";; *) fail "agy remote on: $r";; esac
 for _ in $(seq 20); do hub grep -q "remote-control serve" "$GH/fake-acp.args" && break; sleep 1; done
-hub grep "remote-control serve" "$GH/fake-acp.args" | grep -q "in /var/lib/blackthorn/spaces/.*/t1-antigravity as t1-antigravity" && ok "agy remote-control serve runs in the space's work folder, under its name" || fail "serve: $(hub grep remote-control "$GH/fake-acp.args" 2>&1)"
+hub grep "remote-control serve" "$GH/fake-acp.args" | grep -q "in /var/lib/blackthorn/spaces/.*/t1-antigravity home $GH/.local/share/blackthorn-acp/app as t1-antigravity rules yes" && ok "agy remote-control serve runs in the work folder, with a home (and chats) of its own, the rules and its name" || fail "serve: $(hub grep remote-control "$GH/fake-acp.args" 2>&1)"
+hub pgrep -u "bt-$kg" -f "thorn _acp" >/dev/null && [ "$(hub pgrep -u "bt-$kg" -f 'thorn _acp')" = "$acp_pid" ] && ok "turning it on did not restart Antigravity" || fail "agy acp restarted: $acp_pid / $(hub pgrep -u "bt-$kg" -f 'thorn _acp')"
 web_get /space/t1-antigravity | grep -q "the Antigravity app lists it as <b>t1-antigravity</b>" && ok "the space page says so" || fail "agy remote card"
-thorn antigravity remote t1-antigravity off | grep -q "Remote Control off" && ok "thorn antigravity remote off" || fail "agy remote off"
-for _ in $(seq 20); do hub pgrep -u "bt-$(key_of t1-antigravity)" -f "remote-control serve" >/dev/null || break; sleep 1; done
-hub pgrep -u "bt-$(key_of t1-antigravity)" -f "remote-control serve" >/dev/null && fail "serve still runs" || ok "and it stops with it"
-for _ in $(seq 20); do thorn antigravity chats t1-antigravity >/dev/null 2>&1 && break; sleep 1; done
+thorn antigravity remote t1-antigravity --name agy-app | grep -q "lists it as agy-app" && ok "thorn antigravity remote --name" || fail "agy rename: $(thorn antigravity remote t1-antigravity --name agy-app 2>&1)"
+for _ in $(seq 20); do hub grep -q "as agy-app" "$GH/fake-acp.args" && break; sleep 1; done
+hub grep -q "remote-control serve .* as agy-app" "$GH/fake-acp.args" && ok "and serve starts again under the new name" || fail "serve rename: $(hub grep remote-control "$GH/fake-acp.args" 2>&1)"
+thorn antigravity remote t1-antigravity off --name "" | grep -q "Remote Control off (it would be t1-antigravity" && ok "thorn antigravity remote off, its name back" || fail "agy remote off: $(thorn antigravity remote t1-antigravity 2>&1)"
+for _ in $(seq 20); do hub pgrep -u "bt-$kg" -f "fake-remote-control-serve" >/dev/null || break; sleep 1; done
+hub pgrep -u "bt-$kg" -f "fake-remote-control-serve" >/dev/null && fail "serve still runs" || ok "and serve stops"
 out=$(thorn antigravity new t1-antigravity "slow work")
 gid4=$(echo "$out" | awk '/started chat/{print $3}')
 for _ in $(seq 10); do thorn antigravity chats t1-antigravity | grep "$gid4" | grep -q "working" && break; sleep 1; done

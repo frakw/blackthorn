@@ -155,7 +155,6 @@
 "Rename space" = "스페이스 이름 바꾸기"
 "owned by {owner}" = "소유자: {owner}"
 "the hub admins" = "hub 관리자"
-"This space has root and skips permission prompts (its arguments include auto or bypass permission mode): its agent changes the machine without asking. Take root back when it is not needed, or drop those arguments." = "이 스페이스는 root가 있고 권한 확인을 건너뜁니다(인수에 auto 또는 bypass 권한 모드가 있음): 에이전트가 묻지 않고 머신을 바꿉니다. 필요 없을 때는 root를 회수하거나 그 인수를 빼세요."
 "It can reach no machine right now (blocked?)." = "지금은 어떤 머신에도 닿지 않습니다(차단됨?)."
 "Can reach now: {machines}" = "지금 닿는 머신: {machines}"
 "Sign in to Codex" = "Codex 로그인"
@@ -839,11 +838,14 @@
 "pick one" = "하나를 고르세요"
 
 # Remote Control of an Antigravity space (src/web.rs)
-"Remote Control on; Antigravity restarted" = "Remote Control을 켰습니다. Antigravity를 다시 시작했습니다"
-"Remote Control off; Antigravity restarted" = "Remote Control을 껐습니다. Antigravity를 다시 시작했습니다"
 "On: the Antigravity app lists it as <b>{name}</b>, under Remote Control." = "켜짐: Antigravity 앱의 Remote Control에 <b>{name}</b>(으)로 표시됩니다."
-"Turn off Remote Control? Antigravity restarts, and the Antigravity app can no longer reach it." = "Remote Control을 끌까요? Antigravity가 다시 시작되고, Antigravity 앱에서 더 이상 접속할 수 없습니다."
-"Off: Antigravity's chats are reached from this hub only." = "꺼짐: Antigravity의 채팅은 이 hub에서만 사용할 수 있습니다."
-"Turn on Remote Control? Antigravity restarts, and what it is doing stops." = "Remote Control을 켤까요? Antigravity가 다시 시작되고, 하던 작업은 멈춥니다."
 "Antigravity app" = "Antigravity 앱"
-"Turned on, the Antigravity app (antigravity.google.com, signed in to the Google account this space uses) lists this space and can start chats in it, which also see the chats started here. It goes through Google: the hub connects out, nothing connects in. Chats started in the app ask for permission there, not here, and are not in this hub's list or log; on machines set up for it, what they run is recorded as always." = "켜면 Antigravity 앱(antigravity.google.com, 이 스페이스가 쓰는 Google 계정으로 로그인)에 이 스페이스가 표시되고, 거기서 채팅을 시작할 수 있으며 여기서 시작한 채팅도 보입니다. 연결은 Google을 거치며, hub가 밖으로 연결할 뿐 들어오는 연결은 없습니다. 앱에서 시작한 채팅의 권한 요청은 여기가 아니라 앱에서 답하고, 이 hub의 목록과 기록에는 나오지 않습니다. 설정된 머신에서는 실행한 명령이 평소처럼 기록됩니다."
+
+# The Antigravity card: Remote Control and its name (src/web.rs)
+"This space has root and skips permission prompts (its arguments include auto or bypass permission mode, or it allows all its permission requests): its agent changes the machine without asking. Take root back when it is not needed, or have it ask again." = "이 스페이스는 root를 가지고 있고 권한 확인을 건너뜁니다(인수에 auto 또는 bypass permission mode가 있거나, 모든 권한 요청을 허용합니다). 에이전트가 묻지 않고 머신을 바꿉니다. 필요 없을 때는 root를 회수하거나 다시 묻도록 하세요."
+"The Antigravity app lists it as {name}" = "Antigravity 앱에는 {name}(으)로 표시됩니다"
+"Turn off Remote Control? The Antigravity app can no longer reach this space, and what its chats are doing stops." = "Remote Control을 끌까요? Antigravity 앱에서 이 스페이스에 더 이상 접속할 수 없고, 그 채팅이 하던 작업은 멈춥니다."
+"Off. Turned on, the Antigravity app lists it as <b>{name}</b>." = "꺼짐. 켜면 Antigravity 앱에 <b>{name}</b>(으)로 표시됩니다."
+"Turn on Remote Control for the Antigravity app?" = "Antigravity 앱용 Remote Control을 켤까요?"
+"Turned on, the Antigravity app (antigravity.google.com, signed in to the Google account this space uses) lists this space and can start chats in it, on its machines and under the same rules. The app's chats are its own: they are not on this page, and the chats here are not in the app (two Antigravity processes on one chat would each go their own way). It goes through Google: the hub connects out, nothing connects in. The app's chats ask for permission in the app; on machines set up for it, what they run is recorded as always." = "켜면 Antigravity 앱(antigravity.google.com, 이 스페이스가 쓰는 Google 계정으로 로그인)에 이 스페이스가 표시되고, 거기서 채팅을 시작해 같은 머신에서 같은 규칙으로 작업할 수 있습니다. 앱의 채팅은 앱만의 것입니다. 이 페이지에는 나오지 않고, 여기의 채팅도 앱에는 나오지 않습니다(한 채팅을 두 Antigravity 프로세스가 진행하면 서로 따로 진행되기 때문입니다). 연결은 Google을 거치며, hub가 밖으로 연결할 뿐 들어오는 연결은 없습니다. 앱의 채팅은 권한 요청을 앱에서 답합니다. 설정된 머신에서는 실행한 명령이 평소처럼 기록됩니다."
+"Rename in the Antigravity app" = "Antigravity 앱에서 이름 바꾸기"

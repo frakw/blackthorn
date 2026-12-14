@@ -232,6 +232,7 @@ mod tests {
             codex_remote: false,
             auto_allow: Default::default(),
             antigravity_remote: false,
+            antigravity_name: String::new(),
             conversation: "c0ffee00-0000-4000-8000-000000000000".into(),
             capacity: 8,
             args: vec!["--permission-mode".into(), "acceptEdits".into()],

@@ -155,7 +155,6 @@
 "Rename space" = "Renommer l’espace"
 "owned by {owner}" = "appartient à {owner}"
 "the hub admins" = "les administrateurs du hub"
-"This space has root and skips permission prompts (its arguments include auto or bypass permission mode): its agent changes the machine without asking. Take root back when it is not needed, or drop those arguments." = "Cet espace a root et saute les demandes d’autorisation (ses arguments contiennent le mode d’autorisation auto ou bypass) : son agent modifie la machine sans demander. Reprenez root quand il n’en a pas besoin, ou retirez ces arguments."
 "It can reach no machine right now (blocked?)." = "Il n’atteint aucune machine pour l’instant (bloquée ?)."
 "Can reach now: {machines}" = "Atteint maintenant : {machines}"
 "Sign in to Codex" = "Se connecter à Codex"
@@ -839,11 +838,14 @@
 "pick one" = "choisissez une option"
 
 # Remote Control of an Antigravity space (src/web.rs)
-"Remote Control on; Antigravity restarted" = "Remote Control activé ; Antigravity redémarré"
-"Remote Control off; Antigravity restarted" = "Remote Control désactivé ; Antigravity redémarré"
 "On: the Antigravity app lists it as <b>{name}</b>, under Remote Control." = "Activé : l'app Antigravity l'affiche sous le nom <b>{name}</b>, dans Remote Control."
-"Turn off Remote Control? Antigravity restarts, and the Antigravity app can no longer reach it." = "Désactiver Remote Control ? Antigravity redémarre, et l'app Antigravity ne peut plus l'atteindre."
-"Off: Antigravity's chats are reached from this hub only." = "Désactivé : les chats d'Antigravity ne s'utilisent que depuis ce hub."
-"Turn on Remote Control? Antigravity restarts, and what it is doing stops." = "Activer Remote Control ? Antigravity redémarre, et ce qu'il fait s'arrête."
 "Antigravity app" = "App Antigravity"
-"Turned on, the Antigravity app (antigravity.google.com, signed in to the Google account this space uses) lists this space and can start chats in it, which also see the chats started here. It goes through Google: the hub connects out, nothing connects in. Chats started in the app ask for permission there, not here, and are not in this hub's list or log; on machines set up for it, what they run is recorded as always." = "Activé, l'app Antigravity (antigravity.google.com, connectée au compte Google de cet espace) affiche cet espace et peut y démarrer des chats, qui voient aussi ceux démarrés ici. Cela passe par Google : le hub se connecte vers l'extérieur, rien ne s'y connecte. Les chats démarrés dans l'app demandent les autorisations là-bas, pas ici, et ne figurent ni dans la liste ni dans le journal de ce hub ; sur les machines configurées pour cela, ce qu'ils exécutent est enregistré comme toujours."
+
+# The Antigravity card: Remote Control and its name (src/web.rs)
+"This space has root and skips permission prompts (its arguments include auto or bypass permission mode, or it allows all its permission requests): its agent changes the machine without asking. Take root back when it is not needed, or have it ask again." = "Cet espace a root et ignore les demandes d'autorisation (ses arguments incluent le mode d'autorisation auto ou bypass, ou il autorise toutes ses demandes) : son agent modifie la machine sans demander. Reprenez root quand il n'est pas nécessaire, ou faites-le demander à nouveau."
+"The Antigravity app lists it as {name}" = "L'app Antigravity l'affiche sous le nom {name}"
+"Turn off Remote Control? The Antigravity app can no longer reach this space, and what its chats are doing stops." = "Désactiver Remote Control ? L'app Antigravity ne peut plus atteindre cet espace, et ce que font ses chats s'arrête."
+"Off. Turned on, the Antigravity app lists it as <b>{name}</b>." = "Désactivé. Une fois activé, l'app Antigravity l'affiche sous le nom <b>{name}</b>."
+"Turn on Remote Control for the Antigravity app?" = "Activer Remote Control pour l'app Antigravity ?"
+"Turned on, the Antigravity app (antigravity.google.com, signed in to the Google account this space uses) lists this space and can start chats in it, on its machines and under the same rules. The app's chats are its own: they are not on this page, and the chats here are not in the app (two Antigravity processes on one chat would each go their own way). It goes through Google: the hub connects out, nothing connects in. The app's chats ask for permission in the app; on machines set up for it, what they run is recorded as always." = "Activé, l'app Antigravity (antigravity.google.com, connectée au compte Google de cet espace) affiche cet espace et peut y démarrer des chats, sur ses machines et avec les mêmes règles. Les chats de l'app lui sont propres : ils ne sont pas sur cette page, et ceux d'ici ne sont pas dans l'app (deux processus Antigravity sur un même chat suivraient chacun leur chemin). Cela passe par Google : le hub se connecte vers l'extérieur, rien ne s'y connecte. Les chats de l'app demandent les autorisations dans l'app ; sur les machines configurées pour cela, ce qu'ils exécutent est enregistré comme toujours."
+"Rename in the Antigravity app" = "Renommer dans l'app Antigravity"

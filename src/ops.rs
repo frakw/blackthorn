@@ -74,6 +74,9 @@ pub struct SpaceView {
     /// Antigravity: reachable from the Antigravity app.
     #[serde(default)]
     pub antigravity_remote: bool,
+    /// The name the Antigravity app lists it under.
+    #[serde(default)]
+    pub antigravity_name: String,
     /// Its agent whose chats are on the hub (Codex, or one speaking ACP).
     #[serde(default)]
     pub bridged: Option<String>,
@@ -368,6 +371,10 @@ pub fn overview(with_version: bool) -> Result<Overview> {
                 remote_control: s.remote_control,
                 codex_remote: s.codex_remote,
                 antigravity_remote: s.antigravity_remote,
+                antigravity_name: s
+                    .antigravity_name
+                    .clone()
+                    .unwrap_or_else(|| s.rc_name.clone()),
                 bridged: s
                     .agents
                     .iter()
@@ -2727,21 +2734,21 @@ pub fn space_set_auto_allow(
 }
 
 /// Turns Remote Control on or off for an Antigravity space: the
-/// Antigravity app (antigravity.google.com) reaches it through Google.
-/// Returns whether the space was restarted for it.
-pub fn space_set_antigravity_remote(name: &str, on: bool, by: &str) -> Result<bool> {
+/// Antigravity app (antigravity.google.com) reaches it through Google. Its
+/// bridge follows within seconds, without a restart.
+pub fn space_set_antigravity_remote(name: &str, on: bool, by: &str) -> Result<()> {
     let mut ctx = Ctx::open()?;
     let s = ctx
         .state
         .spaces
         .get_mut(name)
         .with_context(|| format!("no space named {name:?} (thorn ls lists them)"))?;
-    let Some(r) = s.run(crate::config::ANTIGRAVITY) else {
+    if s.run(crate::config::ANTIGRAVITY).is_none() {
         bail!("space {name} runs no Antigravity");
-    };
-    let (unit, key) = (paths::space_unit(&r.key), s.key.clone());
+    }
+    let key = s.key.clone();
     if s.antigravity_remote == on {
-        return Ok(false);
+        return Ok(());
     }
     s.antigravity_remote = on;
     ctx.commit()?;
@@ -2756,12 +2763,42 @@ pub fn space_set_antigravity_remote(name: &str, on: bool, by: &str) -> Result<bo
         } else {
             "turned off Remote Control for the Antigravity app"
         },
-    )?;
-    if sys::unit_state(&unit) == "active" {
-        sys::systemctl(&["restart", &unit])?;
-        return Ok(true);
+    )
+}
+
+/// The name the Antigravity app lists an Antigravity space under ("":
+/// its Remote Control name again). Returns the name it now has there.
+pub fn space_set_antigravity_name(name: &str, app_name: &str, by: &str) -> Result<String> {
+    let app_name = app_name.trim();
+    if app_name.chars().count() > 64 || app_name.chars().any(char::is_control) {
+        bail!("a name of at most 64 characters, on one line");
     }
-    Ok(false)
+    let mut ctx = Ctx::open()?;
+    let s = ctx
+        .state
+        .spaces
+        .get_mut(name)
+        .with_context(|| format!("no space named {name:?} (thorn ls lists them)"))?;
+    if s.run(crate::config::ANTIGRAVITY).is_none() {
+        bail!("space {name} runs no Antigravity");
+    }
+    let key = s.key.clone();
+    let new = (!app_name.is_empty() && app_name != s.rc_name).then(|| app_name.to_string());
+    let shown = new.clone().unwrap_or_else(|| s.rc_name.clone());
+    if s.antigravity_name == new {
+        return Ok(shown);
+    }
+    s.antigravity_name = new;
+    ctx.commit()?;
+    drop(ctx);
+    crate::activity::record(
+        &key,
+        "",
+        by,
+        "",
+        &format!("named it {shown} in the Antigravity app"),
+    )?;
+    Ok(shown)
 }
 
 /// Turns Remote Control on or off for a Codex space: the Codex app on

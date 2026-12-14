@@ -155,7 +155,6 @@
 "Rename space" = "スペース名を変更"
 "owned by {owner}" = "所有者：{owner}"
 "the hub admins" = "hub の管理者"
-"This space has root and skips permission prompts (its arguments include auto or bypass permission mode): its agent changes the machine without asking. Take root back when it is not needed, or drop those arguments." = "このスペースは root を持ち、権限の確認を省略します（引数に auto または bypass の権限モードがあります）：エージェントは確認なしにマシンを変更します。不要になったら root を取り上げるか、その引数を外してください。"
 "It can reach no machine right now (blocked?)." = "今はどのマシンにも届きません（ブロック中？）。"
 "Can reach now: {machines}" = "今届くマシン：{machines}"
 "Sign in to Codex" = "Codex にサインイン"
@@ -839,11 +838,14 @@
 "pick one" = "いずれかを選んでください"
 
 # Remote Control of an Antigravity space (src/web.rs)
-"Remote Control on; Antigravity restarted" = "Remote Control をオンにしました。Antigravity を再起動しました"
-"Remote Control off; Antigravity restarted" = "Remote Control をオフにしました。Antigravity を再起動しました"
 "On: the Antigravity app lists it as <b>{name}</b>, under Remote Control." = "オン：Antigravity アプリの Remote Control に <b>{name}</b> として表示されます。"
-"Turn off Remote Control? Antigravity restarts, and the Antigravity app can no longer reach it." = "Remote Control をオフにしますか？Antigravity が再起動し、Antigravity アプリからは接続できなくなります。"
-"Off: Antigravity's chats are reached from this hub only." = "オフ：Antigravity のチャットはこの hub からのみ使えます。"
-"Turn on Remote Control? Antigravity restarts, and what it is doing stops." = "Remote Control をオンにしますか？Antigravity が再起動し、実行中の作業は止まります。"
 "Antigravity app" = "Antigravity アプリ"
-"Turned on, the Antigravity app (antigravity.google.com, signed in to the Google account this space uses) lists this space and can start chats in it, which also see the chats started here. It goes through Google: the hub connects out, nothing connects in. Chats started in the app ask for permission there, not here, and are not in this hub's list or log; on machines set up for it, what they run is recorded as always." = "オンにすると、Antigravity アプリ（antigravity.google.com、このスペースが使う Google アカウントでサインイン）にこのスペースが表示され、そこでチャットを始められます。ここで始めたチャットも見えます。接続は Google 経由で、hub から外へ接続するだけで、内向きの接続はありません。アプリで始めたチャットの許可リクエストはここではなくアプリで答え、この hub の一覧やログには載りません。セットアップ済みのマシンでは、実行したコマンドはいつも通り記録されます。"
+
+# The Antigravity card: Remote Control and its name (src/web.rs)
+"This space has root and skips permission prompts (its arguments include auto or bypass permission mode, or it allows all its permission requests): its agent changes the machine without asking. Take root back when it is not needed, or have it ask again." = "このスペースは root を持ち、許可の確認を省きます（引数に auto か bypass permission mode が含まれるか、すべての許可リクエストを許可しています）。エージェントは確認なしにマシンを変更します。不要なときは root を取り戻すか、確認に戻してください。"
+"The Antigravity app lists it as {name}" = "Antigravity アプリでは {name} として表示されます"
+"Turn off Remote Control? The Antigravity app can no longer reach this space, and what its chats are doing stops." = "Remote Control をオフにしますか？Antigravity アプリからこのスペースに接続できなくなり、そのチャットの作業は止まります。"
+"Off. Turned on, the Antigravity app lists it as <b>{name}</b>." = "オフ。オンにすると、Antigravity アプリに <b>{name}</b> として表示されます。"
+"Turn on Remote Control for the Antigravity app?" = "Antigravity アプリ用に Remote Control をオンにしますか？"
+"Turned on, the Antigravity app (antigravity.google.com, signed in to the Google account this space uses) lists this space and can start chats in it, on its machines and under the same rules. The app's chats are its own: they are not on this page, and the chats here are not in the app (two Antigravity processes on one chat would each go their own way). It goes through Google: the hub connects out, nothing connects in. The app's chats ask for permission in the app; on machines set up for it, what they run is recorded as always." = "オンにすると、Antigravity アプリ（antigravity.google.com、このスペースが使う Google アカウントでサインイン）にこのスペースが表示され、そこでチャットを始めて、同じマシンで同じルールのもとで作業できます。アプリのチャットはアプリだけのものです。このページには表示されず、ここのチャットもアプリには表示されません（1 つのチャットを 2 つの Antigravity プロセスで進めると、それぞれ別々に進んでしまうため）。接続は Google 経由で、hub から外へ接続するだけで、内向きの接続はありません。アプリのチャットの許可リクエストはアプリで答えます。セットアップ済みのマシンでは、実行したコマンドはいつも通り記録されます。"
+"Rename in the Antigravity app" = "Antigravity アプリでの名前を変更"

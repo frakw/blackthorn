@@ -1068,6 +1068,7 @@ mod tests {
             remote_control: n != "fig-aider",
             codex_remote: false,
             antigravity_remote: false,
+            antigravity_name: String::new(),
             bridged: None,
             rc_name: n.into(),
             state: st.into(),

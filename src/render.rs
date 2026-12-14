@@ -403,6 +403,9 @@ pub struct Launch {
     /// Antigravity app.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub antigravity_remote: bool,
+    /// The name the Antigravity app lists it under ("": rc_name).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub antigravity_name: String,
     /// An ACP agent: the permission requests the bridge allows by itself
     /// (read again at each request, so a change needs no restart).
     #[serde(default, skip_serializing_if = "crate::state::AutoAllow::is_ask")]
@@ -484,6 +487,7 @@ pub fn launch(name: &str, space: &Space, run: &Run, cfg: &Config) -> Launch {
         remote_control: space.remote_control,
         codex_remote: space.codex_remote && kind == LaunchKind::Codex,
         antigravity_remote: space.antigravity_remote && run.agent == crate::config::ANTIGRAVITY,
+        antigravity_name: space.antigravity_name.clone().unwrap_or_default(),
         auto_allow: if kind == LaunchKind::Acp {
             run.auto_allow
         } else {

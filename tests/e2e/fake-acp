@@ -216,8 +216,9 @@ case "$1 $2" in
   "remote-control serve")
     # Remote Control for the Antigravity app: says where it runs, and under
     # which name, then stays.
-    echo "remote-control serve in $(pwd) as $(grep -o '"cliRemoteControlHostname": *"[^"]*"' "$HOME/.gemini/config/config.json" | cut -d'"' -f4)" >> "$HOME/fake-acp.args"
-    exec sleep infinity ;;
+    real=$(getent passwd "$(id -un)" | cut -d: -f6)
+    echo "remote-control serve in $(pwd) home $HOME as $(grep -o '"cliRemoteControlHostname": *"[^"]*"' "$HOME/.gemini/config/config.json" | cut -d'"' -f4) rules $(test -f "$HOME/.gemini/GEMINI.md" && echo yes)" >> "$real/fake-acp.args"
+    exec python3 -c 'import time; time.sleep(10**9)' fake-remote-control-serve ;;
 esac
 echo "fake agy: $*" >&2
 exit 2

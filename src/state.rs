@@ -442,6 +442,10 @@ pub struct Space {
     /// the chats of the hub's page. Off unless turned on.
     #[serde(default, skip_serializing_if = "is_false")]
     pub antigravity_remote: bool,
+    /// The name the Antigravity app lists it under; its Remote Control
+    /// name (rc_name) unless set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub antigravity_name: Option<String>,
     /// Name shown in Remote Control on your phone or laptop. The Claude app
     /// names the environment after the work folder, so it is also the
     /// name of each agent's work folder.
@@ -688,6 +692,7 @@ impl Space {
             remote_control: true,
             codex_remote: false,
             antigravity_remote: false,
+            antigravity_name: None,
             rc_name: rc_name.to_string(),
             conversation: String::new(),
             created,
