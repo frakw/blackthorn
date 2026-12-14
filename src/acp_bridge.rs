@@ -903,7 +903,7 @@ const SAFE_OPTIONS: &[&str] = &[
 
 fn safe_option(kv: &str) -> bool {
     let k = kv
-        .split(|c: char| c == '=' || c == ' ')
+        .split(['=', ' '])
         .next()
         .unwrap_or("")
         .to_ascii_lowercase();
