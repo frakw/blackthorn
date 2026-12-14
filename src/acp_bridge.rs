@@ -903,7 +903,7 @@ const SAFE_OPTIONS: &[&str] = &[
 
 fn safe_option(kv: &str) -> bool {
     let k = kv
-        .split(['=', ' '])
+        .split(|c: char| c == '=' || c == ' ')
         .next()
         .unwrap_or("")
         .to_ascii_lowercase();
@@ -986,7 +986,7 @@ fn ssh_ok(words: &[(String, bool)]) -> bool {
                 _ => local_ok(o),
             })
     } else {
-        operands.first().is_some_and(|h| host_ok(h))
+        operands.first().copied().is_some_and(host_ok)
     }
 }
 
