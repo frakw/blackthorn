@@ -24,13 +24,21 @@ use std::net::{IpAddr, SocketAddr};
 
 const CSS: &str = include_str!("assets/app.css");
 const JS: &str = include_str!("assets/app.js");
+/// The new view of a Codex or Antigravity chat, made from web/chat.jsx
+/// (`npm run build` there), and the licenses of what is in it.
+const CHAT_JS: &str = include_str!("assets/chat.js");
+const CHAT_LICENSES: &str = include_str!("assets/chat-licenses.txt");
 const COOKIE: &str = "bt_session";
 /// Lets this browser type into chats (see Op::ChatUnlock).
 const CHAT_COOKIE: &str = "bt_chat";
+/// This browser shows Codex and Antigravity chats in the new view.
+const VIEW_COOKIE: &str = "bt_chat_view";
 
 thread_local! {
     /// This request's User-Agent and chat-unlock token, sent along to the
     /// API with every call made for it.
+    /// The request asked for the new chat view (VIEW_COOKIE).
+    static NEW_VIEW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static META: std::cell::RefCell<(Option<String>, Option<String>)> =
         const { std::cell::RefCell::new((None, None)) };
     /// This request's Accept-Language, for i18n::pick.
@@ -201,6 +209,7 @@ fn handle(req: http::Request) -> http::Response {
     let token = cookie(&req, COOKIE);
     let agent = req.header("User-Agent").next().map(String::from);
     META.with(|m| *m.borrow_mut() = (agent, cookie(&req, CHAT_COOKIE)));
+    NEW_VIEW.with(|v| v.set(raw_cookie(&req, VIEW_COOKIE).as_deref() == Some("new")));
     ACCEPT.with(|a| *a.borrow_mut() = req.header("Accept-Language").next().map(String::from));
     use_lang(None);
     let form = if method == "POST" {
@@ -213,6 +222,8 @@ fn handle(req: http::Request) -> http::Response {
     // A chat is redrawn often; a picture sent in it never changes.
     let cache = match reply {
         Reply::Picture(..) => "private, max-age=3600",
+        // Large; its address changes with it (chat_script).
+        _ if path == "/static/chat.js" => "private, max-age=604800",
         _ => "no-store",
     };
     let mut headers: Vec<(String, String)> = [
@@ -284,13 +295,17 @@ fn handle(req: http::Request) -> http::Response {
     }
 }
 
+/// A cookie that is one of the hub's tokens.
 fn cookie(req: &http::Request, name: &str) -> Option<String> {
+    raw_cookie(req, name).filter(|v| v.len() == 64 && v.chars().all(|c| c.is_ascii_hexdigit()))
+}
+
+fn raw_cookie(req: &http::Request, name: &str) -> Option<String> {
     req.header("Cookie")
         .flat_map(|v| v.split(';'))
         .filter_map(|kv| kv.trim().split_once('='))
         .find(|(k, _)| *k == name)
         .map(|(_, v)| v.to_string())
-        .filter(|v| v.len() == 64 && v.chars().all(|c| c.is_ascii_hexdigit()))
 }
 
 pub fn parse_form(s: &str) -> HashMap<String, String> {
@@ -376,6 +391,10 @@ fn route(
     match (method, path) {
         ("GET", "/static/app.css") => return Reply::Asset("text/css; charset=utf-8", CSS),
         ("GET", "/static/app.js") => return Reply::Asset("text/javascript; charset=utf-8", JS),
+        ("GET", "/static/chat.js") => {
+            return Reply::Asset("text/javascript; charset=utf-8", CHAT_JS)
+        }
+        ("GET", "/static/chat-licenses.txt") => return Reply::Text(CHAT_LICENSES.into()),
         ("GET", "/static/logo.svg") => return Reply::Asset("image/svg+xml", LOGO_FILE),
         ("GET", "/login") => {
             return login_page(query.get("err").map(|s| s.as_str()), f(query, "next"))
@@ -7585,6 +7604,7 @@ fn codex_page(
     } else {
         feed.who.as_str()
     };
+    let new_view = NEW_VIEW.with(|v| v.get());
     let composer = if !may {
         format!(
             "<p class=\"hint\">{}</p>",
@@ -7601,7 +7621,11 @@ fn codex_page(
             },
         )
         .unwrap_or_default();
-        format!(
+        let picker = codex_model_picker(&models, &feed.model, &feed.effort, true);
+        if new_view {
+            format!("<div class=\"composer-foot\">{picker}</div>")
+        } else {
+            format!(
             "<form method=\"post\" action=\"{here}/send\" id=\"composer\" class=\"composer\">{}\
              <div id=\"attached\" class=\"attached\"></div>\
              <div class=\"composer-row\">\
@@ -7614,9 +7638,10 @@ fn codex_page(
             csrf(c),
             tr!("Message {agent}", agent = who),
             t("Send"),
-            codex_model_picker(&models, &feed.model, &feed.effort, true),
+            picker,
             attach = t("Add files or pictures"),
         )
+        }
     };
     let export = (if feed.level >= Some(crate::state::Level::Manage) {
         move_pop(c, name, &here, false)
@@ -7659,6 +7684,18 @@ fn codex_page(
     } else {
         String::new()
     };
+    let view = |to: &str, label: &str| {
+        format!(
+            "<form method=\"post\" action=\"{here}/view\" class=\"inline\">{}\
+             <button name=\"view\" value=\"{to}\" class=\"link\">{label}</button></form>",
+            csrf(c)
+        )
+    };
+    let switch = if new_view {
+        view("classic", t("Classic view"))
+    } else {
+        view("new", t("Try the new view"))
+    };
     let older = if feed.more {
         format!(
             "<p class=\"older\"><a href=\"{here}?turns={}\">{}</a></p>",
@@ -7668,26 +7705,83 @@ fn codex_page(
     } else {
         String::new()
     };
-    let body = format!(
-        "<div class=\"codex-page\" data-feed=\"{here}/feed?turns={turns}\" data-version=\"{}\" data-csrf=\"{}\">\
-         <div class=\"page-head\"><div><p class=\"crumbs\"><a href=\"/space/{n}#{agent}-chats\">← {}</a></p>\
-         <h1 class=\"chat-h\" id=\"chat-title\">{}</h1></div><div class=\"buttons\">{rename}{archive}{export}<code class=\"hint\">{}</code></div></div>\
-         {older}<div class=\"chat-log\" id=\"chat-log\" aria-live=\"polite\" translate=\"no\">{}</div>\
-         <div id=\"chat-state\">{}</div>{composer}</div>",
-        feed.version,
-        esc(&c.csrf),
+    let head = format!(
+        "<div class=\"page-head\"><div><p class=\"crumbs\"><a href=\"/space/{n}#{agent}-chats\">← {}</a></p>\
+         <h1 class=\"chat-h\" id=\"chat-title\">{}</h1></div>\
+         <div class=\"buttons\">{switch}{rename}{archive}{export}<code class=\"hint\">{}</code></div></div>",
         esc(name),
         esc(if feed.title.is_empty() { t("New chat") } else { feed.title.as_str() }),
         esc(crate::codex::short_id(id)),
-        codex_items_html(&n, agent, &feed.items),
-        codex_state_html(c, &n, id, &feed),
     );
+    let state = codex_state_html(c, &n, id, &feed);
+    let body = if new_view {
+        format!(
+            "<div class=\"aui-page\" data-here=\"{here}\" data-csrf=\"{}\"{} data-placeholder=\"{}\">{head}\
+             <noscript><p class=\"flash err\">{}</p></noscript><div id=\"aui\"></div>\
+             <div id=\"chat-state\">{state}</div><div id=\"chat-foot\">{composer}</div></div>{}",
+            esc(&c.csrf),
+            if may && c.chat { " data-may=\"1\"" } else { "" },
+            esc(&tr!("Message {agent}", agent = who)),
+            t("The new view needs JavaScript."),
+            chat_script(),
+        )
+    } else {
+        format!(
+        "<div class=\"codex-page\" data-feed=\"{here}/feed?turns={turns}\" data-version=\"{}\" data-csrf=\"{}\">\
+         {head}{older}<div class=\"chat-log\" id=\"chat-log\" aria-live=\"polite\" translate=\"no\">{}</div>\
+         <div id=\"chat-state\">{}</div>{composer}</div>",
+        feed.version,
+        esc(&c.csrf),
+        codex_items_html(&n, agent, &feed.items),
+        state,
+    )
+    };
     let title = if feed.title.is_empty() {
         t("Chat").to_string()
     } else {
         feed.title.clone()
     };
     Reply::Html(200, page(c, &title, &body, flash))
+}
+
+/// The new view's script, under an address that changes when it does.
+fn chat_script() -> String {
+    format!(
+        "<script src=\"/static/chat.js?v={VERSION}-{}\" defer></script>",
+        CHAT_JS.len()
+    )
+}
+
+/// What the new view (web/chat.jsx) draws a chat's messages from: the items
+/// as they are, their files by name, with a picture's address.
+fn codex_items_json(n: &str, agent: &str, items: &[crate::codex::Item]) -> serde_json::Value {
+    let files = |it: &crate::codex::Item| -> Vec<serde_json::Value> {
+        it.files
+            .iter()
+            .map(|f| {
+                let name = crate::codex::shown_name(f);
+                match crate::codex::picture_of(f) {
+                    Some(p) => serde_json::json!({
+                        "name": name,
+                        "picture": format!(
+                            "/space/{n}/picture/{}/{}", url_encode(agent), url_encode(p)
+                        ),
+                    }),
+                    None => serde_json::json!({ "name": name }),
+                }
+            })
+            .collect()
+    };
+    items
+        .iter()
+        .map(|it| {
+            let mut v = serde_json::to_value(it).unwrap_or_default();
+            if !it.files.is_empty() {
+                v["files"] = files(it).into();
+            }
+            v
+        })
+        .collect()
 }
 
 fn codex_feed(
@@ -7719,19 +7813,24 @@ fn codex_feed(
             200,
             serde_json::json!({"same": true, "version": f.version}).to_string(),
         ),
-        Ok(f) => Reply::Json(
-            200,
-            serde_json::json!({
+        Ok(f) => {
+            let n = url_encode(name);
+            let mut v = serde_json::json!({
                 "version": f.version,
-                "html": codex_items_html(&url_encode(name), &f.agent, &f.items),
-                "state_html": codex_state_html(c, &url_encode(name), id, &f),
+                "state_html": codex_state_html(c, &n, id, &f),
                 "state": f.state,
                 "title": f.title,
                 "model": f.model,
                 "effort": f.effort,
-            })
-            .to_string(),
-        ),
+            });
+            if query.get("view").is_some_and(|v| v == "new") {
+                v["items"] = codex_items_json(&n, &f.agent, &f.items);
+                v["more"] = f.more.into();
+            } else {
+                v["html"] = codex_items_html(&n, &f.agent, &f.items).into();
+            }
+            Reply::Json(200, v.to_string())
+        }
         Err(e) => Reply::Json(400, serde_json::json!({ "error": e }).to_string()),
     }
 }
@@ -7762,6 +7861,19 @@ fn codex_post(
     };
     match action {
         "unlock" => unlock(c, form, &here),
+        // For this browser, all its Codex and Antigravity chats.
+        "view" => {
+            let view = match f(form, "view") {
+                "new" => "new; Max-Age=31536000",
+                _ => "; Max-Age=0",
+            };
+            Reply::Redirect(
+                here,
+                Some(format!(
+                    "{VIEW_COOKIE}={view}; HttpOnly; SameSite=Strict; Path=/"
+                )),
+            )
+        }
         "send" => {
             let r = get::<bool>(
                 c,

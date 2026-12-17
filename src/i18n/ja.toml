@@ -855,3 +855,7 @@
 "Queued: sent when {agent} is done with the message before." = "待機中：{agent} が前のメッセージを終えると送信されます。"
 "queued" = "待機中"
 "Removed" = "削除しました"
+"Classic view" = "従来の表示"
+"Try the new view" = "新しい表示を試す"
+"The new view needs JavaScript." = "新しい表示には JavaScript が必要です。"
+"To the newest message" = "最新のメッセージへ"

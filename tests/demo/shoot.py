@@ -124,6 +124,9 @@ def webkit(p):
     if codex_chat != "none":
         steps.append(("codex", lambda: shot(page, f"/space/ci-codex/codex/{codex_chat}",
                                             "webkit-codex", settle=2500)))
+        steps.append(("new view", lambda: shot(page, f"/space/ci-codex/codex/{codex_chat}",
+                                               "webkit-codex-new-view", settle=2500,
+                                               before=lambda p: p.locator('button[name="view"]').click())))
     for name, step in steps:
         try:
             step()

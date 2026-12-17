@@ -1167,6 +1167,45 @@ document.querySelectorAll(".codex-model").forEach(function (d) {
   if (m && e) m.addEventListener("change", function () { btEfforts(m, e); });
 });
 
+// The model and effort of a chat, in its page's message box: `chosen` goes
+// with the next message only once changed (see btEfforts). The new chat
+// view (web/chat.jsx) uses it too.
+function btModelPicker(root) {
+  var modelSel = root.querySelector(".model-pick");
+  var effortSel = root.querySelector(".effort-pick");
+  var note = root.querySelector(".model-note");
+  var changed = false;
+  [modelSel, effortSel].forEach(function (sel) {
+    if (sel) sel.addEventListener("change", function () { changed = true; if (note) note.hidden = false; });
+  });
+  var offers = function (sel, v) {
+    return Array.prototype.some.call(sel.options, function (o) { return o.value === v; });
+  };
+  return {
+    // What the chat uses now, unless another is being chosen here.
+    uses: function (j) {
+      if (changed || !modelSel || !effortSel || !j.model) return;
+      if (modelSel.value !== j.model) {
+        if (!offers(modelSel, j.model)) return;
+        modelSel.value = j.model;
+        btEfforts(modelSel, effortSel);
+      }
+      if (j.effort && effortSel.value !== j.effort) {
+        if (!offers(effortSel, j.effort)) effortSel.add(new Option(j.effort, j.effort));
+        effortSel.value = j.effort;
+        effortSel.parentNode.hidden = false;
+      }
+    },
+    chosen: function () {
+      return changed && modelSel ? { model: modelSel.value, effort: effortSel ? effortSel.value : "" } : {};
+    },
+    sent: function () {
+      changed = false;
+      if (note) note.hidden = true;
+    }
+  };
+}
+
 // A Codex chat's page: redrawn whenever the chat changes (parts opened
 // stay open), messages and answers sent without leaving the page.
 (function () {
@@ -1299,31 +1338,8 @@ document.querySelectorAll(".codex-model").forEach(function (d) {
       });
   };
 
-  // The model and effort: sent with the next message only once changed
-  // (see btEfforts).
-  var modelSel = form.querySelector(".model-pick");
-  var effortSel = form.querySelector(".effort-pick");
-  var note = form.querySelector(".model-note");
-  var changed = false;
-  [modelSel, effortSel].forEach(function (sel) {
-    if (sel) sel.addEventListener("change", function () { changed = true; if (note) note.hidden = false; });
-  });
-  // What the chat uses now, unless another is being chosen here.
-  nowUses = function (j) {
-    if (changed || !modelSel || !effortSel || !j.model) return;
-    if (modelSel.value !== j.model) {
-      if (!Array.prototype.some.call(modelSel.options, function (o) { return o.value === j.model; })) return;
-      modelSel.value = j.model;
-      btEfforts(modelSel, effortSel);
-    }
-    if (j.effort && effortSel.value !== j.effort) {
-      if (!Array.prototype.some.call(effortSel.options, function (o) { return o.value === j.effort; })) {
-        effortSel.add(new Option(j.effort, j.effort));
-      }
-      effortSel.value = j.effort;
-      effortSel.parentNode.hidden = false;
-    }
-  };
+  var picker = btModelPicker(form);
+  nowUses = picker.uses;
 
   // Files for the next message, saved in the space as they are added:
   // { name, path (once saved), preview (a picture), error }.
@@ -1421,10 +1437,8 @@ document.querySelectorAll(".codex-model").forEach(function (d) {
       text: text.value,
       files: ready.map(function (f) { return f.path; }).join("\n")
     };
-    if (changed && modelSel) {
-      fields.model = modelSel.value;
-      fields.effort = effortSel ? effortSel.value : "";
-    }
+    var chosen = picker.chosen();
+    Object.keys(chosen).forEach(function (k) { fields[k] = chosen[k]; });
     var button = form.querySelector(".send");
     button.disabled = true;
     post(form.action, fields)
@@ -1432,8 +1446,7 @@ document.querySelectorAll(".codex-model").forEach(function (d) {
         text.value = "";
         files = [];
         if (attached) drawFiles();
-        changed = false;
-        if (note) note.hidden = true;
+        picker.sent();
         grow();
         showError("");
         lively = true;

@@ -855,3 +855,7 @@
 "Queued: sent when {agent} is done with the message before." = "En attente : envoyé quand {agent} en aura fini avec le message précédent."
 "queued" = "en attente"
 "Removed" = "Retiré"
+"Classic view" = "Vue classique"
+"Try the new view" = "Essayer la nouvelle vue"
+"The new view needs JavaScript." = "La nouvelle vue a besoin de JavaScript."
+"To the newest message" = "Aller au message le plus récent"

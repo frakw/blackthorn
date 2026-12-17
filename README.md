@@ -528,6 +528,14 @@ chat again when the space restarts. Any other agent that speaks ACP runs
 the same way with `acp = true` (below). One space can run Claude, Codex,
 Antigravity and other ACP agents together, each with chats of its own.
 
+A Codex or Antigravity chat has two views. **Try the new view**, at the top
+of a chat, shows this browser's chats in one built on
+[assistant-ui](https://github.com/assistant-ui/assistant-ui): what is
+selected or opened stays so while an answer is written, and the messages
+scroll apart from the message box. **Classic view** goes back. Both do the
+same things; code is not coloured in the new one, and Claude's chats have the
+classic view only.
+
 Other terminal agents can run in a space too; you use them through
 `thorn attach`, the web UI's terminal view, or `thorn screen`/`send`.
 Declare them in the configuration:
@@ -1038,6 +1046,12 @@ cargo test                       # unit tests
 sudo cargo test -- --ignored     # also checks the generated rules with `nft -c`
 tests/e2e/run.sh                 # full test in throwaway Docker containers
 ```
+
+The new chat view is `web/chat.jsx`; what it builds into, `src/assets/chat.js`,
+is committed, so `cargo build` needs no Node. After a change, or an update of
+assistant-ui: `cd web && npm ci --ignore-scripts && npm run build && npm test`
+(the test needs `npx playwright install chromium`; CI runs it, and fails if
+the build was not committed).
 
 The end-to-end test starts a systemd container as the hub, two SSH targets
 and an "admin laptop", and checks isolation between spaces, the inbound

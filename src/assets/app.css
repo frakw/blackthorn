@@ -554,3 +554,23 @@ ul.agents { list-style: none; margin: 0 0 0.8rem; padding: 0; }
 ul.agents li { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; padding: 0.5rem 0; border-bottom: 1px solid var(--line); }
 ul.agents li .buttons { margin-left: auto; }
 
+
+/* The new chat view (web/chat.jsx): the messages scroll in a box of their
+   own between the page's head and the message box. */
+body:has(.aui-page) { display: flex; flex-direction: column; height: 100vh; height: 100dvh; }
+body:has(.aui-page) > .top { flex: none; }
+body:has(.aui-page) > main { flex: 1; min-height: 0; width: 100%; box-sizing: border-box; display: flex; flex-direction: column; padding-bottom: 0; }
+.aui-page { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+#aui, .aui-thread { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.aui-viewport { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.aui-viewport > * { flex: none; }
+.aui-foot { position: relative; flex: none; }
+.aui-foot #chat-state { max-height: 45vh; overflow-y: auto; }
+.aui-foot .composer { position: static; padding-bottom: 4px; }
+.aui-foot .composer[data-dragging] { outline: 2px dashed var(--accent); outline-offset: 4px; }
+.aui-down { position: absolute; top: -44px; left: 50%; width: 34px; height: 34px; margin-left: -17px; border-radius: 50%; padding: 0; background: var(--panel); }
+.aui-down:disabled { display: none; }
+.aui-plain { white-space: pre-wrap; }
+.aui-viewport .msg.assistant { display: flex; flex-direction: column; gap: 8px; }
+.aui-viewport .msg.assistant > * { margin: 0; max-width: 100%; }
+.aui-viewport .bubble p { margin: 0; }

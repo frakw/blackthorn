@@ -1072,6 +1072,22 @@ thorn antigravity show t1-antigravity "$gid" | grep -q -- '- \[~\] answer it' &&
 thorn antigravity show t1-antigravity "$gid" | grep -q "sent by hub:" && ok "and who sent the message" || fail "antigravity sender: $(thorn antigravity show t1-antigravity "$gid" 2>&1)"
 web_get /space/t1-antigravity | grep -q "/space/t1-antigravity/antigravity/$gid" && ok "the space page lists the chat" || fail "antigravity chats card"
 web_get "/space/t1-antigravity/antigravity/$gid" | grep -q "<strong>hello gemini</strong>" && ok "the chat page shows the answer as Markdown" || fail "antigravity page: $(web_get "/space/t1-antigravity/antigravity/$gid" | head -c 1500)"
+# The new view of a chat (web/test.mjs tries it in browsers): chosen for a
+# browser, and back.
+VC=$(csrf)
+web_get "/space/t1-antigravity/antigravity/$gid" | grep -q 'class="codex-page"' && ok "a chat opens in the classic view" || fail "classic view"
+r=$(web_post "/space/t1-antigravity/antigravity/$gid/view" --data-urlencode "csrf=$VC" --data-urlencode "view=new")
+page=$(web_get "/space/t1-antigravity/antigravity/$gid")
+case "$r" in */space/t1-antigravity/antigravity/$gid) grep -q 'class="aui-page"' <<<"$page" && grep -q '/static/chat.js?v=' <<<"$page" && ok "the new view can be chosen";; *) false;; esac || fail "new view: $r"
+feed=$(web_get "/space/t1-antigravity/antigravity/$gid/feed?view=new&turns=30&since=0")
+python3 -I -c '
+import json,sys
+j=json.load(sys.stdin)
+kinds=[i["kind"] for i in j["items"]]
+assert "user" in kinds and "agent" in kinds and "html" not in j and "state_html" in j and j["more"] is False' <<<"$feed" && ok "and reads the chat's messages as data" || fail "new view feed: $feed"
+web_get "/static/chat-licenses.txt" | grep -q "@assistant-ui/react" && ok "the licenses of what it uses are there" || fail "chat licenses"
+web_post "/space/t1-antigravity/antigravity/$gid/view" --data-urlencode "csrf=$VC" --data-urlencode "view=classic" >/dev/null
+web_get "/space/t1-antigravity/antigravity/$gid" | grep -q 'class="codex-page"' && ok "and the classic view again" || fail "back to the classic view"
 web_get /chats | grep -q "/space/t1-antigravity/antigravity/$gid" && web_get /chats | grep -q "Antigravity · ready" && ok "the Chats page lists Antigravity chats" || fail "antigravity on chats page"
 C=$(csrf)
 r=$(web_post /space/t1-antigravity/codex-new --data-urlencode "csrf=$C" --data-urlencode "agent=antigravity" --data-urlencode "text=run uptime on t1")

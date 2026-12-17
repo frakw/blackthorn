@@ -5,7 +5,8 @@
     tests/i18n/missing.py --list        # every message, in the order of the sources, as JSON
 
 It reads the messages the way src/i18n.rs's tests do: the string right
-after t(, tr!(, trt!(, nt( or t_dyn( in the Rust files, and after t( in app.js.
+after t(, tr!(, trt!(, nt( or t_dyn( in the Rust files, and after t( in app.js
+and web/chat.jsx.
 Standard library only (Python 3.11+ for tomllib).
 """
 import json
@@ -14,7 +15,8 @@ import sys
 import tomllib
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-MARKED = [("src/web.rs", True), ("src/map.rs", True), ("src/ops.rs", True), ("src/assets/app.js", False)]
+MARKED = [("src/web.rs", True), ("src/map.rs", True), ("src/ops.rs", True), ("src/assets/app.js", False),
+          ("web/chat.jsx", False)]
 
 
 def literal(src, at, rust):

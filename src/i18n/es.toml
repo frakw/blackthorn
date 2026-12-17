@@ -855,3 +855,7 @@
 "Queued: sent when {agent} is done with the message before." = "En cola: se envía cuando {agent} termine con el mensaje anterior."
 "queued" = "en cola"
 "Removed" = "Quitado"
+"Classic view" = "Vista clásica"
+"Try the new view" = "Probar la nueva vista"
+"The new view needs JavaScript." = "La nueva vista necesita JavaScript."
+"To the newest message" = "Ir al mensaje más reciente"

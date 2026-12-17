@@ -855,3 +855,7 @@
 "Queued: sent when {agent} is done with the message before." = "대기 중: {agent}가 앞의 메시지를 마치면 보냅니다."
 "queued" = "대기 중"
 "Removed" = "제거했습니다"
+"Classic view" = "기존 보기"
+"Try the new view" = "새 보기 사용해 보기"
+"The new view needs JavaScript." = "새 보기에는 JavaScript가 필요합니다."
+"To the newest message" = "최신 메시지로"

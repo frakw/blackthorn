@@ -1,0 +1,21 @@
+{
+  "name": "blackthorn-chat",
+  "description": "The new chat view, built on assistant-ui into ../src/assets/chat.js",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node test.mjs"
+  },
+  "dependencies": {
+    "@assistant-ui/react": "0.15.40",
+    "@assistant-ui/react-markdown": "0.14.27",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "remark-gfm": "4.0.1"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "playwright": "1.66.0"
+  }
+}

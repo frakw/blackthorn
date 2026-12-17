@@ -855,3 +855,7 @@
 "Queued: sent when {agent} is done with the message before." = "已排队：{agent} 处理完前一条消息后就会发送。"
 "queued" = "已排队"
 "Removed" = "已移除"
+"Classic view" = "经典界面"
+"Try the new view" = "试用新界面"
+"The new view needs JavaScript." = "新界面需要 JavaScript。"
+"To the newest message" = "跳到最新消息"

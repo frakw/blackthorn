@@ -6,3 +6,5 @@
 /apps/src-tauri/icons
 /apps/src-tauri/node_modules
 /apps/src-tauri/package-lock.json
+node_modules
+web/shot-*.png

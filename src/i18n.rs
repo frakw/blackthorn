@@ -11,7 +11,7 @@
 //! - `trt!(…)`: as `tr!`, for plain text (escaped where it is shown);
 //! - `nt("…")`: marks text kept somewhere (a table, another module) and
 //!   translated where it is shown, with `t` or `t_dyn`;
-//! - in app.js, `t("Copied")` and `t("Remove {name}", {name: a})`.
+//! - in app.js and web/chat.jsx, `t("Copied")` and `t("Remove {name}", {name: a})`.
 //!
 //! A message is a whole sentence, inline markup and all (`<code>`, `<b>`,
 //! `<a href="{url}">`), so each language can order it its own way. The
@@ -55,6 +55,8 @@ const SOURCES: &[(&str, &str)] = &[
 
 /// The script the pages load: its messages go to the page with it.
 const JS: &str = include_str!("assets/app.js");
+/// The new chat view's source: what is built from it has other names.
+const CHAT_JSX: &str = include_str!("../web/chat.jsx");
 
 thread_local! {
     /// The language of what this thread is answering now.
@@ -262,7 +264,11 @@ pub fn js_messages() -> String {
     if lang == "en" {
         return "{}".into();
     }
-    let keys = KEYS.get_or_init(|| marked(JS, false));
+    let keys = KEYS.get_or_init(|| {
+        let mut all = marked(JS, false);
+        all.extend(marked(CHAT_JSX, false));
+        all
+    });
     let map: serde_json::Map<String, serde_json::Value> = keys
         .iter()
         .filter_map(|k| Some((k.clone(), lookup(lang, k)?.to_string().into())))
@@ -384,6 +390,7 @@ mod tests {
         (include_str!("map.rs"), true),
         (include_str!("ops.rs"), true),
         (include_str!("assets/app.js"), false),
+        (CHAT_JSX, false),
     ];
 
     fn all_messages() -> BTreeSet<String> {

@@ -53,6 +53,31 @@ jobs:
           grep -E 'FAIL:|^error' e2e.log | head -10 | sed 's/^/::error::/' || true
           exit $s
 
+  # The new chat view: its committed build is what web/ makes, and it works
+  # in real browsers under the hub's page policy.
+  chat-view:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 26
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: src/assets/chat.js is up to date
+        run: |
+          npm run build
+          git diff --exit-code --stat -- ../src/assets || { echo "::error::src/assets/chat.js is not what web/ makes; run npm run build in web/"; exit 1; }
+      - run: npx playwright install --with-deps chromium webkit >/dev/null
+      - name: in Chromium and WebKit
+        run: |
+          for b in chromium webkit; do
+            npm test -- "$b" 2>&1 | tee test.log
+            [ "${PIPESTATUS[0]}" = 0 ] || { grep -A3 FAIL test.log | head -20 | sed 's/^/::error::/'; exit 1; }
+          done
+
   # The same static builds as a release, so a tag never finds them broken.
   musl:
     runs-on: ubuntu-24.04
