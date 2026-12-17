@@ -95,6 +95,9 @@ pub struct Feed {
     /// for an account that may decide on them).
     #[serde(default)]
     pub asks: Vec<crate::asks::Ask>,
+    /// Messages Claude Code holds until it gets to them, next first.
+    #[serde(default)]
+    pub queued: Vec<String>,
 }
 
 /// The models and effort levels the chat page offers (Claude Code's
@@ -197,6 +200,15 @@ pub fn feed(name: &str, id: &str, from: Option<u64>, before: Option<u64>) -> Res
     let model = last_model(&lines);
     let typing = target(s, r, &id).is_some();
     let screen = screen(s, r, &id, &path);
+    let queued = if matches!(screen.state.as_str(), "busy" | "asking") {
+        let start = len.saturating_sub(QUEUE_WINDOW);
+        f.seek(SeekFrom::Start(start))?;
+        let mut tail = Vec::new();
+        (&mut f).take(len - start).read_to_end(&mut tail)?;
+        waiting(&String::from_utf8_lossy(&tail))
+    } else {
+        Vec::new()
+    };
     // The name is near the end; read again with each start over.
     let title = if reset {
         crate::ops::chat_title(&String::from_utf8_lossy(text))
@@ -219,7 +231,42 @@ pub fn feed(name: &str, id: &str, from: Option<u64>, before: Option<u64>) -> Res
         effort,
         level: None,
         asks: Vec::new(),
+        queued,
     })
+}
+
+/// How much of a transcript's end is read for the messages waiting.
+const QUEUE_WINDOW: u64 = 1 << 20;
+
+/// The messages typed while Claude worked that it has not got to yet, as
+/// the transcript logs its queue. It may start amid them.
+fn waiting(text: &str) -> Vec<String> {
+    let mut q: Vec<String> = Vec::new();
+    for l in text.lines().filter(|l| l.contains("\"queue-operation\"")) {
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(l) else {
+            continue;
+        };
+        if v["type"] != "queue-operation" {
+            continue;
+        }
+        let content = v["content"].as_str();
+        match v["operation"].as_str() {
+            Some("enqueue") => q.push(content.unwrap_or("").to_string()),
+            Some("dequeue") if !q.is_empty() => {
+                q.remove(0);
+            }
+            Some("remove") => {
+                if let Some(i) = q.iter().position(|m| Some(m.as_str()) == content) {
+                    q.remove(i);
+                }
+            }
+            Some("popAll") => q.clear(),
+            _ => {}
+        }
+    }
+    // Others than people queue things too.
+    q.retain(|m| user_note(m).is_some_and(|i| i.kind == "user"));
+    q.into_iter().map(|m| clip(&m, MAX_TEXT)).collect()
 }
 
 /// Marks the messages sent from the hub with who sent them, matching
@@ -436,6 +483,19 @@ pub fn parse(text: &str) -> Vec<Item> {
                 }
                 _ => {}
             },
+            // Sent while Claude worked, and read in the middle of it.
+            Some("attachment")
+                if v["attachment"]["type"] == "queued_command"
+                    && v["attachment"]["commandMode"] == "prompt" =>
+            {
+                match &v["attachment"]["prompt"] {
+                    serde_json::Value::String(s) => out.extend(user_note(s)),
+                    parts => {
+                        let t = content_text(parts);
+                        out.extend(user_note(&t));
+                    }
+                }
+            }
             Some("assistant") => {
                 for p in content.as_array().into_iter().flatten() {
                     match p["type"].as_str() {
@@ -796,6 +856,52 @@ pub fn save_upload(s: &Run, filename: &str, data: &[u8]) -> Result<String> {
     Ok(rel)
 }
 
+/// A picture sent with a message of `agent`'s chats (a name in .uploads),
+/// for the chat page: a real file of the space's own, reached without
+/// following a link it may have put there.
+pub fn picture(space: &str, agent: &str, file: &str) -> Result<Vec<u8>> {
+    use std::os::fd::AsRawFd;
+    sys::require_root()?;
+    let rel = format!(".uploads/{file}");
+    if !crate::codex::upload_ok(&rel) || !crate::codex::is_picture(&rel) {
+        bail!("no such picture");
+    }
+    let (_, state) = ctx::read_only()?;
+    let s = state.space(space)?;
+    let r = s
+        .run(agent)
+        .with_context(|| format!("space {space} has no {agent}"))?;
+    let uid = crate::ops::space_uid(&r.key)?;
+    let dir = sys::dir_in(&r.home(), &r.dir)?.context("no such picture")?;
+    let up = sys::dir_in(
+        Path::new(&format!("/proc/self/fd/{}", dir.as_raw_fd())),
+        ".uploads",
+    )?
+    .context("no such picture")?;
+    let path = format!("/proc/self/fd/{}/{file}", up.as_raw_fd());
+    let Ok(f) = open_own(Path::new(&path), uid) else {
+        bail!("no such picture");
+    };
+    let mut data = Vec::new();
+    f.take(MAX_UPLOAD as u64 + 1).read_to_end(&mut data)?;
+    if data.len() > MAX_UPLOAD {
+        bail!("that picture is too large");
+    }
+    Ok(data)
+}
+
+/// The pictures a message mentions as files added on the hub
+/// (@.uploads/…): their names there.
+pub fn pictures_in(text: &str) -> Vec<String> {
+    text.split_whitespace()
+        .filter_map(|w| w.strip_prefix('@'))
+        .filter(|w| w.starts_with(".uploads/"))
+        .filter_map(crate::codex::picture_of)
+        .take(20)
+        .map(str::to_string)
+        .collect()
+}
+
 /// A slash command the chat page offers.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct SlashCommand {
@@ -908,6 +1014,35 @@ fn own_skills(dir: &Path, uid: u32, out: &mut Vec<SlashCommand>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn messages_waiting_for_claude() {
+        let op = |op: &str, c: &str| {
+            serde_json::json!({"type": "queue-operation", "operation": op, "content": c})
+                .to_string()
+        };
+        let text = [
+            op("dequeue", ""),
+            op("enqueue", "one"),
+            op("enqueue", "<task-notification>x</task-notification>"),
+            op("enqueue", "two"),
+            op("enqueue", "three"),
+            op("dequeue", ""),
+            op("remove", "two"),
+        ]
+        .join("\n");
+        assert_eq!(waiting(&text), ["three"]);
+        // Read while Claude was at work: shown as any message.
+        let a = serde_json::json!({"type": "attachment", "attachment": {
+            "type": "queued_command", "commandMode": "prompt", "prompt": "two"}});
+        let items = parse(&a.to_string());
+        assert_eq!(
+            (items[0].kind.as_str(), items[0].text.as_str()),
+            ("user", "two")
+        );
+        let t = "look @.uploads/20261129-101500-shot.png @.uploads/a.txt @x.png";
+        assert_eq!(pictures_in(t), ["20261129-101500-shot.png"]);
+    }
 
     #[test]
     fn transcript_items() {

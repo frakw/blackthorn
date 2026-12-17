@@ -9,9 +9,10 @@ ACP=$(cat <<'PY'
 #   "run ..."   asks permission to run `ssh t1 uptime` ("run: CMD": CMD), then
 #               "runs" it or not;
 #   "slow ..."  works until cancelled;
+#   "pause ..." works three seconds, then answers;
 #   "name ..."  names the chat (session_info_update);
 #   anything else is answered at once ("You said: ...").
-import json, os, sys, uuid
+import json, os, sys, threading, uuid
 
 HOME = os.environ["HOME"]
 STORE = os.path.join(HOME, ".fake-acp.json")
@@ -30,6 +31,23 @@ sessions = load()  # id -> [[role, text], ...]
 waiting = {}  # session -> (prompt request id, what)
 asked = {}  # our request id -> session
 next_id = [1000]
+
+
+# Each chat's model and thinking level, forgotten when the agent ends.
+config = {}
+
+
+def options(sid):
+    c = config.setdefault(sid, {"model": "fake-pro", "thought": "high"})
+    levels = ["low", "high"] if c["model"] == "fake-pro" else ["low"]
+    if c["thought"] not in levels:
+        c["thought"] = levels[0]
+    return [
+        {"id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": c["model"],
+         "options": [{"group": "g", "name": "Gemini", "options": [
+             {"value": "fake-pro", "name": "Fake Pro"}, {"value": "fake-flash", "name": "Fake Flash"}]}]},
+        {"id": "thought", "name": "Thinking", "category": "thought_level", "type": "select",
+         "currentValue": c["thought"], "options": [{"value": v, "name": v.title()} for v in levels]}]
 
 
 def save():
@@ -78,7 +96,9 @@ def prompt(rid, p):
     sid = p["sessionId"]
     text = " ".join(c.get("text", "") for c in p["prompt"] if c.get("type") == "text")
     kinds = ",".join(c.get("type", "?") for c in p["prompt"])
-    record("session/prompt " + kinds)
+    options(sid)
+    record("session/prompt %s model=%s thought=%s text=%s" % (
+        kinds, config[sid]["model"], config[sid]["thought"], text))
     sessions.setdefault(sid, []).append(["user", text])
     save()
     waiting[sid] = (rid, text)
@@ -98,6 +118,13 @@ def prompt(rid, p):
         return
     if text.startswith("slow"):
         note(sid, {"sessionUpdate": "agent_thought_chunk", "content": {"type": "text", "text": "working slowly"}})
+        return
+    if text.startswith("pause"):
+        def done():
+            if sid in waiting:
+                say(sid, "You said: **" + text + "**")
+                end(sid, "end_turn")
+        threading.Timer(3, done).start()
         return
     if text.startswith("name"):
         note(sid, {"sessionUpdate": "session_info_update", "title": "Named by the agent"})
@@ -163,7 +190,7 @@ def handle(m):
         sessions[sid] = []
         save()
         record("session/new cwd=%s key=%s" % (p.get("cwd"), "yes" if os.environ.get("GEMINI_API_KEY") else "no"))
-        r = {"sessionId": sid}
+        r = {"sessionId": sid, "configOptions": options(sid)}
     elif method == "session/load":
         sid = p.get("sessionId")
         if sid not in sessions:
@@ -173,7 +200,18 @@ def handle(m):
         for role, text in sessions[sid]:
             kind = "user_message_chunk" if role == "user" else "agent_message_chunk"
             note(sid, {"sessionUpdate": kind, "content": {"type": "text", "text": text}})
-        r = None
+        r = {"configOptions": options(sid)}
+    elif method == "session/set_config_option":
+        sid = p.get("sessionId")
+        key = p.get("configId")
+        found = [o for o in options(sid) if o["id"] == key]
+        values = [v["value"] for o in found for x in o["options"] for v in x.get("options", [x])]
+        if p.get("value") not in values:
+            out({"id": mid, "error": {"code": -32602, "message": "no such value"}})
+            return
+        config[sid][key] = p["value"]
+        record("session/set_config_option %s=%s" % (key, p["value"]))
+        r = {"configOptions": options(sid)}
     elif method == "session/prompt":
         if p.get("sessionId") not in sessions:
             out({"id": mid, "error": {"code": -32002, "message": "no such session"}})

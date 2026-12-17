@@ -53,7 +53,8 @@ pub struct Item {
     /// Who sent a message from the hub (set by the hub, from its log).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub by: Option<String>,
-    /// Files that came with a message: pictures and other files, by name.
+    /// Files that came with a message: those added on the hub by their path
+    /// (.uploads/…), others by name.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<String>,
 }
@@ -121,6 +122,55 @@ pub fn is_picture(path: &str) -> bool {
     [".png", ".jpg", ".jpeg", ".gif", ".webp"]
         .iter()
         .any(|e| p.ends_with(e))
+}
+
+/// The type of a picture `is_picture` takes.
+pub fn picture_type(path: &str) -> &'static str {
+    let p = path.to_ascii_lowercase();
+    if p.ends_with(".png") {
+        "image/png"
+    } else if p.ends_with(".gif") {
+        "image/gif"
+    } else if p.ends_with(".webp") {
+        "image/webp"
+    } else {
+        "image/jpeg"
+    }
+}
+
+/// Saved as <yyyymmdd>-<hhmmss>-<name>: the length of what comes before
+/// the name.
+fn stamp_len(f: &str) -> usize {
+    let b = f.as_bytes();
+    let stamped = b.len() > 16
+        && b[8] == b'-'
+        && b[15] == b'-'
+        && b[..15]
+            .iter()
+            .enumerate()
+            .all(|(i, c)| i == 8 || c.is_ascii_digit());
+    if stamped {
+        16
+    } else {
+        0
+    }
+}
+
+/// A message's file as people named it: no folder, no time.
+pub fn shown_name(path: &str) -> &str {
+    let f = path.rsplit('/').next().unwrap_or(path);
+    &f[stamp_len(f)..]
+}
+
+/// The name in .uploads of a message's picture, if it is one added on the
+/// hub (older chats of ACP agents keep only that name).
+pub fn picture_of(file: &str) -> Option<&str> {
+    let f = match file.strip_prefix(".uploads/") {
+        Some(f) => f,
+        None if stamp_len(file) > 0 => file,
+        None => return None,
+    };
+    (is_picture(f) && upload_ok(&format!(".uploads/{f}"))).then_some(f)
 }
 
 /// Something Codex waits on an answer for.
@@ -210,6 +260,27 @@ pub struct Feed {
     /// The agent's name to show, "Codex", "Antigravity" (set by the hub).
     #[serde(default)]
     pub who: String,
+    /// Which agent of the space it is ("codex", "antigravity"; set by the
+    /// hub): its chats' address on the web.
+    #[serde(default)]
+    pub agent: String,
+    /// Messages waiting for the turn under way to end, next first.
+    #[serde(default)]
+    pub queued: Vec<Queued>,
+    /// They wait for a person to send them on (after a stop or an error).
+    #[serde(default)]
+    pub held: bool,
+}
+
+/// A message waiting its turn in a chat.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct Queued {
+    /// The bridge's number for it.
+    pub key: u64,
+    #[serde(default)]
+    pub text: String,
+    #[serde(default)]
+    pub with: With,
 }
 
 /// A chat id: Codex makes UUIDs; ACP agents their own session ids, taken
@@ -249,16 +320,12 @@ fn user_text(content: &Value) -> (String, Vec<String>) {
     let mut files = Vec::new();
     let name = |p: &str| -> String {
         let f = p.rsplit('/').next().unwrap_or(p);
-        // Saved as <yyyymmdd>-<hhmmss>-<name>.
-        let b = f.as_bytes();
-        let stamped = b.len() > 16
-            && b[8] == b'-'
-            && b[15] == b'-'
-            && b[..15]
-                .iter()
-                .enumerate()
-                .all(|(i, c)| i == 8 || c.is_ascii_digit());
-        clip(if stamped { &f[16..] } else { f }, 200)
+        let up = format!(".uploads/{f}");
+        if p.ends_with(&up) && upload_ok(&up) {
+            up
+        } else {
+            clip(f, 200)
+        }
     };
     for c in content.as_array().into_iter().flatten() {
         match c["type"].as_str().unwrap_or("") {
@@ -608,9 +675,22 @@ pub fn tick(state: &crate::state::State) {
     }
 }
 
-/// The space, which must run an agent behind a bridge (Codex, or one
-/// speaking ACP). `key` names its activity log; `run` is that agent,
-/// whose bridge is asked.
+/// A space, and which of its agents behind a bridge is meant (None: the
+/// only one it has).
+#[derive(Debug, Clone, Copy)]
+pub struct At<'a> {
+    pub space: &'a str,
+    pub agent: Option<&'a str>,
+}
+
+impl<'a> At<'a> {
+    pub fn new(space: &'a str, agent: Option<&'a str>) -> At<'a> {
+        At { space, agent }
+    }
+}
+
+/// The agent meant, behind its bridge. `key` names the space's activity
+/// log; `run` is that agent, whose bridge is asked.
 struct Target {
     key: String,
     run: crate::state::Run,
@@ -623,25 +703,55 @@ impl Target {
     }
 }
 
-fn space(name: &str) -> Result<Target> {
-    sys::require_root()?;
-    let (cfg, state) = ctx::read_only()?;
-    let s = state.space(name)?;
-    match s.agents.iter().find(|r| cfg.bridged(&r.agent)) {
-        Some(r) => Ok(Target {
-            key: s.key.clone(),
-            run: r.clone(),
-        }),
-        None => bail!(
-            "space {name} runs {}, whose chats are not on the hub",
-            s.agents_text()
-        ),
+/// Which of a space's bridged agents is meant. `strict`: the one named or
+/// none. Otherwise "codex" also finds the only one of a space without
+/// Codex: pages and links from before each agent had an address of its own
+/// say "codex" for all of them.
+fn pick(bridged: &[&str], agent: Option<&str>, strict: bool) -> std::result::Result<usize, String> {
+    let names = || bridged.join(", ");
+    match agent {
+        Some(a) => match bridged.iter().position(|b| *b == a) {
+            Some(i) => Ok(i),
+            None if !strict && a == crate::config::CODEX && bridged.len() == 1 => Ok(0),
+            None => Err(format!("has no {a} with chats on the hub")),
+        },
+        None => match bridged.len() {
+            1 => Ok(0),
+            0 => Err("has no agent whose chats are on the hub".into()),
+            _ => Err(format!(
+                "has several agents whose chats are on the hub ({}): say which",
+                names()
+            )),
+        },
     }
 }
 
-/// The space's agent whose chats are on the hub ("codex", "antigravity").
-pub fn agent(name: &str) -> Result<String> {
-    Ok(space(name)?.run.agent)
+fn find(at: At, strict: bool) -> Result<Target> {
+    sys::require_root()?;
+    let (cfg, state) = ctx::read_only()?;
+    let s = state.space(at.space)?;
+    let runs: Vec<_> = s.agents.iter().filter(|r| cfg.bridged(&r.agent)).collect();
+    let names: Vec<&str> = runs.iter().map(|r| r.agent.as_str()).collect();
+    match pick(&names, at.agent, strict) {
+        Ok(i) => Ok(Target {
+            key: s.key.clone(),
+            run: runs[i].clone(),
+        }),
+        Err(why) => bail!("space {} {why} (it runs {})", at.space, s.agents_text()),
+    }
+}
+
+fn space(at: At) -> Result<Target> {
+    find(at, false)
+}
+
+/// The agent whose chats a command is about: `want` (the command's own, as
+/// in `thorn codex`) where the space has it, else the only one it has.
+pub fn prefer(space: &str, want: &str) -> Result<String> {
+    if let Ok(t) = find(At::new(space, Some(want)), true) {
+        return Ok(t.run.agent);
+    }
+    Ok(find(At::new(space, None), true)?.run.agent)
 }
 
 const QUICK: Duration = Duration::from_secs(20);
@@ -671,8 +781,8 @@ fn check_id(id: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn chats(name: &str) -> Result<Vec<Chat>> {
-    let s = space(name)?;
+pub fn chats(at: At) -> Result<Vec<Chat>> {
+    let s = space(at)?;
     Ok(serde_json::from_value(call(
         &s.run.key,
         json!({"op": "list"}),
@@ -682,9 +792,9 @@ pub fn chats(name: &str) -> Result<Vec<Chat>> {
 
 /// A chat's latest `turns` turns (with who sent each message from the
 /// hub), unless nothing changed since `since`.
-pub fn feed(name: &str, id: &str, since: u64, turns: u32) -> Result<Feed> {
+pub fn feed(at: At, id: &str, since: u64, turns: u32) -> Result<Feed> {
     check_id(id)?;
-    let s = space(name)?;
+    let s = space(at)?;
     let v = call(
         &s.run.key,
         json!({"op": "feed", "id": id, "since": since, "turns": turns.clamp(1, 500)}),
@@ -692,6 +802,7 @@ pub fn feed(name: &str, id: &str, since: u64, turns: u32) -> Result<Feed> {
     )?;
     let mut f: Feed = serde_json::from_value(v)?;
     f.who = s.who();
+    f.agent = s.run.agent.clone();
     if f.items.iter().any(|i| i.kind == "user") {
         let mut sent = crate::activity::sent_to(&s.key, id);
         for it in f.items.iter_mut().filter(|i| i.kind == "user") {
@@ -712,11 +823,8 @@ fn check_with(with: &With) -> Result<()> {
     if let Some(f) = with.files.iter().find(|f| !upload_ok(f)) {
         bail!("not a file added here: {f}");
     }
-    let word = |w: &str| {
-        w.len() <= 80
-            && w.chars()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ':' | '/'))
-    };
+    // The bridge takes only those the agent offers.
+    let word = |w: &str| w.len() <= 200 && !w.chars().any(char::is_control);
     if !word(with.model.as_str()) || !word(with.effort.as_str()) {
         bail!("no such model or effort");
     }
@@ -758,14 +866,14 @@ fn with_note(with: &With) -> String {
 /// Starts a chat with its first message; its id.
 /// Starts a chat with its first message; `title`, if not empty, names it
 /// (else Codex does).
-pub fn new(name: &str, text: &str, with: &With, title: &str, by: &str) -> Result<String> {
+pub fn new(at: At, text: &str, with: &With, title: &str, by: &str) -> Result<String> {
     check_with(with)?;
     let text = check_text(text, with)?;
     let title = title.trim();
     if !title.is_empty() {
         check_title(title)?;
     }
-    let s = space(name)?;
+    let s = find(at, true)?;
     let v = call(
         &s.run.key,
         json!({"op": "new", "text": text, "with": with}),
@@ -777,8 +885,8 @@ pub fn new(name: &str, text: &str, with: &With, title: &str, by: &str) -> Result
     if !title.is_empty() {
         // The chat is there either way: a name that did not take is no
         // reason to lose it.
-        if let Err(e) = rename(name, &id, title) {
-            eprintln!("{name}: naming chat {id}: {e:#}");
+        if let Err(e) = rename(at, &id, title) {
+            eprintln!("{}: naming chat {id}: {e:#}", at.space);
         }
     }
     Ok(id)
@@ -791,39 +899,62 @@ fn check_title(title: &str) -> Result<()> {
     Ok(())
 }
 
-/// Sends a message: a new turn, or (while Codex works) more for the turn
-/// it is on.
-pub fn send(name: &str, id: &str, text: &str, with: &With, by: &str) -> Result<()> {
+/// Sends a message: a new turn; or, while the agent works, more for the
+/// turn it is on (Codex) or the next once that ends (the others): then
+/// true, it is queued.
+pub fn send(at: At, id: &str, text: &str, with: &With, by: &str) -> Result<bool> {
     check_id(id)?;
     check_with(with)?;
     let text = check_text(text, with)?;
-    let s = space(name)?;
-    call(
+    let s = space(at)?;
+    let v = call(
         &s.run.key,
         json!({"op": "send", "id": id, "text": text, "with": with}),
         SLOW,
     )?;
     crate::activity::record(&s.key, id, by, text, &with_note(with))?;
+    Ok(v["queued"].as_bool().unwrap_or(false))
+}
+
+/// Sends the messages held in a chat's queue on.
+pub fn resume(at: At, id: &str, by: &str) -> Result<()> {
+    check_id(id)?;
+    let s = space(at)?;
+    call(&s.run.key, json!({"op": "resume", "id": id}), QUICK)?;
+    crate::activity::record(&s.key, id, by, "", "sent the queued messages on")?;
+    Ok(())
+}
+
+/// Takes a message out of a chat's queue.
+pub fn unqueue(at: At, id: &str, key: u64, by: &str) -> Result<()> {
+    check_id(id)?;
+    let s = space(at)?;
+    call(
+        &s.run.key,
+        json!({"op": "unqueue", "id": id, "key": key}),
+        QUICK,
+    )?;
+    crate::activity::record(&s.key, id, by, "", "took a queued message back")?;
     Ok(())
 }
 
 /// Saves a file for the space's chats, as the space's user, in .uploads
 /// in its folder: the path to send with a message.
-pub fn upload(name: &str, filename: &str, data: &[u8], by: &str) -> Result<String> {
-    let s = space(name)?;
+pub fn upload(at: At, filename: &str, data: &[u8], by: &str) -> Result<String> {
+    let s = space(at)?;
     let rel = crate::chat::save_upload(&s.run, filename, data)?;
     crate::activity::record(&s.key, "", by, "", &format!("added the file {rel}"))?;
     Ok(rel)
 }
 
 /// The models Codex offers (what the bridge read from it, bounded).
-pub fn models(name: &str) -> Result<Vec<Model>> {
-    let s = space(name)?;
+pub fn models(at: At) -> Result<Vec<Model>> {
+    let s = space(at)?;
     let mut list: Vec<Model> =
         serde_json::from_value(call(&s.run.key, json!({"op": "models"}), SLOW)?)?;
     list.truncate(100);
     for m in &mut list {
-        m.id = clip(&m.id, 80);
+        m.id = clip(&m.id, 200);
         m.name = clip(&m.name, 80);
         m.efforts.truncate(12);
         for e in &mut m.efforts {
@@ -834,9 +965,9 @@ pub fn models(name: &str) -> Result<Vec<Model>> {
     Ok(list)
 }
 
-pub fn stop(name: &str, id: &str, by: &str) -> Result<()> {
+pub fn stop(at: At, id: &str, by: &str) -> Result<()> {
     check_id(id)?;
-    let s = space(name)?;
+    let s = space(at)?;
     call(&s.run.key, json!({"op": "stop", "id": id}), QUICK)?;
     crate::activity::record(&s.key, id, by, "", &format!("stopped {}", s.who()))?;
     Ok(())
@@ -846,7 +977,7 @@ pub fn stop(name: &str, id: &str, by: &str) -> Result<()> {
 /// this chat), "decline" (Codex goes on without it), "cancel" (and stop);
 /// for questions, `answers` by question id.
 pub fn answer(
-    name: &str,
+    at: At,
     id: &str,
     ask: u64,
     decision: &str,
@@ -857,7 +988,7 @@ pub fn answer(
     if !matches!(decision, "accept" | "session" | "decline" | "cancel") {
         bail!("answer accept, session, decline or cancel");
     }
-    let s = space(name)?;
+    let s = space(at)?;
     call(
         &s.run.key,
         json!({"op": "answer", "id": id, "ask": ask, "decision": decision, "answers": answers}),
@@ -873,11 +1004,11 @@ pub fn answer(
     Ok(())
 }
 
-pub fn rename(name: &str, id: &str, title: &str) -> Result<()> {
+pub fn rename(at: At, id: &str, title: &str) -> Result<()> {
     check_id(id)?;
     let title = title.trim();
     check_title(title)?;
-    let s = space(name)?;
+    let s = space(at)?;
     call(
         &s.run.key,
         json!({"op": "name", "id": id, "name": title}),
@@ -887,17 +1018,17 @@ pub fn rename(name: &str, id: &str, title: &str) -> Result<()> {
 }
 
 /// Archives a chat: Codex keeps it, out of the list.
-pub fn archive(name: &str, id: &str) -> Result<()> {
+pub fn archive(at: At, id: &str) -> Result<()> {
     check_id(id)?;
-    let s = space(name)?;
+    let s = space(at)?;
     call(&s.run.key, json!({"op": "archive", "id": id}), QUICK)?;
     Ok(())
 }
 
 /// Deletes a chat: Codex removes it for good, here and in the Codex app.
-pub fn delete(name: &str, id: &str, by: &str) -> Result<()> {
+pub fn delete(at: At, id: &str, by: &str) -> Result<()> {
     check_id(id)?;
-    let s = space(name)?;
+    let s = space(at)?;
     call(&s.run.key, json!({"op": "delete", "id": id}), QUICK)?;
     crate::activity::record(
         &s.key,
@@ -943,8 +1074,8 @@ pub struct Device {
     pub seen: u64,
 }
 
-pub fn remote(name: &str) -> Result<Remote> {
-    let s = space(name)?;
+pub fn remote(at: At) -> Result<Remote> {
+    let s = space(at)?;
     let v = call(&s.run.key, json!({"op": "remote", "what": "status"}), QUICK)?;
     Ok(Remote {
         on: v["on"].as_bool().unwrap_or(false),
@@ -974,8 +1105,8 @@ fn pairing_of(v: &Value) -> Option<Pairing> {
 }
 
 /// A short-lived code that pairs a device's Codex app with the space.
-pub fn pair(name: &str, by: &str) -> Result<Pairing> {
-    let s = space(name)?;
+pub fn pair(at: At, by: &str) -> Result<Pairing> {
+    let s = space(at)?;
     let v = call(&s.run.key, json!({"op": "remote", "what": "pair"}), QUICK)?;
     let Some(p) = pairing_of(&v) else {
         bail!("Codex gave no pairing code");
@@ -990,8 +1121,8 @@ pub fn pair(name: &str, by: &str) -> Result<Pairing> {
     Ok(p)
 }
 
-pub fn devices(name: &str) -> Result<Vec<Device>> {
-    let s = space(name)?;
+pub fn devices(at: At) -> Result<Vec<Device>> {
+    let s = space(at)?;
     let v = call(
         &s.run.key,
         json!({"op": "remote", "what": "devices"}),
@@ -1030,7 +1161,7 @@ pub fn devices(name: &str) -> Result<Vec<Device>> {
 }
 
 /// Removes a paired device: it can no longer reach the space.
-pub fn unpair(name: &str, device: &str, by: &str) -> Result<()> {
+pub fn unpair(at: At, device: &str, by: &str) -> Result<()> {
     if device.is_empty()
         || device.len() > 200
         || !device
@@ -1039,7 +1170,7 @@ pub fn unpair(name: &str, device: &str, by: &str) -> Result<()> {
     {
         bail!("no such device: {device}");
     }
-    let s = space(name)?;
+    let s = space(at)?;
     call(
         &s.run.key,
         json!({"op": "remote", "what": "unpair", "client": device}),
@@ -1070,6 +1201,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn which_agent() {
+        let both = ["codex", "antigravity"];
+        assert_eq!(pick(&both, Some("antigravity"), false), Ok(1));
+        assert_eq!(pick(&both, Some("codex"), false), Ok(0));
+        assert!(pick(&both, None, false).is_err());
+        assert!(pick(&both, Some("claude"), false).is_err());
+        // Links from before say codex for the only one there is.
+        assert_eq!(pick(&["antigravity"], Some("codex"), false), Ok(0));
+        assert!(pick(&["antigravity"], Some("codex"), true).is_err());
+        assert_eq!(pick(&["antigravity"], None, false), Ok(0));
+        assert!(pick(&[], None, false).is_err());
+    }
+
+    #[test]
     fn items_read() {
         let v = json!({"type": "userMessage", "id": "u1", "content": [
             {"type": "text", "text": "hi"}, {"type": "localImage", "path": "/x.png"}]});
@@ -1082,7 +1227,22 @@ mod tests {
             {"type": "text", "text": "[file: .uploads/20261129-101501-notes.txt]"}]});
         let it = item(&v).unwrap();
         assert_eq!(it.text, "look");
-        assert_eq!(it.files, vec!["shot.png", "notes.txt"]);
+        assert_eq!(
+            it.files,
+            vec![
+                ".uploads/20261129-101500-shot.png",
+                ".uploads/20261129-101501-notes.txt"
+            ]
+        );
+        assert_eq!(shown_name(&it.files[0]), "shot.png");
+        assert_eq!(picture_of(&it.files[0]), Some("20261129-101500-shot.png"));
+        assert_eq!(
+            picture_of("20261129-101500-shot.png"),
+            Some("20261129-101500-shot.png")
+        );
+        assert_eq!(picture_of(&it.files[1]), None);
+        assert_eq!(picture_of("shot.png"), None);
+        assert_eq!(picture_of(".uploads/../x.png"), None);
         assert!(upload_ok(".uploads/20261129-101501-notes.txt"));
         assert!(!upload_ok(".uploads/../x"));
         assert!(!upload_ok("/etc/passwd"));

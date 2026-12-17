@@ -317,7 +317,7 @@ restores the old settings at any time.
 | `thorn antigravity status` / `install` | Google's Antigravity CLI on the hub: its version; install or update it |
 | `thorn antigravity allow SPACE [ask\|ssh\|all]` | Which of its permission requests the hub allows by itself |
 | `thorn antigravity remote SPACE [on\|off] [--name NAME]` | Remote Control for the Antigravity app, and its name there |
-| `thorn antigravity chats\|show\|new\|send\|stop\|answer\|rename\|archive\|rm SPACE ...` | An Antigravity (or other ACP agent's) space's chats, as for Codex (`thorn agy` for short) |
+| `thorn antigravity chats\|show\|new\|send\|models\|stop\|resume\|unqueue\|answer\|rename\|archive\|rm SPACE ...` | An Antigravity (or other ACP agent's) space's chats, as for Codex (`thorn agy` for short) |
 | `thorn start\|stop\|restart SPACE... \| --all [--agent A]` | Control spaces (each of their agents, or one) |
 | `thorn connect SPACE HOST [--access read-only\|user]` / `thorn disconnect SPACE HOST` | Let a space work on one more machine (read-only by default); take one from it |
 | `thorn access SPACE user\|read-only [--host H]` | A space's usual login on one of its machines; applies at once |
@@ -401,7 +401,8 @@ it itself.
 
 Each chat has its own model and reasoning effort, picked under the
 message box from the models your Codex account offers. A change applies
-from your next message. The same from the command line:
+from your next message. A message sent while Codex works goes into what it
+is doing. The same from the command line:
 
 ```sh
 sudo thorn codex chats fig-codex
@@ -464,6 +465,20 @@ Gemini API key from Google AI Studio goes to the space's
 Antigravity reads its instructions from `AGENTS.md`, asks before what it is
 unsure of (the chat shows what and waits for your answer, as for Codex),
 and `thorn antigravity` has the same chat commands as `thorn codex`.
+Its chats are at `/space/SPACE/antigravity/ID` (older links that say
+`codex` lead there).
+
+Each chat has its own model and thinking level, picked under the message
+box or with `--model` and `--effort`, from what Antigravity offers the
+account (`thorn antigravity models SPACE`). A level the model does not take
+is left as the model has it.
+
+A message sent while it works is **queued**, up to 20 a chat, and goes when
+the message before is done. The page lists what waits; **Remove** takes one
+back. When you stop the work, when it fails, or when the space restarts,
+the queue waits for **Send now** (`thorn antigravity resume SPACE CHAT`;
+`unqueue SPACE CHAT NUMBER` takes one back), and a new message goes before
+it.
 
 Every command it runs here is a new `ssh ...`, so it asks often. The
 space's *Permission requests* card (or `sudo thorn antigravity allow SPACE
@@ -510,9 +525,8 @@ output, to a bridge (`thorn _acp`) like Codex's. The bridge gives the agent
 no files or terminals of its own (it uses its own tools, in the space),
 keeps the chats in the space's `~/.local/share/blackthorn-acp`, and loads a
 chat again when the space restarts. Any other agent that speaks ACP runs
-the same way with `acp = true` (below). A space has at most one agent whose
-chats are on the hub (Codex, Antigravity or another ACP agent), besides
-Claude.
+the same way with `acp = true` (below). One space can run Claude, Codex,
+Antigravity and other ACP agents together, each with chats of its own.
 
 Other terminal agents can run in a space too; you use them through
 `thorn attach`, the web UI's terminal view, or `thorn screen`/`send`.
@@ -803,10 +817,12 @@ Account page lists and ends it like a login. Then:
   the box). Pictures show as previews; remove any, or drag them into
   order. They are saved in the chat's folder under `.uploads/` and
   mentioned at the end of the message as `@.uploads/...`, in that order,
-  so Claude reads them.
+  so Claude reads them. Pictures sent this way show in the chat.
 - **Model and effort** (under the box): sent to the chat as `/model` and
   `/effort`; the button shows the model of the latest answer.
 - **/**: Claude Code's commands, and the space's own commands and skills.
+- **While Claude works** you can send more: the page shows it as queued
+  until Claude reads it.
 - **Stop** while Claude works (Escape), and buttons for the choices when it
   asks a question (allow a command, say). Nothing is typed while it asks.
 

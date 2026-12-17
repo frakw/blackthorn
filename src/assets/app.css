@@ -378,7 +378,7 @@ ol.steps li { margin-bottom: 12px; }
 .chat-h { margin: 0; font-size: 20px; overflow-wrap: anywhere; }
 .chat-log { display: flex; flex-direction: column; gap: 10px; padding: 8px 0 12px; }
 .msg { max-width: 100%; overflow-wrap: anywhere; }
-.msg.user { display: flex; justify-content: flex-end; }
+.msg.user { display: flex; flex-wrap: wrap; justify-content: flex-end; }
 .msg.user .bubble { background: var(--panel); border: 1px solid var(--line); border-radius: 16px 16px 4px 16px;
   padding: 8px 12px; max-width: 85%; white-space: pre-wrap; }
 .msg.assistant { line-height: 1.55; }
@@ -530,11 +530,18 @@ ul.on-machines a { color: var(--ink); }
 #machines .add-machine { border-top: 1px solid var(--line); padding-top: 10px; margin-top: 6px; }
 
 /* Codex chats: files sent with a message, choosing the model. */
-.sent-files { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; margin-top: 4px; }
+.sent-files { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; margin-top: 4px; flex-basis: 100%; }
+/* A fixed height: the page must not move as pictures arrive. */
+.sent-pic img { display: block; height: 160px; min-width: 60px; max-width: 100%; object-fit: cover; background: var(--panel);
+  border: 1px solid var(--line); border-radius: 12px; font-size: 13px; color: var(--dim); }
+.queued { border-left: 3px solid var(--line); padding-left: 10px; margin: 6px 0; }
+.queued .msg.user { margin: 4px 0; align-items: center; gap: 4px 8px; }
+.queued .bubble { opacity: 0.75; max-height: 9em; overflow: auto; }
 .sent-file { font-size: 13px; color: var(--dim); background: var(--panel); border: 1px solid var(--line);
   border-radius: 999px; padding: 2px 10px; max-width: 100%; overflow-wrap: anywhere; }
 .codex-model { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; font-size: 13.5px; color: var(--dim); }
 .codex-model label { display: inline-flex; align-items: center; gap: 6px; }
+.codex-model label[hidden] { display: none; }
 .codex-model select { font-size: 13.5px; padding: 3px 6px; }
 .codex-new .codex-model { font-size: 14px; }
 .composer.dropping { outline: 2px dashed var(--accent); outline-offset: 4px; }

@@ -143,10 +143,9 @@ pub fn claude(name: &str, id: &str) -> Result<Transcript> {
 }
 
 /// A chat of a space's bridged agent (Codex, an ACP agent), by its id.
-pub fn bridged(name: &str, id: &str) -> Result<Transcript> {
-    let f = crate::codex::feed(name, id, 0, BRIDGE_TURNS)?;
-    let agent = crate::codex::agent(name)?;
-    let mut t = new(name, &agent, &f.who, id);
+pub fn bridged(at: crate::codex::At, id: &str) -> Result<Transcript> {
+    let f = crate::codex::feed(at, id, 0, BRIDGE_TURNS)?;
+    let mut t = new(at.space, &f.agent, &f.who, id);
     t.partial = f.more;
     t.model = f.model.clone();
     t.title = f.title.clone();
@@ -271,7 +270,11 @@ pub fn from_bridge(items: Vec<crate::codex::Item>) -> Vec<Message> {
                 },
                 error: failed || it.kind == "error",
                 by: it.by,
-                files: it.files,
+                files: it
+                    .files
+                    .iter()
+                    .map(|f| crate::codex::shown_name(f).to_string())
+                    .collect(),
                 text: if tool || it.detail.is_empty() {
                     it.text
                 } else {

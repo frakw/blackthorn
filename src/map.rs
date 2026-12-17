@@ -1069,7 +1069,7 @@ mod tests {
             codex_remote: false,
             antigravity_remote: false,
             antigravity_name: String::new(),
-            bridged: None,
+            bridged: Vec::new(),
             rc_name: n.into(),
             state: st.into(),
             memory_mb: Some(300),

@@ -1085,8 +1085,7 @@ fn feed(b: &Bridge, req: &Value) -> Result<Feed> {
             .as_str()
             .unwrap_or("")
             .to_string(),
-        level: None,
-        who: String::new(),
+        ..Default::default()
     })
 }
 

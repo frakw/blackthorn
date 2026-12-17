@@ -214,7 +214,7 @@ impl Config {
     }
 
     /// Whether an agent's chats are on the hub's web page, behind a bridge:
-    /// Codex, or an ACP agent. A space has at most one such agent.
+    /// Codex, or an ACP agent.
     pub fn bridged(&self, agent: &str) -> bool {
         agent == CODEX || self.acp(agent)
     }

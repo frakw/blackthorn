@@ -639,6 +639,8 @@ enum AntigravityCmd {
         #[arg(long)]
         name: Option<String>,
     },
+    /// List the models the agent offers, and their thinking levels.
+    Models { space: String },
     #[command(flatten)]
     Chat(BridgeChatCmd),
 }
@@ -669,8 +671,8 @@ enum BridgeChatCmd {
         #[command(flatten)]
         with: CodexWith,
     },
-    /// Send a message to a chat (Codex, while it works: more for what it is
-    /// doing).
+    /// Send a message to a chat. While the agent works: more for what it is
+    /// doing (Codex), or queued until that ends (the others).
     Send {
         space: String,
         chat: String,
@@ -680,6 +682,15 @@ enum BridgeChatCmd {
     },
     /// Stop what the agent is doing in a chat.
     Stop { space: String, chat: String },
+    /// Send on the messages queued in a chat, held after a stop or an
+    /// error.
+    Resume { space: String, chat: String },
+    /// Take a queued message back (see `show` for its number).
+    Unqueue {
+        space: String,
+        chat: String,
+        message: u64,
+    },
     /// Answer what the agent asks (see `show` for its number): accept,
     /// session (and the same again in this chat), decline, or cancel (and
     /// stop).
@@ -726,7 +737,7 @@ struct CodexWith {
     /// to the model). Repeat for more.
     #[arg(long = "file")]
     files: Vec<std::path::PathBuf>,
-    /// The model, from here on in this chat (see `thorn codex models`).
+    /// The model, from here on in this chat (see `models`).
     #[arg(long)]
     model: Option<String>,
     /// The reasoning effort, from here on in this chat.
@@ -1049,20 +1060,45 @@ fn main() {
     }
 }
 
-/// The chat commands, for whichever agent of the space's is behind the
-/// hub's bridge.
-fn chat_cmd(c: BridgeChatCmd) -> Result<()> {
+impl BridgeChatCmd {
+    fn space(&self) -> &str {
+        match self {
+            BridgeChatCmd::Chats { space }
+            | BridgeChatCmd::Show { space, .. }
+            | BridgeChatCmd::New { space, .. }
+            | BridgeChatCmd::Send { space, .. }
+            | BridgeChatCmd::Stop { space, .. }
+            | BridgeChatCmd::Resume { space, .. }
+            | BridgeChatCmd::Unqueue { space, .. }
+            | BridgeChatCmd::Answer { space, .. }
+            | BridgeChatCmd::Rename { space, .. }
+            | BridgeChatCmd::Archive { space, .. }
+            | BridgeChatCmd::Rm { space, .. }
+            | BridgeChatCmd::Export { space, .. }
+            | BridgeChatCmd::Move { space, .. } => space,
+        }
+    }
+}
+
+/// The chat commands, for `agent`'s chats where the space runs it, else
+/// those of the only agent behind the hub's bridge.
+fn chat_cmd(c: BridgeChatCmd, agent: &str) -> Result<()> {
     use space_cmd as s;
+    let agent = codex::prefer(c.space(), agent)?;
+    let at = |space| codex::At {
+        space,
+        agent: Some(&agent),
+    };
     match c {
-        BridgeChatCmd::Chats { space } => s::codex_chats(&space),
-        BridgeChatCmd::Show { space, chat, turns } => s::codex_show(&space, &chat, turns),
+        BridgeChatCmd::Chats { space } => s::codex_chats(at(&space)),
+        BridgeChatCmd::Show { space, chat, turns } => s::codex_show(at(&space), &chat, turns),
         BridgeChatCmd::New {
             space,
             text,
             name,
             with,
         } => s::codex_new(
-            &space,
+            at(&space),
             &text,
             name.as_deref(),
             &with.files,
@@ -1074,21 +1110,34 @@ fn chat_cmd(c: BridgeChatCmd) -> Result<()> {
             chat,
             text,
             with,
-        } => s::codex_send(&space, &chat, &text, &with.files, with.model, with.effort),
-        BridgeChatCmd::Stop { space, chat } => s::codex_stop(&space, &chat),
+        } => s::codex_send(
+            at(&space),
+            &chat,
+            &text,
+            &with.files,
+            with.model,
+            with.effort,
+        ),
+        BridgeChatCmd::Stop { space, chat } => s::codex_stop(at(&space), &chat),
+        BridgeChatCmd::Resume { space, chat } => s::codex_resume(at(&space), &chat),
+        BridgeChatCmd::Unqueue {
+            space,
+            chat,
+            message,
+        } => s::codex_unqueue(at(&space), &chat, message),
         BridgeChatCmd::Answer {
             space,
             chat,
             ask,
             decision,
             answers,
-        } => s::codex_answer(&space, &chat, ask, &decision, &answers),
-        BridgeChatCmd::Rename { space, chat, name } => s::codex_rename(&space, &chat, &name),
-        BridgeChatCmd::Archive { space, chat } => s::codex_archive(&space, &chat),
-        BridgeChatCmd::Rm { space, chat } => s::codex_delete(&space, &chat),
-        BridgeChatCmd::Move { space, chat, to } => s::chat_move(&space, &chat, true, &to),
+        } => s::codex_answer(at(&space), &chat, ask, &decision, &answers),
+        BridgeChatCmd::Rename { space, chat, name } => s::codex_rename(at(&space), &chat, &name),
+        BridgeChatCmd::Archive { space, chat } => s::codex_archive(at(&space), &chat),
+        BridgeChatCmd::Rm { space, chat } => s::codex_delete(at(&space), &chat),
+        BridgeChatCmd::Move { space, chat, to } => s::chat_move(at(&space), &chat, true, &to),
         BridgeChatCmd::Export { space, chat, to } => {
-            s::chat_export(&space, &chat, true, &to.format, to.output.as_deref())
+            s::chat_export(at(&space), &chat, true, &to.format, to.output.as_deref())
         }
     }
 }
@@ -1219,11 +1268,17 @@ fn run(cli: Cli) -> Result<()> {
                 message,
             } => s::chat_new(&space, name.as_deref(), message.as_deref()),
             ChatCmd::Open { space, id } => s::chat_open(&space, Some(&id), None),
-            ChatCmd::Move { space, id, to } => s::chat_move(&space, &id, false, &to),
-            ChatCmd::Import { space, file } => s::chat_import(&space, &file),
-            ChatCmd::Export { space, id, to } => {
-                s::chat_export(&space, &id, false, &to.format, to.output.as_deref())
+            ChatCmd::Move { space, id, to } => {
+                s::chat_move(codex::At::new(&space, None), &id, false, &to)
             }
+            ChatCmd::Import { space, file } => s::chat_import(&space, &file),
+            ChatCmd::Export { space, id, to } => s::chat_export(
+                codex::At::new(&space, None),
+                &id,
+                false,
+                &to.format,
+                to.output.as_deref(),
+            ),
         },
         Cmd::Export {
             file,
@@ -1365,8 +1420,11 @@ fn run(cli: Cli) -> Result<()> {
         Cmd::Codex(c) => match c {
             CodexCmd::Status => config_cmd::codex_status(),
             CodexCmd::Install => config_cmd::codex_install(),
-            CodexCmd::Chat(c) => chat_cmd(c),
-            CodexCmd::Models { space } => s::codex_models(&space),
+            CodexCmd::Chat(c) => chat_cmd(c, config::CODEX),
+            CodexCmd::Models { space } => {
+                let agent = codex::prefer(&space, config::CODEX)?;
+                s::codex_models(codex::At::new(&space, Some(&agent)))
+            }
             CodexCmd::Remote { space, state } => s::codex_remote(&space, state.as_deref()),
             CodexCmd::Pair { space } => s::codex_pair(&space),
             CodexCmd::Devices { space } => s::codex_devices(&space),
@@ -1379,7 +1437,11 @@ fn run(cli: Cli) -> Result<()> {
             AntigravityCmd::Remote { space, state, name } => {
                 s::antigravity_remote(&space, state.as_deref(), name.as_deref())
             }
-            AntigravityCmd::Chat(c) => chat_cmd(c),
+            AntigravityCmd::Chat(c) => chat_cmd(c, config::ANTIGRAVITY),
+            AntigravityCmd::Models { space } => {
+                let agent = codex::prefer(&space, config::ANTIGRAVITY)?;
+                s::codex_models(codex::At::new(&space, Some(&agent)))
+            }
         },
         Cmd::Tailscale(t) => match t {
             TailscaleCmd::Status => config_cmd::tailscale_status(),
@@ -1656,6 +1718,8 @@ mod tests {
             ("codex_upload", &["codex", "send"]),
             ("codex_models", &["codex", "models"]),
             ("codex_stop", &["codex", "stop"]),
+            ("codex_resume", &["codex", "resume"]),
+            ("codex_unqueue", &["codex", "unqueue"]),
             ("codex_answer", &["codex", "answer"]),
             ("codex_rename", &["codex", "rename"]),
             ("codex_archive", &["codex", "archive"]),
@@ -1689,6 +1753,7 @@ mod tests {
             "chat_commands",
             "chat_upload",
             "chat_key",
+            "chat_picture",
         ];
         for (op, path) in table {
             assert!(has(path), "{op}: missing thorn {}", path.join(" "));

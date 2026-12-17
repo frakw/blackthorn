@@ -934,7 +934,7 @@ models=$(thorn codex models t1-codex)
 echo "$models" | grep -q "^gpt-fake (default)" && echo "$models" | grep -q "^gpt-fake-mini .*(no pictures)" && ok "thorn codex models lists what Codex offers" || fail "codex models: $models"
 echo "$models" | grep -q "gpt-hidden" && fail "a hidden model is listed" || ok "but not its hidden models"
 page=$(web_get "/space/t1-codex/codex/$cid2")
-echo "$page" | grep -q 'data-efforts="minimal low"' && ok "the chat page offers the models and their efforts" || fail "codex model picker: $(echo "$page" | grep -o 'class="codex-model".\{0,600\}')"
+echo "$page" | grep -q 'data-efforts="minimal|low"' && ok "the chat page offers the models and their efforts" || fail "codex model picker: $(echo "$page" | grep -o 'class="codex-model".\{0,600\}')"
 echo "$page" | grep -q 'id="chat-file"' && ok "and adding files" || fail "codex file input"
 # A 1x1 PNG.
 png=iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==
@@ -960,9 +960,14 @@ thorn codex send t1-codex "$cid2" "read the notes" --file /tmp/notes.txt | grep 
 for _ in $(seq 10); do thorn codex show t1-codex "$cid2" | grep -q "notes.txt" && break; sleep 1; done
 show=$(thorn codex show t1-codex "$cid2")
 echo "$show" | grep -q "files: dot.png" && echo "$show" | grep -q "files: notes.txt" && ok "the chat shows the files sent" || fail "codex files shown: $show"
-web_get "/space/t1-codex/codex/$cid2" | grep -q 'class="sent-file">🖼 dot.png' && ok "and its page too" || fail "codex files on page"
+web_get "/space/t1-codex/codex/$cid2" | grep -q "<img src=\"/space/t1-codex/picture/codex/${up#.uploads/}\" alt=\"dot.png\">" && ok "and its page shows the picture" || fail "codex files on page"
+[ "$(admin sh -c "curl -s -b /tmp/jar http://$HUB:7180/space/t1-codex/picture/codex/${up#.uploads/} | base64 -w0")" = "$png" ] && ok "as it was sent" || fail "codex picture"
+admin curl -si -b /tmp/jar "http://$HUB:7180/space/t1-codex/picture/codex/${up#.uploads/}" | grep -qi '^content-type: image/png' && ok "as a picture" || fail "codex picture type"
+hub sh -c "ln -s /etc/shadow /var/lib/blackthorn/spaces/$kc/t1-codex/.uploads/20260101-000000-l.png"
+admin curl -si -b /tmp/jar "http://$HUB:7180/space/t1-codex/picture/codex/20260101-000000-l.png" | head -1 | grep -q 404 && ok "a link the space put there leads nowhere" || fail "codex picture link"
+admin curl -si "http://$HUB:7180/space/t1-codex/picture/codex/${up#.uploads/}" | grep -qi '^location: /login' && ok "nor does it show without a login" || fail "picture without login"
 hub tail -1 "/var/lib/blackthorn/spaces/$kc/fake-codex.args" | grep -q "turn/start model=gpt-fake-mini effort=low" && ok "the chat keeps its model" || fail "codex model kept: $(hub tail -3 "/var/lib/blackthorn/spaces/$kc/fake-codex.args")"
-web_get "/space/t1-codex/codex/$cid2" | grep -q '<option value="gpt-fake-mini" data-efforts="minimal low" data-effort="low" selected>' && ok "and its page shows the model it uses" || fail "codex model shown: $(web_get "/space/t1-codex/codex/$cid2" | grep -o 'class="codex-model".\{0,600\}')"
+web_get "/space/t1-codex/codex/$cid2" | grep -q '<option value="gpt-fake-mini" data-efforts="minimal|low" data-effort="low" selected>' && ok "and its page shows the model it uses" || fail "codex model shown: $(web_get "/space/t1-codex/codex/$cid2" | grep -o 'class="codex-model".\{0,600\}')"
 thorn codex send t1-codex "$cid" "slow work please" >/dev/null
 for _ in $(seq 10); do thorn codex chats t1-codex | grep -q "(working)" && break; sleep 1; done
 thorn codex chats t1-codex | grep "${cid}" | grep -q "(working)" && ok "a chat at work says so" || fail "codex working: $(thorn codex chats t1-codex)"
@@ -1027,7 +1032,18 @@ web_get /settings | grep -q 'action="/antigravity/install"' && ok "Settings offe
 docker cp "$HERE/fake-acp" "$P-hub:/usr/local/bin/agy"
 hub chmod 755 /usr/local/bin/agy
 thorn antigravity status | grep -q "installed: 0.0.0-fake" && ok "thorn antigravity status shows its version" || fail "antigravity status: $(thorn antigravity status 2>&1)"
-out=$(thorn new t1 --agent codex,antigravity --name t1-two 2>&1) && fail "Codex and Antigravity in one space: $out" || ok "a space has one agent whose chats are on the hub"
+thorn new t1 --agent codex,antigravity --root no --name t1-two >/dev/null && ok "Codex and Antigravity share a space" || fail "codex and antigravity in one space"
+page=$(web_get /space/t1-two)
+echo "$page" | grep -q 'id="codex-chats"' && echo "$page" | grep -q 'id="antigravity-chats"' && ok "each with its chats" || fail "chats of two agents"
+echo "sk-test-0123456789abcdefghij" | thorni login t1-two --agent codex --api-key >/dev/null && ok "each signs in on its own" || fail "codex key in t1-two"
+echo "AIzaSyNotARealKeyButLongEnough0123456" | thorni login t1-two --agent antigravity --api-key >/dev/null || fail "antigravity key in t1-two"
+for _ in $(seq 30); do thorn codex chats t1-two >/dev/null 2>&1 && thorn antigravity chats t1-two >/dev/null 2>&1 && break; sleep 1; done
+two1=$(thorn codex new t1-two "hello one" | grep -o '[0-9a-f-]\{36\}' | head -1)
+two2=$(thorn antigravity new t1-two "hello two" | grep -o '[0-9a-f-]\{36\}' | head -1)
+thorn codex chats t1-two | grep -q "$two1" && ! thorn codex chats t1-two | grep -q "$two2" && thorn antigravity chats t1-two | grep -q "$two2" && ok "thorn codex and thorn antigravity each have their own chats" || fail "two agents' chats: $(thorn codex chats t1-two 2>&1) / $(thorn antigravity chats t1-two 2>&1)"
+web_get "/space/t1-two/codex/$two1" | grep -q "hello one" && web_get "/space/t1-two/antigravity/$two2" | grep -q "hello two" && ok "each at an address of its own" || fail "two agents' pages"
+web_get /chats | grep -q "/space/t1-two/codex/$two1" && web_get /chats | grep -q "/space/t1-two/antigravity/$two2" && ok "and the Chats page lists both" || fail "two agents on the chats page"
+thorn rm t1-two --purge >/dev/null
 thorn new t1 --agent antigravity --root no | grep -q "created space t1-antigravity" && ok "thorn new t1 --agent antigravity creates t1-antigravity" || fail "antigravity space"
 kg=$(key_of t1-antigravity)
 GH=/var/lib/blackthorn/spaces/$kg
@@ -1054,19 +1070,19 @@ for _ in $(seq 10); do thorn antigravity show t1-antigravity "$gid" | grep -q "Y
 thorn antigravity show t1-antigravity "${gid%%-*}" | grep -q 'You said: \*\*hello gemini\*\*' && ok "and shows Antigravity's answer (by the start of its id too)" || fail "antigravity show: $(thorn antigravity show t1-antigravity "$gid" 2>&1)"
 thorn antigravity show t1-antigravity "$gid" | grep -q -- '- \[~\] answer it' && ok "with its plan" || fail "antigravity plan: $(thorn antigravity show t1-antigravity "$gid" 2>&1)"
 thorn antigravity show t1-antigravity "$gid" | grep -q "sent by hub:" && ok "and who sent the message" || fail "antigravity sender: $(thorn antigravity show t1-antigravity "$gid" 2>&1)"
-web_get /space/t1-antigravity | grep -q "/space/t1-antigravity/codex/$gid" && ok "the space page lists the chat" || fail "antigravity chats card"
-web_get "/space/t1-antigravity/codex/$gid" | grep -q "<strong>hello gemini</strong>" && ok "the chat page shows the answer as Markdown" || fail "antigravity page: $(web_get "/space/t1-antigravity/codex/$gid" | head -c 1500)"
-web_get /chats | grep -q "/space/t1-antigravity/codex/$gid" && web_get /chats | grep -q "Antigravity · ready" && ok "the Chats page lists Antigravity chats" || fail "antigravity on chats page"
+web_get /space/t1-antigravity | grep -q "/space/t1-antigravity/antigravity/$gid" && ok "the space page lists the chat" || fail "antigravity chats card"
+web_get "/space/t1-antigravity/antigravity/$gid" | grep -q "<strong>hello gemini</strong>" && ok "the chat page shows the answer as Markdown" || fail "antigravity page: $(web_get "/space/t1-antigravity/antigravity/$gid" | head -c 1500)"
+web_get /chats | grep -q "/space/t1-antigravity/antigravity/$gid" && web_get /chats | grep -q "Antigravity · ready" && ok "the Chats page lists Antigravity chats" || fail "antigravity on chats page"
 C=$(csrf)
-r=$(web_post /space/t1-antigravity/codex-new --data-urlencode "csrf=$C" --data-urlencode "text=run uptime on t1")
-gid2=${r##*/codex/}
-case "$r" in */space/t1-antigravity/codex/*) ok "an Antigravity chat started on the web opens its page";; *) fail "antigravity web new: $r";; esac
-for _ in $(seq 10); do web_get "/space/t1-antigravity/codex/$gid2" | grep -q "Antigravity asks to run" && break; sleep 1; done
-page=$(web_get "/space/t1-antigravity/codex/$gid2")
+r=$(web_post /space/t1-antigravity/codex-new --data-urlencode "csrf=$C" --data-urlencode "agent=antigravity" --data-urlencode "text=run uptime on t1")
+gid2=${r##*/antigravity/}
+case "$r" in */space/t1-antigravity/antigravity/*) ok "an Antigravity chat started on the web opens its page";; *) fail "antigravity web new: $r";; esac
+for _ in $(seq 10); do web_get "/space/t1-antigravity/antigravity/$gid2" | grep -q "Antigravity asks to run" && break; sleep 1; done
+page=$(web_get "/space/t1-antigravity/antigravity/$gid2")
 echo "$page" | grep -q "Antigravity asks to run" && echo "$page" | grep -q "ssh t1 uptime" && ok "what Antigravity asks permission for shows" || fail "antigravity ask: $(echo "$page" | grep -o 'id="chat-state".\{0,1500\}')"
 thorn antigravity chats t1-antigravity | grep -q "(waiting for you)" && ok "the list says it waits" || fail "antigravity waiting: $(thorn antigravity chats t1-antigravity)"
 ask=$(echo "$page" | grep -o 'name="ask" value="[0-9]*"' | head -1 | cut -d'"' -f4)
-r=$(web_post "/space/t1-antigravity/codex/$gid2/answer" --data-urlencode "csrf=$C" --data-urlencode "ask=$ask" --data-urlencode "decision=accept")
+r=$(web_post "/space/t1-antigravity/antigravity/$gid2/answer" --data-urlencode "csrf=$C" --data-urlencode "ask=$ask" --data-urlencode "decision=accept")
 case "$r" in *"ok=answered"*) ok "allowing it on the web";; *) fail "antigravity answer: $r";; esac
 for _ in $(seq 10); do thorn antigravity show t1-antigravity "$gid2" | grep -q "t1 is up" && break; sleep 1; done
 thorn antigravity show t1-antigravity "$gid2" | grep -q '\$ ssh t1 uptime (exit 0)' && ok "the command it ran shows" || fail "antigravity ran: $(thorn antigravity show t1-antigravity "$gid2" 2>&1)"
@@ -1118,7 +1134,7 @@ hub pgrep -u "bt-$kg" -f "fake-remote-control-serve" >/dev/null && fail "serve s
 out=$(thorn antigravity new t1-antigravity "slow work")
 gid4=$(echo "$out" | awk '/started chat/{print $3}')
 for _ in $(seq 10); do thorn antigravity chats t1-antigravity | grep "$gid4" | grep -q "working" && break; sleep 1; done
-web_get "/space/t1-antigravity/codex/$gid4" | grep -q "Antigravity is working" && ok "a chat's page says Antigravity is working" || fail "antigravity working page"
+web_get "/space/t1-antigravity/antigravity/$gid4" | grep -q "Antigravity is working" && ok "a chat's page says Antigravity is working" || fail "antigravity working page"
 thorn antigravity stop t1-antigravity "$gid4" >/dev/null && ok "thorn antigravity stop stops it" || fail "antigravity stop"
 for _ in $(seq 10); do thorn antigravity show t1-antigravity "$gid4" | grep -q "\[note\] stopped" && break; sleep 1; done
 thorn antigravity show t1-antigravity "$gid4" | grep -q "\[note\] stopped" && hub grep -q "session/cancel" "$GH/fake-acp.args" && ok "and the chat says it stopped" || fail "antigravity stopped: $(thorn antigravity show t1-antigravity "$gid4" 2>&1)"
@@ -1140,6 +1156,52 @@ thorn antigravity send t1-antigravity "$gid" "again" >/dev/null
 for _ in $(seq 10); do thorn antigravity show t1-antigravity "$gid" | grep -q 'You said: \*\*again\*\*' && break; sleep 1; done
 thorn antigravity show t1-antigravity "$gid" | grep -q 'You said: \*\*again\*\*' && hub grep -q "session/load" "$GH/fake-acp.args" && ok "and go on (Antigravity loads them again)" || fail "antigravity load: $(thorn antigravity show t1-antigravity "$gid" 2>&1)"
 [ "$(thorn antigravity show t1-antigravity "$gid" | grep -c 'You said: \*\*hello gemini\*\*')" = 1 ] && ok "without their history twice" || fail "antigravity history doubled: $(thorn antigravity show t1-antigravity "$gid" 2>&1)"
+r=$(admin curl -s -o /dev/null -w '%{redirect_url}' -b /tmp/jar "http://$HUB:7180/space/t1-antigravity/codex/$gid?turns=9")
+case "$r" in */space/t1-antigravity/antigravity/"$gid"\?turns=9) ok "an old link to the chat leads to its address";; *) fail "old antigravity link: $r";; esac
+
+say "antigravity: models, messages that wait, pictures"
+thorn antigravity models t1-antigravity | grep -q "fake-flash" && ok "thorn antigravity models lists what it offers" || fail "antigravity models: $(thorn antigravity models t1-antigravity 2>&1)"
+page=$(web_get "/space/t1-antigravity/antigravity/$gid")
+echo "$page" | grep -q '<option value="fake-pro" data-efforts="low|high" data-effort="high" selected>Fake Pro' && ok "the chat page offers the models and their thinking levels" || fail "antigravity picker: $(echo "$page" | grep -o 'class="codex-model".\{0,700\}')"
+web_get /space/t1-antigravity | grep -q '<option value="fake-flash"' && ok "and so does a new chat" || fail "antigravity new chat picker"
+agy="/space/t1-antigravity/antigravity/$gid"
+r=$(web_json "$agy/send" --data-urlencode "text=with another model" --data-urlencode "model=fake-flash" --data-urlencode "effort=high")
+echo "$r" | grep -q '"ok":"sent"' && ok "a message goes with another model" || fail "antigravity send with: $r"
+for _ in $(seq 10); do hub grep -q "model=fake-flash thought=low text=with another model" "$GH/fake-acp.args" && break; sleep 1; done
+hub grep -q "model=fake-flash thought=low text=with another model" "$GH/fake-acp.args" && ok "and Antigravity answers with it, at a level it takes" || fail "antigravity model: $(hub tail -5 "$GH/fake-acp.args")"
+r=$(web_json "$agy/send" --data-urlencode "text=x" --data-urlencode "model=no-such")
+echo "$r" | grep -q 'no model no-such here' && ok "a model it does not offer is refused" || fail "antigravity bad model: $r"
+sleep 1
+web_json "$agy/send" --data-urlencode "text=pause one" >/dev/null
+r=$(web_json "$agy/send" --data-urlencode "text=then two")
+echo "$r" | grep -q '"ok":"queued"' && ok "a message sent while it works is queued" || fail "antigravity queue: $r"
+thorn antigravity send t1-antigravity "$gid" "then three" | grep -q "^queued" && ok "from the command line too" || fail "antigravity queue from the command line"
+web_get "$agy" | grep -q 'class="queued".*then two.*then three' && ok "the page shows what waits" || fail "queue on page"
+for _ in $(seq 15); do thorn antigravity show t1-antigravity "$gid" | grep -q 'You said: \*\*then three' && break; sleep 1; done
+[ "$(hub grep -o 'text=\(pause one\|then two\|then three\)' "$GH/fake-acp.args" | tr '\n' ' ')" = "text=pause one text=then two text=then three " ] && ok "and each goes in turn" || fail "queue order: $(hub tail -5 "$GH/fake-acp.args")"
+web_json "$agy/send" --data-urlencode "text=slow again" >/dev/null
+web_json "$agy/send" --data-urlencode "text=held one" >/dev/null
+web_json "$agy/send" --data-urlencode "text=held two" >/dev/null
+thorn antigravity stop t1-antigravity "$gid" >/dev/null
+for _ in $(seq 10); do web_get "$agy" | grep -q "Send now" && break; sleep 1; done
+web_get "$agy" | grep -q "Send now" && ! hub grep -q "text=held" "$GH/fake-acp.args" && ok "after a stop they wait for a person" || fail "held queue"
+thorn restart t1-antigravity >/dev/null 2>&1
+for _ in $(seq 30); do thorn antigravity chats t1-antigravity >/dev/null 2>&1 && break; sleep 1; done
+q=$(thorn antigravity show t1-antigravity "$gid" | sed -n 's/.*(queued, number \([0-9]*\)) held one.*/\1/p')
+[ -n "$q" ] && ok "also over a restart" || fail "queue after restart: $(thorn antigravity show t1-antigravity "$gid" 2>&1 | tail -8)"
+r=$(web_json "$agy/unqueue" --data-urlencode "key=$q"); echo "$r" | grep -q '"ok"' && ok "one can be taken back" || fail "unqueue: $r"
+r=$(web_json "$agy/resume"); echo "$r" | grep -q '"ok"' || fail "resume: $r"
+for _ in $(seq 10); do hub grep -q "text=held two" "$GH/fake-acp.args" && break; sleep 1; done
+hub grep -q "model=fake-flash thought=low text=held two" "$GH/fake-acp.args" && ! hub grep -q "text=held one" "$GH/fake-acp.args" && ok "and the others sent on, with the model the chat had" || fail "resumed: $(hub tail -5 "$GH/fake-acp.args")"
+r=$(web_json "$agy/upload" --data-urlencode "filename=dot.png" --data-urlencode "data=$png")
+up=$(echo "$r" | grep -o '"data":"[^"]*"' | cut -d'"' -f4)
+web_json "$agy/send" --data-urlencode "text=see this" --data-urlencode "files=$up" >/dev/null
+for _ in $(seq 10); do web_get "$agy" | grep -q 'alt="dot.png"' && break; sleep 1; done
+web_get "$agy" | grep -q "<img src=\"/space/t1-antigravity/picture/antigravity/${up#.uploads/}\"" && ok "a picture sent shows in the chat" || fail "antigravity picture"
+hub grep -q "session/prompt text,image" "$GH/fake-acp.args" && ok "and goes to Antigravity as one" || fail "antigravity image: $(hub tail -3 "$GH/fake-acp.args")"
+r=$(admin curl -s -o /dev/null -w '%{redirect_url}' "http://$HUB:7180$agy?turns=9")
+case "$r" in */login\?next=%2Fspace%2Ft1-antigravity%2Fantigravity%2F"$gid"%3Fturns%3D9) ok "logged out, the chat's page leads to the login, which knows where to go back to";; *) fail "login next: $r";; esac
+admin curl -s "$r" | grep -q "name=\"next\" value=\"$agy?turns=9\"" && ok "and keeps it in its form" || fail "login form next"
 echo "AIzaSyNotARealKeyButLongEnough0123456" | thorni login t1-antigravity --api-key >/dev/null && ok "thorn login --api-key signs Antigravity in with a key" || fail "antigravity api key"
 A="$GH/.local/share/blackthorn-acp"; hub grep -q '^GEMINI_API_KEY=AIzaSyNotARealKey' "$A/env" && [ "$(hub stat -c '%U %a' "$A/env")" = "bt-$kg 600" ] && ok "kept for its environment, the space's own, 600" || fail "antigravity env: $(hub ls -l "$A" 2>&1)"
 hub grep -q '"modelProvider": "gemini"' "$GH/.gemini/antigravity-cli/settings.json" && hub grep -q gemini-api-key "$A/auth" && ok "and Antigravity set to use it" || fail "antigravity key settings: $(hub cat "$GH/.gemini/antigravity-cli/settings.json" 2>&1)"

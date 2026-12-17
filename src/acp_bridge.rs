@@ -12,7 +12,7 @@
 //! uses its own tools, in the space, which is the sandbox. What the agent
 //! asks permission for waits for an answer on the hub.
 
-use crate::codex::{self, Ask, Chat, Feed, Item, With};
+use crate::codex::{self, Ask, Chat, Feed, Item, Model, Queued, With};
 use crate::paths;
 use crate::render::Launch;
 use crate::state::AutoAllow;
@@ -37,6 +37,8 @@ pub const AUTH_FILE: &str = "auth";
 /// the hub when it signs the space in: Antigravity reads a Gemini API key
 /// only from there.
 pub const ENV_FILE: &str = "env";
+/// The models and efforts the agent offered last.
+const OFFER_FILE: &str = "offer.json";
 /// The longest request the hub sends.
 const MAX_REQUEST: u64 = 1 << 20;
 /// What a running command or a message keeps while it grows.
@@ -50,6 +52,8 @@ const QUICK: Duration = Duration::from_secs(15);
 const SLOW: Duration = Duration::from_secs(90);
 /// A turn may go on a long time; the bridge waits.
 const TURN: Duration = Duration::from_secs(48 * 3600);
+/// The most messages that wait their turn in a chat.
+const MAX_QUEUE: usize = 20;
 /// ACP's "authentication required" error.
 const AUTH_REQUIRED: i64 = -32000;
 
@@ -73,6 +77,151 @@ struct Session {
     updated: u64,
     #[serde(default)]
     archived: bool,
+    /// The model and effort it uses, as last known.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    model: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    effort: String,
+    /// Messages sent while the agent works: each goes when the turn before
+    /// it ends.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    queue: Vec<Queued>,
+    /// The queue waits for a person: the turn was stopped or failed, or the
+    /// bridge started again.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    held: bool,
+}
+
+/// One thing to choose for a chat (its model, its effort), as the agent
+/// offers it.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+struct Pick {
+    /// The agent's id for it (session/set_config_option); empty: the model
+    /// as older agents have it (session/set_model).
+    config: String,
+    current: String,
+    /// (value, name to show).
+    options: Vec<(String, String)>,
+}
+
+impl Pick {
+    fn has(&self, value: &str) -> bool {
+        self.options.iter().any(|(v, _)| v == value)
+    }
+}
+
+/// What can be chosen for a chat.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+struct Choices {
+    #[serde(default)]
+    model: Option<Pick>,
+    #[serde(default)]
+    effort: Option<Pick>,
+}
+
+/// What the agent offered last, kept for the next start.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+struct Offer {
+    #[serde(default)]
+    latest: Choices,
+    /// The efforts each model was seen to take (an agent tells only those of
+    /// the model a chat uses).
+    #[serde(default)]
+    efforts: BTreeMap<String, Vec<String>>,
+}
+
+impl Offer {
+    fn learn(&mut self, c: &Choices) {
+        self.latest = c.clone();
+        if let Some(m) = &c.model {
+            let efforts = c
+                .effort
+                .iter()
+                .flat_map(|e| e.options.iter().map(|(v, _)| v.clone()))
+                .collect();
+            self.efforts.insert(m.current.clone(), efforts);
+            self.efforts.retain(|k, _| m.has(k));
+        }
+    }
+
+    fn models(&self) -> Vec<Model> {
+        let Some(m) = &self.latest.model else {
+            return Vec::new();
+        };
+        let effort = self.latest.effort.clone().unwrap_or_default();
+        m.options
+            .iter()
+            .map(|(id, name)| Model {
+                id: id.clone(),
+                name: name.clone(),
+                default: *id == m.current,
+                efforts: self
+                    .efforts
+                    .get(id)
+                    .cloned()
+                    .unwrap_or_else(|| effort.options.iter().map(|(v, _)| v.clone()).collect()),
+                default_effort: effort.current.clone(),
+                images: false,
+            })
+            .collect()
+    }
+}
+
+/// The model and effort an answer of the agent's (session/new, resume,
+/// load, set_config_option) or its news offers: `configOptions`, or the
+/// older `models`. None if it says nothing of them.
+fn choices_of(v: &Value) -> Option<Choices> {
+    let word = |v: &Value| codex::clip(v.as_str().unwrap_or(""), 200);
+    if let Some(list) = v["configOptions"].as_array() {
+        let find = |category: &str, ids: &[&str]| -> Option<Pick> {
+            let o = list
+                .iter()
+                .find(|o| o["category"] == category)
+                .or_else(|| {
+                    list.iter()
+                        .find(|o| o["id"].as_str().is_some_and(|i| ids.contains(&i)))
+                })?;
+            // Options, or groups of them.
+            let mut options = Vec::new();
+            for x in o["options"].as_array()? {
+                let one = std::slice::from_ref(x);
+                for x in x["options"].as_array().map_or(one, |g| g) {
+                    let value = word(&x["value"]);
+                    if !value.is_empty() && options.len() < 100 {
+                        let name = word(&x["name"]);
+                        options.push((value.clone(), if name.is_empty() { value } else { name }));
+                    }
+                }
+            }
+            Some(Pick {
+                config: word(&o["id"]),
+                current: word(&o["currentValue"]),
+                options,
+            })
+            .filter(|p| !p.config.is_empty() && !p.options.is_empty())
+        };
+        return Some(Choices {
+            model: find("model", &["model"]),
+            effort: find(
+                "thought_level",
+                &["thought_level", "effort", "reasoning_effort", "thinking"],
+            ),
+        });
+    }
+    let list = v["models"]["availableModels"].as_array()?;
+    Some(Choices {
+        model: Some(Pick {
+            config: String::new(),
+            current: word(&v["models"]["currentModelId"]),
+            options: list
+                .iter()
+                .take(100)
+                .map(|m| (word(&m["modelId"]), word(&m["name"])))
+                .filter(|(v, _)| !v.is_empty())
+                .collect(),
+        }),
+        effort: None,
+    })
 }
 
 /// One line of a chat's file: when, and the item.
@@ -94,6 +243,8 @@ struct Live {
     /// Each tool call as the agent has told it so far.
     tools: HashMap<String, Value>,
     notice: String,
+    /// Stopped before its message went to the agent.
+    stopped: bool,
 }
 
 /// A request of the agent's waiting on a person.
@@ -118,6 +269,14 @@ struct State {
     /// Chats the agent is replaying (session/load): what it says of them is
     /// history the bridge has already.
     replaying: HashSet<String>,
+    /// What can be chosen for each open chat.
+    choices: HashMap<String, Choices>,
+    offer: Offer,
+    /// The agent told what it offers since it started.
+    offered: bool,
+    /// A chat opened only to hear what the agent offers: the next new chat
+    /// is this one.
+    spare: Option<String>,
 }
 
 impl State {
@@ -152,6 +311,8 @@ struct Bridge {
     /// The space agent's key: its launch file says which permission
     /// requests are allowed without a person.
     key: String,
+    /// When the agent was last asked what it offers (one at a time).
+    asked: Mutex<u64>,
 }
 
 impl Bridge {
@@ -317,9 +478,15 @@ pub fn run(key: &str) -> Result<()> {
     let mut state = State::default();
     if let Ok(text) = std::fs::read_to_string(dir.join("sessions.json")) {
         let list: Vec<Session> = serde_json::from_str(&text).unwrap_or_default();
-        for s in list.into_iter().filter(|s| codex::id_ok(&s.id)) {
+        for mut s in list.into_iter().filter(|s| codex::id_ok(&s.id)) {
+            s.held = !s.queue.is_empty();
+            let last = s.queue.iter().map(|q| q.key).max().unwrap_or(0);
+            state.next_item = state.next_item.max(last);
             state.sessions.insert(s.id.clone(), s);
         }
+    }
+    if let Ok(text) = std::fs::read_to_string(dir.join(OFFER_FILE)) {
+        state.offer = serde_json::from_str(&text).unwrap_or_default();
     }
     let bridge = Arc::new(Bridge {
         out: Mutex::new(child.stdin.take().context("agent stdin")?),
@@ -331,6 +498,7 @@ pub fn run(key: &str) -> Result<()> {
         caps: Mutex::new(Value::Null),
         who,
         key: key.to_string(),
+        asked: Mutex::new(0),
     });
     let stdout = child.stdout.take().context("agent stdout")?;
     let stderr = child.stderr.take().context("agent stderr")?;
@@ -824,8 +992,102 @@ fn update(b: &Bridge, p: &Value) {
                 b.save(&st);
             }
         }
+        "config_option_update" => {
+            if let Some(c) = choices_of(u) {
+                learn(b, &mut st, &id, c);
+                st.live(&id);
+                b.save(&st);
+            }
+        }
         _ => {}
     }
+}
+
+/// Keeps what the agent says can be chosen for a chat, and is.
+fn learn(b: &Bridge, st: &mut State, id: &str, c: Choices) {
+    let current = |p: &Option<Pick>| p.as_ref().map(|p| p.current.clone()).unwrap_or_default();
+    if let Some(s) = st.sessions.get_mut(id) {
+        s.model = current(&c.model);
+        s.effort = current(&c.effort);
+    }
+    let before = st.offer.clone();
+    st.offer.learn(&c);
+    st.offered = true;
+    st.choices.insert(id.to_string(), c);
+    if st.offer != before {
+        let text = serde_json::to_string(&st.offer).unwrap_or_default();
+        if let Err(e) = std::fs::write(b.dir.join(OFFER_FILE), text) {
+            log(&format!("saving the models offered: {e}"));
+        }
+    }
+}
+
+/// Chooses one thing for a chat, if it is not chosen already.
+fn set_choice(b: &Bridge, id: &str, what: &str, value: &str) -> Result<()> {
+    if value.is_empty() {
+        return Ok(());
+    }
+    let pick = {
+        let st = b.state.lock().expect("lock");
+        let c = st.choices.get(id);
+        c.and_then(|c| if what == "model" { &c.model } else { &c.effort }.clone())
+    };
+    let Some(pick) = pick else {
+        bail!("{} offers no choice of {what} in this chat", b.who);
+    };
+    if pick.current == value {
+        return Ok(());
+    }
+    if !pick.has(value) {
+        let all: Vec<&str> = pick.options.iter().map(|(v, _)| v.as_str()).collect();
+        bail!("no {what} {value} here; there is {}", all.join(", "));
+    }
+    let r = if pick.config.is_empty() {
+        b.call(
+            "session/set_model",
+            json!({"sessionId": id, "modelId": value}),
+            QUICK,
+        )?
+    } else {
+        b.call(
+            "session/set_config_option",
+            json!({"sessionId": id, "configId": pick.config, "value": value}),
+            QUICK,
+        )?
+    };
+    let mut st = b.state.lock().expect("lock");
+    let c = choices_of(&r).unwrap_or_else(|| {
+        let mut c = st.choices.get(id).cloned().unwrap_or_default();
+        let p = if what == "model" {
+            &mut c.model
+        } else {
+            &mut c.effort
+        };
+        if let Some(p) = p {
+            p.current = value.to_string();
+        }
+        c
+    });
+    learn(b, &mut st, id, c);
+    Ok(())
+}
+
+/// The models the agent offers. Before it has opened a chat since it
+/// started it has told none: one is opened to hear them, and kept for the
+/// next new chat.
+fn models(b: &Bridge) -> Vec<Model> {
+    let known = || b.state.lock().expect("lock").offered;
+    if !known() {
+        let mut asked = b.asked.lock().expect("lock");
+        if !known() && now().saturating_sub(*asked) >= 60 {
+            match open_new(b, QUICK) {
+                Ok(id) => b.state.lock().expect("lock").spare = Some(id),
+                Err(e) => log(&format!("asking for the models: {e:#}")),
+            }
+            *asked = now();
+        }
+    }
+    b.state.lock().expect("lock").offer.models()
 }
 
 fn next_item(st: &mut State) -> u64 {
@@ -1386,41 +1648,104 @@ fn handle(b: &Arc<Bridge>, req: &Value) -> Result<Value> {
     match op {
         "list" => Ok(serde_json::to_value(list(b))?),
         "feed" => Ok(serde_json::to_value(feed(b, req)?)?),
-        // Models are the agent's to choose (its arguments in the space).
-        "models" => Ok(json!([])),
+        "models" => Ok(serde_json::to_value(models(b))?),
         "version" => Ok(json!({"version": env!("CARGO_PKG_VERSION")})),
         "remote" => bail!("Remote Control is Codex's; {} has none", b.who),
         "new" => {
-            let with = with_of(req);
-            let (prompt, text, files) = prompt_of(b, req, &with)?;
+            let msg = message_of(b, req)?;
             let id = new_session(b)?;
             {
                 let mut st = b.state.lock().expect("lock");
                 let t = now();
-                st.sessions.insert(
-                    id.clone(),
-                    Session {
-                        id: id.clone(),
-                        title: one_line(&text, 80),
-                        created: t,
-                        updated: t,
-                        ..Default::default()
-                    },
-                );
-                st.open.insert(id.clone());
+                let mut s = Session {
+                    id: id.clone(),
+                    title: one_line(&msg.text, 80),
+                    created: t,
+                    updated: t,
+                    ..Default::default()
+                };
+                if let Some(c) = st.choices.get(&id) {
+                    s.model = c.model.clone().unwrap_or_default().current;
+                    s.effort = c.effort.clone().unwrap_or_default().current;
+                }
+                st.sessions.insert(id.clone(), s);
+                claim(&mut st, &id);
                 b.save(&st);
             }
-            start_turn(b, &id, prompt, text, files)?;
+            if let Err(e) = deliver(b, &id, &msg) {
+                // Nothing was said in it: no chat to keep.
+                let mut st = b.state.lock().expect("lock");
+                st.sessions.remove(&id);
+                st.live.remove(&id);
+                st.version += 1;
+                if st.spare.is_none() && st.open.contains(&id) {
+                    st.spare = Some(id);
+                }
+                b.save(&st);
+                return Err(e);
+            }
             log(&format!("chat {}: started from the hub", short(&id)));
             Ok(json!({"id": id}))
         }
         "send" => {
             let id = chat_id(req)?;
             known(b, &id)?;
-            let with = with_of(req);
-            let (prompt, text, files) = prompt_of(b, req, &with)?;
-            open_session(b, &id)?;
-            start_turn(b, &id, prompt, text, files)?;
+            let mut msg = message_of(b, req)?;
+            {
+                let mut st = b.state.lock().expect("lock");
+                // Not past those about to go, between two turns.
+                let others = |s: &Session| !s.held && !s.queue.is_empty();
+                let wait = st.sessions.get(&id).is_some_and(others);
+                if wait || !claim(&mut st, &id) {
+                    msg.key = next_item(&mut st);
+                    let s = st.sessions.get_mut(&id).context("no such chat")?;
+                    if s.queue.len() >= MAX_QUEUE {
+                        bail!("{MAX_QUEUE} messages wait in this chat already");
+                    }
+                    s.queue.push(msg);
+                    s.updated = now();
+                    st.live(&id);
+                    b.save(&st);
+                    drop(st);
+                    let b = b.clone();
+                    std::thread::spawn(move || go_on(&b, &id));
+                    return Ok(json!({"queued": true}));
+                }
+            }
+            if let Err(e) = deliver(b, &id, &msg) {
+                release(b, &id, "");
+                return Err(e);
+            }
+            Ok(json!({"queued": false}))
+        }
+        "unqueue" => {
+            let id = chat_id(req)?;
+            let key = req["key"].as_u64().unwrap_or(0);
+            let mut st = b.state.lock().expect("lock");
+            let s = st.sessions.get_mut(&id).context("no such chat")?;
+            let Some(at) = s.queue.iter().position(|q| q.key == key) else {
+                bail!("that message does not wait any more");
+            };
+            s.queue.remove(at);
+            s.held &= !s.queue.is_empty();
+            st.live(&id);
+            b.save(&st);
+            Ok(json!({}))
+        }
+        "resume" => {
+            let id = chat_id(req)?;
+            {
+                let mut st = b.state.lock().expect("lock");
+                let s = st.sessions.get_mut(&id).context("no such chat")?;
+                if s.queue.is_empty() {
+                    bail!("no message waits in this chat");
+                }
+                s.held = false;
+                st.live(&id);
+                b.save(&st);
+            }
+            let b = b.clone();
+            std::thread::spawn(move || go_on(&b, &id));
             Ok(json!({}))
         }
         "stop" => {
@@ -1469,8 +1794,11 @@ fn handle(b: &Arc<Bridge>, req: &Value) -> Result<Value> {
             let mut st = b.state.lock().expect("lock");
             if let Some(s) = st.sessions.get_mut(&id) {
                 s.archived = true;
+                s.queue.clear();
+                s.held = false;
             }
             st.open.remove(&id);
+            st.choices.remove(&id);
             st.live.remove(&id);
             st.version += 1;
             b.save(&st);
@@ -1491,6 +1819,7 @@ fn handle(b: &Arc<Bridge>, req: &Value) -> Result<Value> {
             let mut st = b.state.lock().expect("lock");
             st.sessions.remove(&id);
             st.open.remove(&id);
+            st.choices.remove(&id);
             st.live.remove(&id);
             st.pending.retain(|p| p.session != id);
             st.version += 1;
@@ -1503,65 +1832,72 @@ fn handle(b: &Arc<Bridge>, req: &Value) -> Result<Value> {
     }
 }
 
-/// What comes with a message (see codex::With).
-fn with_of(req: &Value) -> With {
-    serde_json::from_value(req["with"].clone()).unwrap_or_default()
+/// A message from the hub, checked: something to send, its files there.
+fn message_of(b: &Bridge, req: &Value) -> Result<Queued> {
+    let text = req["text"].as_str().unwrap_or("");
+    let with: With = serde_json::from_value(req["with"].clone()).unwrap_or_default();
+    if (text.trim().is_empty() && with.files.is_empty()) || text.len() > codex::MAX_MESSAGE {
+        bail!("nothing to send, or too much");
+    }
+    for f in &with.files {
+        file_of(b, f)?;
+    }
+    Ok(Queued {
+        key: 0,
+        text: text.to_string(),
+        with,
+    })
 }
 
-fn mime(path: &str) -> &'static str {
-    let p = path.to_ascii_lowercase();
-    if p.ends_with(".png") {
-        "image/png"
-    } else if p.ends_with(".gif") {
-        "image/gif"
-    } else if p.ends_with(".webp") {
-        "image/webp"
-    } else {
-        "image/jpeg"
+/// A file added to a message, in the space: its path and size.
+fn file_of(b: &Bridge, f: &str) -> Result<(PathBuf, u64)> {
+    if !codex::upload_ok(f) {
+        bail!("not a file added here: {f}");
     }
+    let path = Path::new(&b.workdir).join(f);
+    let meta = std::fs::symlink_metadata(&path)
+        .ok()
+        .filter(|m| m.is_file())
+        .with_context(|| format!("{f} is not there any more"))?;
+    Ok((path, meta.len()))
 }
 
 /// A message for the agent: its text, then each file (a picture shown to
 /// the model where the agent takes pictures, else a link to it in the
-/// space); and the text and file names to keep.
-fn prompt_of(b: &Bridge, req: &Value, with: &With) -> Result<(Value, String, Vec<String>)> {
-    let text = req["text"].as_str().unwrap_or("");
-    if (text.trim().is_empty() && with.files.is_empty()) || text.len() > codex::MAX_MESSAGE {
-        bail!("nothing to send, or too much");
-    }
+/// space).
+fn prompt_of(b: &Bridge, msg: &Queued) -> Result<Value> {
     let mut prompt = Vec::new();
-    if !text.trim().is_empty() {
-        prompt.push(json!({"type": "text", "text": text}));
+    if !msg.text.trim().is_empty() {
+        prompt.push(json!({"type": "text", "text": msg.text}));
     }
-    let mut names = Vec::new();
-    for f in &with.files {
-        if !codex::upload_ok(f) {
-            bail!("not a file added here: {f}");
-        }
-        let path = Path::new(&b.workdir).join(f);
-        let meta = std::fs::symlink_metadata(&path)
-            .ok()
-            .filter(|m| m.is_file())
-            .with_context(|| format!("{f} is not there any more"))?;
-        names.push(f.rsplit('/').next().unwrap_or(f).to_string());
-        if codex::is_picture(f) && b.can("image") && meta.len() <= MAX_PICTURE {
+    for f in &msg.with.files {
+        let (path, size) = file_of(b, f)?;
+        if codex::is_picture(f) && b.can("image") && size <= MAX_PICTURE {
             use base64::Engine;
             let data = std::fs::read(&path)?;
-            prompt.push(json!({"type": "image", "mimeType": mime(f),
+            prompt.push(json!({"type": "image", "mimeType": codex::picture_type(f),
                 "data": base64::engine::general_purpose::STANDARD.encode(data)}));
         } else {
             prompt.push(json!({"type": "resource_link", "name": f,
                 "uri": format!("file://{}", path.display())}));
         }
     }
-    Ok((Value::Array(prompt), text.to_string(), names))
+    Ok(Value::Array(prompt))
 }
 
-/// A new chat at the agent, signing in first if it asks and the hub set a
-/// way up.
+/// A new chat at the agent: the spare one, if there is one.
 fn new_session(b: &Bridge) -> Result<String> {
+    if let Some(id) = b.state.lock().expect("lock").spare.take() {
+        return Ok(id);
+    }
+    open_new(b, SLOW)
+}
+
+/// Opens a new chat at the agent, signing in first if it asks and the hub
+/// set a way up.
+fn open_new(b: &Bridge, wait: Duration) -> Result<String> {
     let params = json!({"cwd": b.workdir, "mcpServers": []});
-    let r = match b.call_raw("session/new", params.clone(), SLOW) {
+    let r = match b.call_raw("session/new", params.clone(), wait) {
         Ok(r) => r,
         Err(e) if e.code == AUTH_REQUIRED => {
             let set =
@@ -1574,13 +1910,19 @@ fn new_session(b: &Bridge) -> Result<String> {
                 );
             }
             authenticate(b);
-            b.call("session/new", params, SLOW)?
+            b.call("session/new", params, wait)?
         }
         Err(e) => bail!("{}: {}", b.who, e.message),
     };
     let id = r["sessionId"].as_str().unwrap_or("").to_string();
     if !codex::id_ok(&id) {
         bail!("{} did not start a chat", b.who);
+    }
+    let mut st = b.state.lock().expect("lock");
+    st.open.insert(id.clone());
+    st.offered = true;
+    if let Some(c) = choices_of(&r) {
+        learn(b, &mut st, &id, c);
     }
     Ok(id)
 }
@@ -1592,8 +1934,8 @@ fn open_session(b: &Bridge, id: &str) -> Result<()> {
         return Ok(());
     }
     let params = json!({"sessionId": id, "cwd": b.workdir, "mcpServers": []});
-    if b.can("resume") {
-        b.call("session/resume", params, SLOW)?;
+    let r = if b.can("resume") {
+        b.call("session/resume", params, SLOW)?
     } else if b.can("load") {
         b.state
             .lock()
@@ -1602,60 +1944,114 @@ fn open_session(b: &Bridge, id: &str) -> Result<()> {
             .insert(id.to_string());
         let r = b.call("session/load", params, Duration::from_secs(300));
         b.state.lock().expect("lock").replaying.remove(id);
-        r?;
+        r?
     } else {
         bail!(
             "{} cannot go on with a chat from before it last started: start a new chat",
             b.who
         );
+    };
+    let before = {
+        let mut st = b.state.lock().expect("lock");
+        st.open.insert(id.to_string());
+        let s = st.sessions.get(id).cloned().unwrap_or_default();
+        if let Some(c) = choices_of(&r) {
+            learn(b, &mut st, id, c);
+        }
+        s
+    };
+    // The chat keeps the model it had, if the agent forgot and still has it.
+    for (what, value) in [("model", &before.model), ("effort", &before.effort)] {
+        if let Err(e) = set_choice(b, id, what, value) {
+            log(&format!("chat {}: {what} as before: {e:#}", short(id)));
+        }
     }
-    b.state.lock().expect("lock").open.insert(id.to_string());
     Ok(())
 }
 
-/// Sends a message: the agent works on it until the prompt returns, in a
-/// thread of its own; the bridge keeps what it says.
-fn start_turn(
-    b: &Arc<Bridge>,
-    id: &str,
-    prompt: Value,
-    text: String,
-    files: Vec<String>,
-) -> Result<()> {
-    let n = {
+/// Takes a chat for a turn, unless one is under way.
+fn claim(st: &mut State, id: &str) -> bool {
+    let l = st.live(id);
+    if l.working {
+        return false;
+    }
+    l.working = true;
+    l.stopped = false;
+    l.items.clear();
+    l.tools.clear();
+    l.open = None;
+    l.notice.clear();
+    true
+}
+
+/// Gives a chat up whose message did not go; what waits behind it waits for
+/// a person.
+fn release(b: &Bridge, id: &str, notice: &str) {
+    let mut st = b.state.lock().expect("lock");
+    if st.live.contains_key(id) {
+        let l = st.live(id);
+        l.working = false;
+        l.notice = notice.to_string();
+    }
+    if let Some(s) = st.sessions.get_mut(id).filter(|s| !s.queue.is_empty()) {
+        s.held = true;
+        b.save(&st);
+    }
+}
+
+/// Sends a message in a chat taken with `claim`: the agent works on it
+/// until the prompt returns, in a thread of its own; the bridge keeps what
+/// it says.
+fn deliver(b: &Arc<Bridge>, id: &str, msg: &Queued) -> Result<()> {
+    let prompt = prompt_of(b, msg)?;
+    open_session(b, id)?;
+    // The model first: the efforts are those it takes.
+    set_choice(b, id, "model", &msg.with.model)?;
+    let offered = {
+        let st = b.state.lock().expect("lock");
+        let effort = st.choices.get(id).and_then(|c| c.effort.as_ref());
+        effort.is_some_and(|e| e.has(&msg.with.effort))
+    };
+    if offered || msg.with.model.is_empty() {
+        set_choice(b, id, "effort", &msg.with.effort)?;
+    } else if !msg.with.effort.is_empty() {
+        // Chosen together, from the efforts of another model.
+        log(&format!(
+            "chat {}: {} has no effort {}; it keeps its own",
+            short(id),
+            msg.with.model,
+            msg.with.effort
+        ));
+    }
+    {
         let mut st = b.state.lock().expect("lock");
-        if st.live.get(id).is_some_and(|l| l.working) {
-            bail!("{} is working in this chat: wait for it, or stop it", b.who);
+        match st.live.get(id) {
+            Some(l) if !l.stopped => {}
+            _ => bail!("stopped before it was sent"),
         }
         let n = next_item(&mut st);
-        let l = st.live(id);
-        l.working = true;
-        l.items.clear();
-        l.tools.clear();
-        l.open = None;
-        l.notice.clear();
         if let Some(s) = st.sessions.get_mut(id) {
             s.updated = now();
             if s.title.is_empty() {
-                s.title = one_line(&text, 80);
+                s.title = one_line(&msg.text, 80);
             }
         }
         b.save(&st);
-        n
-    };
-    b.append(
-        id,
-        &[Line {
-            t: now(),
-            item: Item {
-                kind: "user".into(),
-                id: format!("m{n}"),
-                text: codex::clip(&text, MAX_TEXT),
-                files,
-                ..Default::default()
-            },
-        }],
-    );
+        b.append(
+            id,
+            &[Line {
+                t: now(),
+                item: Item {
+                    kind: "user".into(),
+                    id: format!("m{n}"),
+                    text: codex::clip(&msg.text, MAX_TEXT),
+                    files: msg.with.files.clone(),
+                    ..Default::default()
+                },
+            }],
+        );
+        st.live(id);
+    }
     let b2 = b.clone();
     let id2 = id.to_string();
     std::thread::spawn(move || {
@@ -1665,8 +2061,38 @@ fn start_turn(
             TURN,
         );
         finish(&b2, &id2, r);
+        go_on(&b2, &id2);
     });
     Ok(())
+}
+
+/// Sends the next message waiting in a chat, if it is free and they may go.
+fn go_on(b: &Arc<Bridge>, id: &str) {
+    let msg = {
+        let mut st = b.state.lock().expect("lock");
+        let ready = |s: &Session| !s.held && !s.queue.is_empty();
+        if !st.sessions.get(id).is_some_and(ready) || !claim(&mut st, id) {
+            return;
+        }
+        let Some(s) = st.sessions.get_mut(id) else {
+            return;
+        };
+        let msg = s.queue.remove(0);
+        b.save(&st);
+        msg
+    };
+    if let Err(e) = deliver(b, id, &msg) {
+        log(&format!("chat {}: a queued message: {e:#}", short(id)));
+        {
+            let mut st = b.state.lock().expect("lock");
+            if let Some(s) = st.sessions.get_mut(id).filter(|s| !s.archived) {
+                s.queue.insert(0, msg);
+                s.held = true;
+            }
+            b.save(&st);
+        }
+        release(b, id, &format!("{e:#}"));
+    }
 }
 
 /// A turn ended: what it said goes to the chat's file, with how it ended
@@ -1679,6 +2105,7 @@ fn finish(b: &Bridge, id: &str, r: std::result::Result<Value, RpcError>) {
     };
     let mut items = std::mem::take(&mut l.items);
     l.working = false;
+    l.stopped = false;
     l.open = None;
     l.tools.clear();
     let end = |kind: &str, text: String| Item {
@@ -1719,13 +2146,15 @@ fn finish(b: &Bridge, id: &str, r: std::result::Result<Value, RpcError>) {
     st.pending.retain(|p| p.session != id);
     if let Some(s) = st.sessions.get_mut(id) {
         s.updated = now();
+        // What waits goes on by itself only after a turn that ended well.
+        s.held = how != "end_turn" && !s.queue.is_empty();
     }
-    st.live(id);
-    b.save(&st);
-    drop(st);
     let t = now();
     let lines: Vec<Line> = items.into_iter().map(|item| Line { t, item }).collect();
     b.append(id, &lines);
+    st.live(id);
+    b.save(&st);
+    drop(st);
     log(&format!("chat {}: turn ended ({how})", short(id)));
 }
 
@@ -1737,7 +2166,7 @@ fn stop(b: &Bridge, id: &str) -> Result<()> {
             .into_iter()
             .partition(|p| p.session == id);
         st.pending = rest;
-        st.live(id);
+        st.live(id).stopped = true;
         mine
     };
     for p in waiting {
@@ -1893,24 +2322,23 @@ fn feed(b: &Bridge, req: &Value) -> Result<Feed> {
     let id = chat_id(req)?;
     let since = req["since"].as_u64().unwrap_or(0);
     let turns = usize::try_from(req["turns"].as_u64().unwrap_or(30).clamp(1, 500)).unwrap_or(30);
-    {
-        let st = b.state.lock().expect("lock");
-        if !st.sessions.contains_key(&id) {
-            bail!("no such chat: {id}");
-        }
-        let v = st.live.get(&id).map_or(0, |l| l.version);
-        if v > 0 && v == since {
-            return Ok(Feed {
-                version: v,
-                same: true,
-                ..Default::default()
-            });
-        }
+    // Held while the file is read: a turn that ends meanwhile would be in
+    // neither.
+    let st = b.state.lock().expect("lock");
+    if !st.sessions.contains_key(&id) {
+        bail!("no such chat: {id}");
+    }
+    let v = st.live.get(&id).map_or(0, |l| l.version);
+    if v > 0 && v == since {
+        return Ok(Feed {
+            version: v,
+            same: true,
+            ..Default::default()
+        });
     }
     let all = read_turns(&b.file(&id));
     let skip = all.len().saturating_sub(turns);
     let mut items: Vec<Item> = all[skip..].iter().flatten().cloned().collect();
-    let st = b.state.lock().expect("lock");
     let live = st.live.get(&id);
     if let Some(l) = live.filter(|l| l.working) {
         items.extend(l.items.iter().cloned());
@@ -1930,10 +2358,11 @@ fn feed(b: &Bridge, req: &Value) -> Result<Feed> {
             .map(|p| ask_of(p, &b.workdir))
             .collect(),
         notice: live.map(|l| l.notice.clone()).unwrap_or_default(),
-        model: String::new(),
-        effort: String::new(),
-        level: None,
-        who: String::new(),
+        model: session.model,
+        effort: session.effort,
+        queued: session.queue,
+        held: session.held,
+        ..Default::default()
     })
 }
 
@@ -2095,6 +2524,47 @@ mod tests {
         st.pending.push(p);
         assert_eq!(state_of(&st, "s"), "waiting");
         assert_eq!(state_of(&st, "other"), "");
+    }
+
+    #[test]
+    fn models_and_efforts_offered() {
+        let v = json!({"sessionId": "s", "configOptions": [
+            {"id": "mode", "category": "mode", "type": "select", "currentValue": "a",
+             "options": [{"value": "a", "name": "A"}]},
+            {"id": "m", "category": "model", "type": "select", "currentValue": "pro",
+             "options": [{"group": "g", "name": "G", "options": [
+                {"value": "pro", "name": "Pro"}, {"value": "flash", "name": "Flash"}]}]},
+            {"id": "t", "category": "thought_level", "type": "select", "currentValue": "high",
+             "options": [{"value": "low", "name": "Low"}, {"value": "high", "name": "High"}]}]});
+        let c = choices_of(&v).unwrap();
+        let mut o = Offer::default();
+        o.learn(&c);
+        // Flash turns out to take one effort only.
+        let mut flash = c.clone();
+        flash.model.as_mut().unwrap().current = "flash".into();
+        flash.effort.as_mut().unwrap().options.truncate(1);
+        o.learn(&flash);
+        let m = o.models();
+        assert_eq!(m.len(), 2);
+        assert_eq!((m[0].id.as_str(), m[0].name.as_str()), ("pro", "Pro"));
+        assert_eq!(m[0].efforts, ["low", "high"]);
+        assert_eq!(m[1].efforts, ["low"]);
+        assert!(m[1].default && !m[0].default);
+        // As older agents say it.
+        let old = json!({"models": {"currentModelId": "x",
+            "availableModels": [{"modelId": "x", "name": "X"}]}});
+        let m = choices_of(&old).unwrap().model.unwrap();
+        assert!(m.config.is_empty() && m.has("x"));
+        assert_eq!(choices_of(&json!({"sessionId": "s"})), None);
+    }
+
+    #[test]
+    fn one_turn_at_a_time() {
+        let mut st = State::default();
+        assert!(claim(&mut st, "s"));
+        assert!(!claim(&mut st, "s"));
+        st.live("s").working = false;
+        assert!(claim(&mut st, "s"));
     }
 
     #[test]

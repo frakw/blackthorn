@@ -77,9 +77,9 @@ pub struct SpaceView {
     /// The name the Antigravity app lists it under.
     #[serde(default)]
     pub antigravity_name: String,
-    /// Its agent whose chats are on the hub (Codex, or one speaking ACP).
+    /// Its agents whose chats are on the hub (Codex, those speaking ACP).
     #[serde(default)]
-    pub bridged: Option<String>,
+    pub bridged: Vec<String>,
     pub rc_name: String,
     /// Its agents together: "running" when each runs, else how the first
     /// that does not stands ("stopped", "failed", "needs login", ...).
@@ -143,9 +143,9 @@ impl SpaceView {
         self.agent(agent).is_some()
     }
 
-    /// Its agent whose chats are on the hub, if any.
-    pub fn bridged_agent(&self) -> Option<&AgentView> {
-        self.bridged.as_deref().and_then(|a| self.agent(a))
+    /// Whether this agent of its has its chats on the hub.
+    pub fn is_bridged(&self, agent: &str) -> bool {
+        self.bridged.iter().any(|a| a == agent)
     }
 
     /// "claude", "claude and codex".
@@ -378,8 +378,9 @@ pub fn overview(with_version: bool) -> Result<Overview> {
                 bridged: s
                     .agents
                     .iter()
-                    .find(|r| cfg.bridged(&r.agent))
-                    .map(|r| r.agent.clone()),
+                    .filter(|r| cfg.bridged(&r.agent))
+                    .map(|r| r.agent.clone())
+                    .collect(),
                 rc_name: s.rc_name.clone(),
                 state: state_str,
                 memory_mb,
@@ -1193,17 +1194,6 @@ pub fn space_new(o: NewSpace) -> Result<NewDone> {
     for agent in &agents {
         check_agent(&ctx.cfg, agent)?;
     }
-    let bridged: Vec<&String> = agents.iter().filter(|a| ctx.cfg.bridged(a)).collect();
-    if bridged.len() > 1 {
-        bail!(
-            "a space has one agent whose chats are on the hub; {} cannot share one",
-            bridged
-                .iter()
-                .map(|a| a.as_str())
-                .collect::<Vec<_>>()
-                .join(" and ")
-        );
-    }
     if agents.len() > 1 && !o.args.is_empty() {
         bail!("extra arguments are for a space of one agent");
     }
@@ -1516,14 +1506,6 @@ pub fn agent_add(name: &str, agent: &str) -> Result<String> {
     let s = ctx.state.space(name)?.clone();
     if s.has(agent) {
         bail!("{name} runs {agent} already");
-    }
-    if ctx.cfg.bridged(agent) {
-        if let Some(r) = s.agents.iter().find(|r| ctx.cfg.bridged(&r.agent)) {
-            bail!(
-                "{name} runs {} already, whose chats are on the hub: a space has one such agent",
-                r.agent
-            );
-        }
     }
     let key = fresh_key(&ctx.state);
     let r = make_run(agent, &key, &s.rc_name)?;
@@ -2691,13 +2673,16 @@ pub fn space_set_remote(name: &str, on: bool) -> Result<bool> {
 /// restart. Returns the agent's name.
 pub fn space_set_auto_allow(
     name: &str,
+    agent: Option<&str>,
     allow: crate::state::AutoAllow,
     by: &str,
 ) -> Result<String> {
     let mut ctx = Ctx::open()?;
     let at = {
         let s = ctx.state.space(name)?;
-        s.agents.iter().position(|r| ctx.cfg.acp(&r.agent))
+        s.agents
+            .iter()
+            .position(|r| ctx.cfg.acp(&r.agent) && agent.map_or(true, |a| a == r.agent))
     };
     let s = ctx
         .state
@@ -3474,14 +3459,23 @@ pub fn find_device_code(screen: &str) -> Option<LoginStarted> {
 
 /// Signs a Codex space in with an OpenAI API key (`codex login
 /// --with-api-key`, the key on its standard input), then starts it.
-pub fn login_api_key(name: &str, api_key: &str) -> Result<()> {
+pub fn login_api_key(name: &str, agent: Option<&str>, api_key: &str) -> Result<()> {
     sys::require_root()?;
     let (cfg, state) = ctx::read_only()?;
     let space = state.space(name)?.clone();
-    if let Some(g) = space.run(ANTIGRAVITY).cloned() {
+    let has = |a: &str| space.run(a).is_some();
+    if agent.is_none() && has(ANTIGRAVITY) && has(CODEX) {
+        bail!("space {name} runs Codex and Antigravity: say which the key is for");
+    }
+    if let Some(g) = space
+        .run(ANTIGRAVITY)
+        .filter(|_| agent != Some(CODEX))
+        .cloned()
+    {
         return antigravity_api_key(name, &g, api_key);
     }
-    let Some(s) = space.run(CODEX).cloned() else {
+    let codex = space.run(CODEX).filter(|_| agent != Some(ANTIGRAVITY));
+    let Some(s) = codex.cloned() else {
         bail!("only Codex and Antigravity sign in with an API key, and space {name} runs neither");
     };
     let api_key = api_key.trim();

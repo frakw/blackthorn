@@ -230,11 +230,12 @@ pub fn read_request<R: Read>(r: BufReader<R>, remote: IpAddr) -> Result<Request>
 }
 
 /// Where files for a chat are sent: a Claude chat's `/chat-upload`, a
-/// Codex chat's `/space/N/codex/ID/upload`.
+/// bridged chat's `/space/N/AGENT/ID/upload`.
 fn is_upload(path: &str) -> bool {
+    let seg: Vec<&str> = path.trim_start_matches('/').split('/').collect();
     path.ends_with("/chat-upload")
         || path.ends_with("/chat-import")
-        || (path.contains("/codex/") && path.ends_with("/upload"))
+        || matches!(seg.as_slice(), ["space", _, _, _, "upload"])
 }
 
 fn reason(status: u16) -> &'static str {
@@ -244,6 +245,7 @@ fn reason(status: u16) -> &'static str {
         400 => "Bad Request",
         404 => "Not Found",
         500 => "Internal Server Error",
+        503 => "Service Unavailable",
         _ => "",
     }
 }

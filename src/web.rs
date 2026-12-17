@@ -184,6 +184,8 @@ enum Reply {
     Redirect(String, Option<String>),
     /// A file to save: its type, name and contents.
     Download(&'static str, String, String),
+    /// A picture of a chat's: its type and contents.
+    Picture(&'static str, Vec<u8>),
 }
 
 fn handle(req: http::Request) -> http::Response {
@@ -208,12 +210,17 @@ fn handle(req: http::Request) -> http::Response {
     };
 
     let reply = route(method, path, &query, &form, token, client);
+    // A chat is redrawn often; a picture sent in it never changes.
+    let cache = match reply {
+        Reply::Picture(..) => "private, max-age=3600",
+        _ => "no-store",
+    };
     let mut headers: Vec<(String, String)> = [
         ("Content-Security-Policy", "default-src 'none'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"),
         ("X-Content-Type-Options", "nosniff"),
         ("Referrer-Policy", "no-referrer"),
         ("X-Frame-Options", "DENY"),
-        ("Cache-Control", "no-store"),
+        ("Cache-Control", cache),
     ]
     .iter()
     .map(|(k, v)| (k.to_string(), v.to_string()))
@@ -248,6 +255,10 @@ fn handle(req: http::Request) -> http::Response {
                 &format!("attachment; filename=\"{}\"", name.replace(['"', '\\'], "")),
             );
             (200, body.into_bytes())
+        }
+        Reply::Picture(kind, body) => {
+            add("Content-Type", kind);
+            (200, body)
         }
         Reply::Redirect(to, set_cookie) => {
             add("Location", &to);
@@ -366,7 +377,9 @@ fn route(
         ("GET", "/static/app.css") => return Reply::Asset("text/css; charset=utf-8", CSS),
         ("GET", "/static/app.js") => return Reply::Asset("text/javascript; charset=utf-8", JS),
         ("GET", "/static/logo.svg") => return Reply::Asset("image/svg+xml", LOGO_FILE),
-        ("GET", "/login") => return login_page(query.get("err").map(|s| s.as_str())),
+        ("GET", "/login") => {
+            return login_page(query.get("err").map(|s| s.as_str()), f(query, "next"))
+        }
         ("POST", "/login") => return login_post(form, client),
         ("POST", "/login/passkey") => return passkey_login_post(form, client),
         ("POST", "/passkey/begin") if f(form, "purpose") == "login" => {
@@ -388,11 +401,17 @@ fn route(
         admin: false,
         lang: crate::i18n::AUTO.into(),
     };
+    let login = || login_url(&page_of(method, path, query), None);
     if c.token.is_none() {
-        return Reply::Redirect("/login".into(), None);
+        return Reply::Redirect(login(), None);
     }
-    match get::<serde_json::Value>(&c, Op::Whoami) {
-        Ok(v) => {
+    let who = match call(&c, Op::Whoami) {
+        Ok(r) => r,
+        // The API restarts (an update): the session is as good as before.
+        Err(_) => return no_api_page(&c, method),
+    };
+    match who.ok.then_some(who.data) {
+        Some(v) => {
             c.user = v["user"].as_str().unwrap_or("").to_string();
             c.csrf = v["csrf"].as_str().unwrap_or("").to_string();
             c.passkey = v["passkey"].as_bool().unwrap_or(false);
@@ -405,7 +424,7 @@ fn route(
             }
             use_lang(Some(&c.lang));
         }
-        Err(_) => return Reply::Redirect("/login".into(), Some(clear_cookie())),
+        None => return Reply::Redirect(login(), Some(clear_cookie())),
     }
     if method == "POST" && !crate::webauth::same(f(form, "csrf"), &c.csrf) {
         return back(
@@ -544,12 +563,22 @@ fn route(
         ("POST", ["space", _, action]) => space_post(&c, &name, action, form),
         ("GET", ["space", _, "chat", id]) => chat_page(&c, &name, id, &flash),
         ("GET", ["space", _, "chat", id, "feed"]) => chat_feed(&c, &name, id, query),
-        ("GET", ["space", _, "chat", id, "export"]) => chat_export(&c, &name, id, false, query),
-        ("GET", ["space", _, "codex", id, "export"]) => chat_export(&c, &name, id, true, query),
+        ("GET", ["space", _, "chat", id, "export"]) => chat_export(&c, &name, id, None, query),
         ("POST", ["space", _, "chat", id, action]) => chat_post(&c, &name, id, action, form),
-        ("GET", ["space", _, "codex", id]) => codex_page(&c, &name, id, query, &flash),
-        ("GET", ["space", _, "codex", id, "feed"]) => codex_feed(&c, &name, id, query),
-        ("POST", ["space", _, "codex", id, action]) => codex_post(&c, &name, id, action, form),
+        ("GET", ["space", _, "picture", agent, file]) => chat_picture(&c, &name, agent, file),
+        // A chat of an agent behind a bridge: /space/NAME/antigravity/ID.
+        ("GET", ["space", _, agent, id, "export"]) if agent_ok(agent) => {
+            chat_export(&c, &name, id, Some(agent), query)
+        }
+        ("GET", ["space", _, agent, id]) if agent_ok(agent) => {
+            codex_page(&c, &name, agent, id, query, &flash)
+        }
+        ("GET", ["space", _, agent, id, "feed"]) if agent_ok(agent) => {
+            codex_feed(&c, &name, agent, id, query)
+        }
+        ("POST", ["space", _, agent, id, action]) if agent_ok(agent) => {
+            codex_post(&c, &name, agent, id, action, form)
+        }
 
         ("GET", ["hosts"]) => hosts_page(&c, &flash),
         ("POST", ["hosts", "scan"]) => host_scan(&c, form),
@@ -717,10 +746,10 @@ fn route(
             let space = f(form, "space").to_string();
             if space.is_empty() {
                 back("/chats", Err(t("choose a space").into()))
-            } else if f(form, "agent") == "codex" {
-                space_post(&c, &space, "codex-new", form)
-            } else {
+            } else if matches!(f(form, "agent"), "" | crate::config::CLAUDE) {
                 space_post(&c, &space, "chat-new", form)
+            } else {
+                space_post(&c, &space, "codex-new", form)
             }
         }
         _ => Reply::Html(
@@ -733,6 +762,68 @@ fn route(
             ),
         ),
     }
+}
+
+/// An agent's name as it may stand in a path.
+fn agent_ok(agent: &str) -> bool {
+    (1..=32).contains(&agent.len())
+        && agent
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+}
+
+/// A picture sent with a message.
+fn chat_picture(c: &Ctx, name: &str, agent: &str, file: &str) -> Reply {
+    let file = url_decode(file).unwrap_or_default();
+    let kind = crate::codex::picture_type(&file);
+    let data = get::<String>(
+        c,
+        Op::ChatPicture {
+            name: name.into(),
+            agent: agent.into(),
+            file,
+        },
+    )
+    .ok()
+    .and_then(|d| {
+        use base64::Engine as _;
+        base64::engine::general_purpose::STANDARD.decode(d).ok()
+    });
+    match data {
+        Some(d) => Reply::Picture(kind, d),
+        None => not_found(c, &Flash::default()),
+    }
+}
+
+/// The files sent with a message: pictures shown, small, each a link to
+/// itself; others by name. `n`: the space, as in a path.
+fn sent_files_html(n: &str, agent: &str, files: &[String]) -> String {
+    let all: String = files
+        .iter()
+        .map(|f| {
+            let name = esc(crate::codex::shown_name(f));
+            match crate::codex::picture_of(f) {
+                Some(p) => format!(
+                    "<a class=\"sent-pic\" href=\"/space/{n}/picture/{a}/{p}\" target=\"_blank\" rel=\"noopener\" \
+                     title=\"{name}\"><img src=\"/space/{n}/picture/{a}/{p}\" alt=\"{name}\"></a>",
+                    a = url_encode(agent),
+                    p = url_encode(p),
+                ),
+                None => format!(
+                    "<span class=\"sent-file\">{}{name}</span>",
+                    if crate::codex::is_picture(f) || f == "picture" {
+                        "🖼 "
+                    } else {
+                        "📎 "
+                    },
+                ),
+            }
+        })
+        .collect();
+    if all.is_empty() {
+        return all;
+    }
+    format!("<div class=\"sent-files\">{all}</div>")
 }
 
 fn clear_cookie() -> String {
@@ -963,14 +1054,10 @@ fn pop_dialog(
 /// The fields of a new chat, the same for every agent: its name, then its
 /// first message. An agent behind the hub's bridge (Codex, Antigravity) starts
 /// a chat with one; Claude's is optional, and offered only where this
-/// browser may type into chats. `agent` empty: whichever the space runs.
+/// browser may type into chats.
 fn new_chat_fields(agent: &str, message: bool) -> String {
     let codex = agent != crate::config::CLAUDE;
-    let who = if agent.is_empty() {
-        t("the agent").to_string()
-    } else {
-        crate::config::agent_title(agent)
-    };
+    let who = crate::config::agent_title(agent);
     let mut out = format!(
         "<label>{} <input name=\"title\" maxlength=\"100\" autocomplete=\"off\" \
          placeholder=\"{}\"></label>",
@@ -1016,7 +1103,110 @@ fn ago(secs: u64) -> String {
     }
 }
 
-fn login_page(err: Option<&str>) -> Reply {
+/// Where to go after logging in: a page of this site as a path, without the
+/// message it last showed. Anything else is the start page.
+fn next_page(next: &str) -> String {
+    let home = || "/".to_string();
+    let plain = next.len() <= 2000 && next.chars().all(|c| c.is_ascii_graphic() && c != '\\');
+    if !plain || !next.starts_with('/') || next.starts_with("//") {
+        return home();
+    }
+    let (rest, anchor) = match next.split_once('#') {
+        Some((r, a)) => (r, format!("#{a}")),
+        None => (next, String::new()),
+    };
+    let (path, query) = rest.split_once('?').unwrap_or((rest, ""));
+    if path == "/login" || path.starts_with("/login/") || path == "/logout" {
+        return home();
+    }
+    let keep: Vec<&str> = query
+        .split('&')
+        .filter(|kv| !kv.is_empty() && !matches!(kv.split('=').next(), Some("ok" | "err")))
+        .collect();
+    if keep.is_empty() {
+        format!("{path}{anchor}")
+    } else {
+        format!("{path}?{}{anchor}", keep.join("&"))
+    }
+}
+
+/// The page a request without a session was for: itself, or for a form or
+/// what a page's script reads, the page that is on.
+fn page_of(method: &str, path: &str, query: &HashMap<String, String>) -> String {
+    let seg: Vec<&str> = path.trim_matches('/').split('/').collect();
+    match seg.as_slice() {
+        ["space", n, agent, id, _] if *agent != "picture" => {
+            return format!("/space/{n}/{agent}/{id}")
+        }
+        ["space", n, "screen"] => return format!("/space/{n}"),
+        _ => {}
+    }
+    if method == "POST" {
+        return match seg.as_slice() {
+            ["space", n, ..] => format!("/space/{n}"),
+            ["host", n, ..] => format!("/host/{n}"),
+            [page @ ("approvals" | "spaces" | "hosts" | "settings" | "account" | "chats"), ..] => {
+                format!("/{page}")
+            }
+            _ => "/".into(),
+        };
+    }
+    let mut q: Vec<String> = query
+        .iter()
+        .map(|(k, v)| format!("{}={}", url_encode(k), url_encode(v)))
+        .collect();
+    q.sort();
+    if q.is_empty() {
+        path.to_string()
+    } else {
+        format!("{path}?{}", q.join("&"))
+    }
+}
+
+/// The login page, which goes on to `next`.
+fn login_url(next: &str, err: Option<&str>) -> String {
+    let next = next_page(next);
+    let mut q = Vec::new();
+    if let Some(e) = err {
+        q.push(format!("err={}", url_encode(e)));
+    }
+    if next != "/" {
+        q.push(format!("next={}", url_encode(&next)));
+    }
+    if q.is_empty() {
+        "/login".into()
+    } else {
+        format!("/login?{}", q.join("&"))
+    }
+}
+
+/// The hub's API does not answer: the page tries again by itself.
+fn no_api_page(c: &Ctx, method: &str) -> Reply {
+    let again = if method == "GET" {
+        "<meta http-equiv=\"refresh\" content=\"5\">"
+    } else {
+        ""
+    };
+    let body = format!(
+        "{again}<section class=\"card narrow\"><h1>{}</h1><p>{}</p></section>",
+        t("The hub is starting"),
+        t("It does not answer yet, as after an update. You are still logged in; this page tries again \
+           every few seconds."),
+    );
+    Reply::Html(
+        503,
+        page(c, t("The hub is starting"), &body, &Flash::default()),
+    )
+}
+
+fn login_page(err: Option<&str>, next: &str) -> Reply {
+    let next = match next_page(next) {
+        n if n == "/" => String::new(),
+        n => format!(
+            "<input type=\"hidden\" name=\"next\" value=\"{}\">",
+            esc(&n)
+        ),
+    };
     let c = Ctx {
         token: None,
         client: None,
@@ -1033,7 +1223,7 @@ fn login_page(err: Option<&str>) -> Reply {
         format!(
             "<div class=\"passkey-login\" hidden><button type=\"button\" class=\"primary\" data-passkey-login>{}</button>\
              <p class=\"hint\">{}</p></div>\
-             <form method=\"post\" action=\"/login/passkey\" id=\"passkey-login\" hidden><input type=\"hidden\" name=\"answer\"></form>",
+             <form method=\"post\" action=\"/login/passkey\" id=\"passkey-login\" hidden><input type=\"hidden\" name=\"answer\">{next}</form>",
             t("Log in with a passkey"),
             t("or with your password and authenticator code:")
         )
@@ -1042,7 +1232,7 @@ fn login_page(err: Option<&str>) -> Reply {
     };
     let body = format!(
         "<section class=\"card narrow\"><h1>{}</h1>{passkey}\
-         <form method=\"post\" action=\"/login\" class=\"stack\">\
+         <form method=\"post\" action=\"/login\" class=\"stack\">{next}\
          <label>{} <input name=\"user\" autocomplete=\"username\" required autofocus></label>\
          <label>{} <input name=\"password\" type=\"password\" autocomplete=\"current-password\" required></label>\
          <label>{} <input name=\"code\" inputmode=\"numeric\" autocomplete=\"one-time-code\" required class=\"code\"></label>\
@@ -1091,21 +1281,17 @@ fn passkey_login_post(form: &HashMap<String, String>, client: Option<IpAddr>) ->
         Ok(a) => a,
         Err(_) => {
             return Reply::Redirect(
-                format!("/login?err={}", url_encode(t("no passkey answer"))),
+                login_url(f(form, "next"), Some(t("no passkey answer"))),
                 None,
             )
         }
     };
-    login_reply(api::call(&request(
-        None,
-        None,
-        client,
-        Op::PasskeyLogin { answer },
-    )))
+    let r = api::call(&request(None, None, client, Op::PasskeyLogin { answer }));
+    login_reply(r, f(form, "next"))
 }
 
 fn login_post(form: &HashMap<String, String>, client: Option<IpAddr>) -> Reply {
-    login_reply(api::call(&request(
+    let r = api::call(&request(
         None,
         None,
         client,
@@ -1114,32 +1300,27 @@ fn login_post(form: &HashMap<String, String>, client: Option<IpAddr>) -> Reply {
             password: f(form, "password").into(),
             code: f(form, "code").into(),
         },
-    )))
+    ));
+    login_reply(r, f(form, "next"))
 }
 
-fn login_reply(r: Result<Response>) -> Reply {
+fn login_reply(r: Result<Response>, next: &str) -> Reply {
     match r {
         Ok(r) if r.ok => {
             let token = r.data["token"].as_str().unwrap_or("").to_string();
             let age = r.data["max_age"].as_u64().unwrap_or(24 * 3600);
             Reply::Redirect(
-                "/".into(),
+                next_page(next),
                 Some(format!(
                     "{COOKIE}={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={age}"
                 )),
             )
         }
         Ok(r) => Reply::Redirect(
-            format!(
-                "/login?err={}",
-                url_encode(&r.error.unwrap_or_else(|| t("failed").into()))
-            ),
+            login_url(next, Some(r.error.as_deref().unwrap_or(t("failed")))),
             None,
         ),
-        Err(e) => Reply::Redirect(
-            format!("/login?err={}", url_encode(&format!("{e:#}"))),
-            None,
-        ),
+        Err(e) => Reply::Redirect(login_url(next, Some(&format!("{e:#}"))), None),
     }
 }
 
@@ -1332,7 +1513,11 @@ fn reach_badge(s: &SpaceView) -> String {
             t("Codex's Remote Control is on"),
             t("Codex app")
         ));
-    } else if s.bridged.is_some() {
+    }
+    if s.bridged
+        .iter()
+        .any(|a| a != crate::config::CODEX || !s.codex_remote)
+    {
         b.push(format!(
             "<span class=\"badge\">{}</span>",
             t("chats on the hub")
@@ -1834,7 +2019,7 @@ fn space_page(c: &Ctx, name: &str, flash: &Flash) -> Reply {
     };
     let n = url_encode(&s.name);
     let claude = s.has(crate::config::CLAUDE);
-    let codex = s.bridged.is_some();
+    let codex = !s.bridged.is_empty();
     let several = s.agents.len() > 1;
     use crate::state::Level;
     let lvl = s.level.unwrap_or(Level::Owner);
@@ -1913,7 +2098,7 @@ fn space_page(c: &Ctx, name: &str, flash: &Flash) -> Reply {
         if a.agent == crate::config::CODEX {
             b.push_str(&format!(
                 "<section class=\"card attention\" id=\"login\"><h2>{}</h2><p>{}</p><h3>{}</h3><p class=\"hint\">{}</p>\
-                 {}<h3>{}</h3><p class=\"hint\">{}</p><form method=\"post\" action=\"/space/{n}/login-key\" class=\"stack\">{}\
+                 {}<h3>{}</h3><p class=\"hint\">{}</p><form method=\"post\" action=\"/space/{n}/login-key\" class=\"stack\">{}{}\
                  <label>{} <input name=\"key\" type=\"password\" required autocomplete=\"off\" spellcheck=\"false\"></label>\
                  <div><button>{}</button></div></form></section>",
                 t("Sign in to Codex"),
@@ -1926,6 +2111,7 @@ fn space_page(c: &Ctx, name: &str, flash: &Flash) -> Reply {
                 t("Billed to the key's organization. Give the space a key of its own, with only the permissions \
                    Codex needs, so it can be revoked alone."),
                 csrf(c),
+                hidden,
                 t("API key"),
                 t("Sign in with the key"),
             ));
@@ -1933,7 +2119,7 @@ fn space_page(c: &Ctx, name: &str, flash: &Flash) -> Reply {
             b.push_str(&format!(
                 "<section class=\"card attention\" id=\"login\"><h2>{}</h2><p>{}</p><h3>{}</h3><p class=\"hint\">{}</p>\
                  {}<h3>{}</h3><p class=\"hint\">{}</p><form method=\"post\" action=\"/space/{n}/login-key\" \
-                 class=\"stack\">{}<label>{} <input name=\"key\" type=\"password\" required autocomplete=\"off\" \
+                 class=\"stack\">{}{}<label>{} <input name=\"key\" type=\"password\" required autocomplete=\"off\" \
                  spellcheck=\"false\"></label><div><button>{}</button></div></form></section>",
                 t("Sign in to Antigravity"),
                 t("Antigravity signs in once, either way."),
@@ -1945,6 +2131,7 @@ fn space_page(c: &Ctx, name: &str, flash: &Flash) -> Reply {
                 t("From Google AI Studio; billed to its project, or within the free tier's limits. Give the space a \
                    key of its own, so it can be revoked alone."),
                 csrf(c),
+                hidden,
                 t("API key"),
                 t("Sign in with the key"),
             ));
@@ -1961,8 +2148,11 @@ fn space_page(c: &Ctx, name: &str, flash: &Flash) -> Reply {
     if claude {
         b.push_str(&chats_card(c, s));
     }
-    if codex {
-        b.push_str(&codex_chats_card(c, s));
+    if codex && !claude {
+        b.push_str("<div id=\"chats\"></div>");
+    }
+    for a in &s.bridged {
+        b.push_str(&codex_chats_card(c, s, a));
     }
     if (claude || codex) && can_use {
         b.push_str(&import_card(c, s));
@@ -1986,7 +2176,7 @@ fn space_page(c: &Ctx, name: &str, flash: &Flash) -> Reply {
         } else {
             String::new()
         };
-        let is_codex = s.bridged.as_deref() == Some(a.agent.as_str());
+        let is_codex = s.is_bridged(&a.agent);
         let keys: String = SPECIAL_KEYS
             .iter()
             .map(|k| {
@@ -2106,7 +2296,7 @@ fn space_page(c: &Ctx, name: &str, flash: &Flash) -> Reply {
     if s.has(crate::config::CODEX) {
         b.push_str(&codex_remote_card(c, s));
     }
-    if let Some(a) = s.agents.iter().find(|a| a.acp) {
+    for a in s.agents.iter().filter(|a| a.acp) {
         b.push_str(&if a.agent == crate::config::ANTIGRAVITY {
             antigravity_space_card(c, s, a)
         } else {
@@ -2409,18 +2599,44 @@ fn chat_id_ok(id: &str) -> bool {
     !id.is_empty() && id.len() <= 36 && id.chars().all(|c| c.is_ascii_hexdigit() || c == '-')
 }
 
+/// A message to Claude: its text, and the pictures it mentions (added on
+/// the chat page, as @.uploads/…) shown instead of named.
+fn claude_said_html(n: &str, text: &str) -> String {
+    let pics = crate::chat::pictures_in(text);
+    let mut said = text.to_string();
+    for p in &pics {
+        said = said.replacen(&format!("@.uploads/{p}"), "", 1);
+    }
+    let said = if pics.is_empty() { text } else { said.trim() };
+    let files: Vec<String> = pics.iter().map(|p| format!(".uploads/{p}")).collect();
+    format!(
+        "{}{}",
+        if said.is_empty() {
+            String::new()
+        } else {
+            format!("<div class=\"bubble\">{}</div>", esc(said))
+        },
+        sent_files_html(n, crate::config::CLAUDE, &files)
+    )
+}
+
+/// Messages that wait until the agent gets to them.
+fn queued_html(title: &str, messages: &str, held: &str) -> String {
+    format!("<div class=\"queued\"><p class=\"item-meta\">{title}</p>{messages}{held}</div>")
+}
+
 /// The items of a chat, as HTML.
-fn chat_items_html(items: &[crate::chat::Item]) -> String {
+fn chat_items_html(n: &str, items: &[crate::chat::Item]) -> String {
     let mut out = String::new();
     for it in items {
         match it.kind.as_str() {
             "user" => out.push_str(&format!(
-                "<div class=\"msg user\">{}<div class=\"bubble\">{}</div></div>",
+                "<div class=\"msg user\">{}{}</div>",
                 it.by
                     .as_ref()
                     .map(|b| format!("<span class=\"by\">{}</span>", esc(b)))
                     .unwrap_or_default(),
-                esc(&it.text)
+                claude_said_html(n, &it.text)
             )),
             "assistant" => out.push_str(&format!(
                 "<div class=\"msg assistant\">{}</div>",
@@ -2585,7 +2801,21 @@ fn chat_state_html(c: &Ctx, n: &str, id: &str, feed: &crate::chat::Feed) -> Stri
         ),
         _ => String::new(),
     };
-    format!("{asks}{state}")
+    let queued = if feed.queued.is_empty() {
+        String::new()
+    } else {
+        let messages: String = feed
+            .queued
+            .iter()
+            .map(|m| format!("<div class=\"msg user\">{}</div>", claude_said_html(n, m)))
+            .collect();
+        queued_html(
+            t("Queued: Claude reads it when it gets to it."),
+            &messages,
+            "",
+        )
+    };
+    format!("{asks}{state}{queued}")
 }
 
 /// One root command asked for: what, where, why to look twice, and (while
@@ -2863,7 +3093,7 @@ fn chat_page(c: &Ctx, name: &str, id: &str, flash: &Flash) -> Reply {
         } else {
             String::new()
         },
-        chat_items_html(&feed.items),
+        chat_items_html(&url_encode(name), &feed.items),
         chat_state_html(c, &n, id, &feed),
     );
     Reply::Html(
@@ -2886,7 +3116,7 @@ fn chat_moved(
     c: &Ctx,
     name: &str,
     id: &str,
-    bridged: bool,
+    agent: Option<&str>,
     form: &HashMap<String, String>,
     here: &str,
 ) -> Reply {
@@ -2894,8 +3124,9 @@ fn chat_moved(
         c,
         Op::ChatMove {
             name: name.into(),
+            agent: agent.map(String::from),
             id: id.into(),
-            bridged,
+            bridged: agent.is_some(),
             to: f(form, "to").into(),
         },
     ) {
@@ -2927,7 +3158,7 @@ fn move_pop(c: &Ctx, name: &str, here: &str, claude_chat: bool) -> String {
         .filter(|s| {
             s.name != name && !matches!(s.level, Some(l) if l < crate::state::Level::Manage)
         })
-        .filter(|s| s.has(crate::config::CLAUDE) || s.bridged.is_some())
+        .filter(|s| s.has(crate::config::CLAUDE) || !s.bridged.is_empty())
         .map(|s| {
             let how = if claude_chat && s.has(crate::config::CLAUDE) {
                 t("moves whole")
@@ -3004,10 +3235,10 @@ fn chat_export(
     c: &Ctx,
     name: &str,
     id: &str,
-    bridged: bool,
+    agent: Option<&str>,
     query: &HashMap<String, String>,
 ) -> Reply {
-    let ok = if bridged {
+    let ok = if agent.is_some() {
         crate::codex::id_ok(id)
     } else {
         chat_id_ok(id)
@@ -3023,8 +3254,9 @@ fn chat_export(
         c,
         Op::ChatExport {
             name: name.into(),
+            agent: agent.map(String::from),
             id: id.into(),
-            bridged,
+            bridged: agent.is_some(),
         },
     ) {
         Ok(t) => t,
@@ -3054,7 +3286,7 @@ fn chat_feed(c: &Ctx, name: &str, id: &str, query: &HashMap<String, String>) -> 
         Ok(feed) if before.is_some() => Reply::Json(
             200,
             serde_json::json!({
-                "html": chat_items_html(&feed.items),
+                "html": chat_items_html(&url_encode(name), &feed.items),
                 "start": feed.start,
                 "cut": feed.cut,
             })
@@ -3063,7 +3295,7 @@ fn chat_feed(c: &Ctx, name: &str, id: &str, query: &HashMap<String, String>) -> 
         Ok(feed) => Reply::Json(
             200,
             serde_json::json!({
-                "html": chat_items_html(&feed.items),
+                "html": chat_items_html(&url_encode(name), &feed.items),
                 "offset": feed.offset,
                 "reset": feed.reset,
                 "state": feed.screen.state,
@@ -3115,7 +3347,7 @@ fn chat_post(c: &Ctx, name: &str, id: &str, action: &str, form: &HashMap<String,
             }
             Err(e) => back(&here, Err(e)),
         },
-        "move" => chat_moved(c, name, id, false, form, &here),
+        "move" => chat_moved(c, name, id, None, form, &here),
         "send" => answer(
             get(
                 c,
@@ -3866,6 +4098,7 @@ fn space_post(c: &Ctx, name: &str, action: &str, form: &HashMap<String, String>)
                 c,
                 Op::LoginApiKey {
                     name: name.into(),
+                    agent: agent.clone(),
                     key: f(form, "key").into(),
                 },
             );
@@ -3989,6 +4222,7 @@ fn space_post(c: &Ctx, name: &str, action: &str, form: &HashMap<String, String>)
                     c,
                     Op::AgentAutoAllow {
                         name: name.into(),
+                        agent: agent.clone(),
                         allow,
                         code: f(form, "code").into(),
                     },
@@ -6363,7 +6597,12 @@ fn chats_page(c: &Ctx, flash: &Flash) -> Reply {
         .iter()
         .filter(|s| s.has(crate::config::CLAUDE))
         .collect();
-    let codex: Vec<&SpaceView> = o.spaces.iter().filter(|s| s.bridged.is_some()).collect();
+    // Each agent behind a bridge, with its space.
+    let bridged: Vec<(&SpaceView, &str)> = o
+        .spaces
+        .iter()
+        .flat_map(|s| s.bridged.iter().map(move |a| (s, a.as_str())))
+        .collect();
     // (space, link, title, last written, dot, what it is doing)
     let mut rows: Vec<(&SpaceView, String, String, u64, &str, String)> = Vec::new();
     let mut errors = String::new();
@@ -6405,15 +6644,16 @@ fn chats_page(c: &Ctx, flash: &Flash) -> Reply {
             Err(e) => error(s, &e),
         }
     }
-    for s in codex
+    for (s, agent) in bridged
         .iter()
-        .filter(|s| s.bridged_agent().is_some_and(|a| a.state == "running"))
+        .filter(|(s, a)| s.agent(a).is_some_and(|a| a.state == "running"))
     {
-        let who = crate::config::agent_title(s.bridged.as_deref().unwrap_or(""));
+        let who = crate::config::agent_title(agent);
         match get::<Vec<crate::codex::Chat>>(
             c,
             Op::CodexChats {
                 name: s.name.clone(),
+                agent: Some(agent.to_string()),
             },
         ) {
             Ok(v) => rows.extend(v.into_iter().map(|ch| {
@@ -6421,8 +6661,9 @@ fn chats_page(c: &Ctx, flash: &Flash) -> Reply {
                 (
                     *s,
                     format!(
-                        "/space/{}/codex/{}",
+                        "/space/{}/{}/{}",
                         url_encode(&s.name),
+                        url_encode(agent),
                         url_encode(&ch.id)
                     ),
                     if ch.title.is_empty() {
@@ -6466,8 +6707,23 @@ fn chats_page(c: &Ctx, flash: &Flash) -> Reply {
             })
             .collect()
     };
-    let (claude_opts, codex_opts) = (usable(&claude), usable(&codex));
-    if claude_opts.is_empty() && codex_opts.is_empty() {
+    let claude_opts = usable(&claude);
+    let mut kinds: Vec<&str> = bridged.iter().map(|(_, a)| *a).collect();
+    kinds.sort_unstable();
+    kinds.dedup();
+    let kinds: Vec<(&str, String)> = kinds
+        .into_iter()
+        .map(|k| {
+            let list: Vec<&SpaceView> = bridged
+                .iter()
+                .filter(|(_, a)| *a == k)
+                .map(|(s, _)| *s)
+                .collect();
+            (k, usable(&list))
+        })
+        .filter(|(_, opts)| !opts.is_empty())
+        .collect();
+    if claude_opts.is_empty() && kinds.is_empty() {
         b.push_str(&format!(
             "<p class=\"hint\">{}</p>",
             t("No space here can have chats yet: make a Claude, Codex or Antigravity space under \
@@ -6487,25 +6743,18 @@ fn chats_page(c: &Ctx, flash: &Flash) -> Reply {
             t("Start chat"),
         ));
     }
-    if !codex_opts.is_empty() {
-        let mut kinds: Vec<&str> = codex.iter().filter_map(|s| s.bridged.as_deref()).collect();
-        kinds.sort_unstable();
-        kinds.dedup();
-        let whos: Vec<String> = kinds
-            .iter()
-            .map(|a| crate::config::agent_title(a))
-            .collect();
-        let one = if kinds.len() == 1 { kinds[0] } else { "" };
+    for (agent, opts) in &kinds {
         b.push_str(&format!(
             "<details class=\"card add\"{}><summary>{}</summary><form method=\"post\" action=\"/chats\" class=\"stack\">{}\
-             <input type=\"hidden\" name=\"agent\" value=\"codex\">\
-             <label>{} <select name=\"space\" required>{codex_opts}</select></label>{}\
+             <input type=\"hidden\" name=\"agent\" value=\"{}\">\
+             <label>{} <select name=\"space\" required>{opts}</select></label>{}\
              <div><button class=\"primary\">{}</button></div></form></details>",
             if rows.is_empty() { " open" } else { "" },
-            tr!("+ New {agent} chat", agent = whos.join(t(" or "))),
+            tr!("+ New {agent} chat", agent = crate::config::agent_title(agent)),
             csrf(c),
+            esc(agent),
             t("Space"),
-            new_chat_fields(one, true),
+            new_chat_fields(agent, true),
             t("Start chat"),
         ));
     }
@@ -6575,18 +6824,18 @@ fn chat_state_label(state: &str) -> &'static str {
     }
 }
 
-fn codex_chats_card(c: &Ctx, s: &SpaceView) -> String {
+fn codex_chats_card(c: &Ctx, s: &SpaceView, agent: &str) -> String {
     let n = url_encode(&s.name);
     let lvl = s.level.unwrap_or(crate::state::Level::Owner);
     let can_use = lvl >= crate::state::Level::Use;
-    let agent = s.bridged.clone().unwrap_or_default();
-    let who = crate::config::agent_title(&agent);
-    let running = s.bridged_agent().is_some_and(|a| a.state == "running");
+    let who = crate::config::agent_title(agent);
+    let running = s.agent(agent).is_some_and(|a| a.state == "running");
     let list = if running {
         get::<Vec<crate::codex::Chat>>(
             c,
             Op::CodexChats {
                 name: s.name.clone(),
+                agent: Some(agent.into()),
             },
         )
     } else {
@@ -6617,11 +6866,12 @@ fn codex_chats_card(c: &Ctx, s: &SpaceView) -> String {
                         _ => format!("<span class=\"badge ok\">{state}</span>"),
                     };
                     format!(
-                        "<li class=\"chat\"><div class=\"chat-main\"><a class=\"chat-title\" href=\"/space/{n}/codex/{id}\">{}</a>\
+                        "<li class=\"chat\"><div class=\"chat-main\"><a class=\"chat-title\" href=\"/space/{n}/{a}/{id}\">{}</a>\
                          <span class=\"item-meta\">{} · <code>{}</code></span></div><div class=\"chat-actions\">{badge}</div></li>",
                         esc(if ch.title.is_empty() { t("(no message yet)") } else { ch.title.as_str() }),
                         ago(now.saturating_sub(ch.updated)),
-                        esc(&ch.id[..8.min(ch.id.len())]),
+                        esc(crate::codex::short_id(&ch.id)),
+                        a = url_encode(agent),
                         id = esc(&ch.id),
                     )
                 })
@@ -6638,6 +6888,7 @@ fn codex_chats_card(c: &Ctx, s: &SpaceView) -> String {
             c,
             Op::CodexModels {
                 name: s.name.clone(),
+                agent: Some(agent.into()),
             },
         )
         .unwrap_or_default();
@@ -6648,8 +6899,9 @@ fn codex_chats_card(c: &Ctx, s: &SpaceView) -> String {
             "primary",
             t("New chat"),
             &format!(
-                "{}{}<p class=\"hint\">{}</p>",
-                new_chat_fields(&agent, true),
+                "<input type=\"hidden\" name=\"agent\" value=\"{}\">{}{}<p class=\"hint\">{}</p>",
+                esc(agent),
+                new_chat_fields(agent, true),
                 if models.is_empty() {
                     String::new()
                 } else {
@@ -6668,9 +6920,9 @@ fn codex_chats_card(c: &Ctx, s: &SpaceView) -> String {
         (String::new(), start)
     };
     format!(
-        "<section class=\"card\" id=\"{}\"><div class=\"page-head\"><h2>{}</h2>{button}</div>\
+        "<section class=\"card\" id=\"{}-chats\"><div class=\"page-head\"><h2>{}</h2>{button}</div>\
          <p class=\"hint\">{}</p>{start}{rows}</section>",
-        if s.has(crate::config::CLAUDE) { "codex-chats" } else { "chats" },
+        esc(agent),
         if s.agents.len() > 1 {
             tr!("{agent} chats", agent = who)
         } else {
@@ -6708,7 +6960,8 @@ fn auto_allow_form(c: &Ctx, s: &SpaceView, a: &crate::ops::AgentView) -> String 
         )
     };
     format!(
-        "<p>{}</p><form method=\"post\" action=\"/space/{n}/auto-allow\" class=\"stack\">{}{}{}{}\
+        "<p>{}</p><form method=\"post\" action=\"/space/{n}/auto-allow\" class=\"stack\">{}\
+         <input type=\"hidden\" name=\"agent\" value=\"{}\">{}{}{}\
          <label>{} <input name=\"code\" inputmode=\"numeric\" autocomplete=\"one-time-code\" \
          pattern=\"[0-9]{{6}}\" maxlength=\"6\" class=\"code\"></label>\
          <p class=\"hint\">{}</p><div class=\"buttons\"><button class=\"primary\">{}</button></div></form>",
@@ -6717,6 +6970,7 @@ fn auto_allow_form(c: &Ctx, s: &SpaceView, a: &crate::ops::AgentView) -> String 
             agent = agent
         ),
         csrf(c),
+        esc(&a.agent),
         choice("ask", t("Ask every time"), ""),
         choice(
             "ssh",
@@ -6974,7 +7228,7 @@ fn codex_remote_card(c: &Ctx, s: &SpaceView) -> String {
 
 /// What a Codex chat says and does, as HTML. Each foldable part has an id,
 /// so the page keeps it open when it redraws.
-fn codex_items_html(items: &[crate::codex::Item]) -> String {
+fn codex_items_html(n: &str, agent: &str, items: &[crate::codex::Item]) -> String {
     let mut out = String::new();
     for it in items {
         let id = esc(&it.id);
@@ -6990,25 +7244,7 @@ fn codex_items_html(items: &[crate::codex::Item]) -> String {
                 } else {
                     format!("<div class=\"bubble\">{}</div>", esc(&it.text))
                 },
-                if it.files.is_empty() {
-                    String::new()
-                } else {
-                    format!(
-                        "<div class=\"sent-files\">{}</div>",
-                        it.files
-                            .iter()
-                            .map(|f| format!(
-                                "<span class=\"sent-file\">{}{}</span>",
-                                if crate::codex::is_picture(f) || f == "picture" {
-                                    "🖼 "
-                                } else {
-                                    "📎 "
-                                },
-                                esc(f)
-                            ))
-                            .collect::<String>()
-                    )
-                }
+                sent_files_html(n, agent, &it.files)
             )),
             "agent" => out.push_str(&format!(
                 "<div class=\"msg assistant\">{}</div>",
@@ -7109,7 +7345,8 @@ fn codex_state_html(c: &Ctx, n: &str, id: &str, feed: &crate::codex::Feed) -> St
     } else {
         feed.who.as_str()
     };
-    let action = format!("/space/{n}/codex/{}/answer", esc(id));
+    let here = format!("/space/{n}/{}/{}", url_encode(&feed.agent), esc(id));
+    let action = format!("{here}/answer");
     let mut out = String::new();
     for a in &feed.asks {
         let what = match a.kind.as_str() {
@@ -7222,9 +7459,8 @@ fn codex_state_html(c: &Ctx, n: &str, id: &str, feed: &crate::codex::Feed) -> St
             tr!("{agent} is working", agent = who),
             if may {
                 format!(
-                    "<form method=\"post\" action=\"/space/{n}/codex/{}/stop\" class=\"inline codex-stop\">{}\
+                    "<form method=\"post\" action=\"{here}/stop\" class=\"inline codex-stop\">{}\
                      <button>{}</button></form>",
-                    esc(id),
                     csrf(c),
                     t("Stop")
                 )
@@ -7244,6 +7480,51 @@ fn codex_state_html(c: &Ctx, n: &str, id: &str, feed: &crate::codex::Feed) -> St
     if !feed.notice.is_empty() && !feed.state.is_empty() {
         out.push_str(&format!("<p class=\"hint\">{}</p>", esc(&feed.notice)));
     }
+    if !feed.queued.is_empty() {
+        let act = |action: &str, key: &str, label: &str, class: &str| {
+            if !may {
+                return String::new();
+            }
+            format!(
+                "<form method=\"post\" action=\"{here}/{action}\" class=\"inline codex-stop\">{}{key}\
+                 <button class=\"{class}\">{label}</button></form>",
+                csrf(c)
+            )
+        };
+        let messages: String = feed
+            .queued
+            .iter()
+            .map(|q| {
+                let text = if q.text.trim().is_empty() {
+                    String::new()
+                } else {
+                    format!("<div class=\"bubble\">{}</div>", esc(&q.text))
+                };
+                let key = format!("<input type=\"hidden\" name=\"key\" value=\"{}\">", q.key);
+                format!(
+                    "<div class=\"msg user\">{text}{}{}</div>",
+                    sent_files_html(n, &feed.agent, &q.with.files),
+                    act("unqueue", &key, t("Remove"), "link")
+                )
+            })
+            .collect();
+        out.push_str(&if feed.held {
+            queued_html(
+                t("Not sent: these waited when the work stopped."),
+                &messages,
+                &act("resume", "", t("Send now"), "primary"),
+            )
+        } else {
+            queued_html(
+                &tr!(
+                    "Queued: sent when {agent} is done with the message before.",
+                    agent = who
+                ),
+                &messages,
+                "",
+            )
+        });
+    }
     out
 }
 
@@ -7254,6 +7535,7 @@ fn may_use_level(l: Option<crate::state::Level>) -> bool {
 fn codex_page(
     c: &Ctx,
     name: &str,
+    agent: &str,
     id: &str,
     query: &HashMap<String, String>,
     flash: &Flash,
@@ -7270,6 +7552,7 @@ fn codex_page(
         c,
         Op::CodexFeed {
             name: name.into(),
+            agent: Some(agent.into()),
             id: id.into(),
             since: 0,
             turns,
@@ -7278,14 +7561,24 @@ fn codex_page(
         Ok(f) => f,
         Err(e) => {
             let body = format!(
-                "<p><a href=\"/space/{n}#chats\">← {}</a></p><section class=\"card\"><p class=\"t-bad\">{}</p></section>",
+                "<p><a href=\"/space/{n}#{agent}-chats\">← {}</a></p><section class=\"card\"><p class=\"t-bad\">{}</p></section>",
                 esc(name),
                 esc(&e)
             );
             return Reply::Html(404, page(c, t("Chat"), &body, flash));
         }
     };
-    let here = format!("/space/{n}/codex/{}", esc(id));
+    // A link from before each agent had an address of its own.
+    if feed.agent != agent {
+        let q = query
+            .get("turns")
+            .map_or(String::new(), |_| format!("?turns={turns}"));
+        return Reply::Redirect(
+            format!("/space/{n}/{}/{id}{q}", url_encode(&feed.agent)),
+            None,
+        );
+    }
+    let here = format!("/space/{n}/{agent}/{}", esc(id));
     let may = may_use_level(feed.level);
     let who = if feed.who.is_empty() {
         "Codex"
@@ -7300,8 +7593,14 @@ fn codex_page(
     } else if !c.chat {
         unlock_form(c, &format!("{here}/unlock"), who)
     } else {
-        let models = get::<Vec<crate::codex::Model>>(c, Op::CodexModels { name: name.into() })
-            .unwrap_or_default();
+        let models = get::<Vec<crate::codex::Model>>(
+            c,
+            Op::CodexModels {
+                name: name.into(),
+                agent: Some(agent.into()),
+            },
+        )
+        .unwrap_or_default();
         format!(
             "<form method=\"post\" action=\"{here}/send\" id=\"composer\" class=\"composer\">{}\
              <div id=\"attached\" class=\"attached\"></div>\
@@ -7371,7 +7670,7 @@ fn codex_page(
     };
     let body = format!(
         "<div class=\"codex-page\" data-feed=\"{here}/feed?turns={turns}\" data-version=\"{}\" data-csrf=\"{}\">\
-         <div class=\"page-head\"><div><p class=\"crumbs\"><a href=\"/space/{n}#chats\">← {}</a></p>\
+         <div class=\"page-head\"><div><p class=\"crumbs\"><a href=\"/space/{n}#{agent}-chats\">← {}</a></p>\
          <h1 class=\"chat-h\" id=\"chat-title\">{}</h1></div><div class=\"buttons\">{rename}{archive}{export}<code class=\"hint\">{}</code></div></div>\
          {older}<div class=\"chat-log\" id=\"chat-log\" aria-live=\"polite\" translate=\"no\">{}</div>\
          <div id=\"chat-state\">{}</div>{composer}</div>",
@@ -7379,8 +7678,8 @@ fn codex_page(
         esc(&c.csrf),
         esc(name),
         esc(if feed.title.is_empty() { t("New chat") } else { feed.title.as_str() }),
-        esc(&id[..8]),
-        codex_items_html(&feed.items),
+        esc(crate::codex::short_id(id)),
+        codex_items_html(&n, agent, &feed.items),
         codex_state_html(c, &n, id, &feed),
     );
     let title = if feed.title.is_empty() {
@@ -7391,7 +7690,13 @@ fn codex_page(
     Reply::Html(200, page(c, &title, &body, flash))
 }
 
-fn codex_feed(c: &Ctx, name: &str, id: &str, query: &HashMap<String, String>) -> Reply {
+fn codex_feed(
+    c: &Ctx,
+    name: &str,
+    agent: &str,
+    id: &str,
+    query: &HashMap<String, String>,
+) -> Reply {
     if !crate::codex::id_ok(id) {
         return Reply::Json(404, "{\"error\":\"no such chat\"}".into());
     }
@@ -7404,6 +7709,7 @@ fn codex_feed(c: &Ctx, name: &str, id: &str, query: &HashMap<String, String>) ->
         c,
         Op::CodexFeed {
             name: name.into(),
+            agent: Some(agent.into()),
             id: id.into(),
             since,
             turns,
@@ -7417,10 +7723,12 @@ fn codex_feed(c: &Ctx, name: &str, id: &str, query: &HashMap<String, String>) ->
             200,
             serde_json::json!({
                 "version": f.version,
-                "html": codex_items_html(&f.items),
+                "html": codex_items_html(&url_encode(name), &f.agent, &f.items),
                 "state_html": codex_state_html(c, &url_encode(name), id, &f),
                 "state": f.state,
                 "title": f.title,
+                "model": f.model,
+                "effort": f.effort,
             })
             .to_string(),
         ),
@@ -7431,6 +7739,7 @@ fn codex_feed(c: &Ctx, name: &str, id: &str, query: &HashMap<String, String>) ->
 fn codex_post(
     c: &Ctx,
     name: &str,
+    agent: &str,
     id: &str,
     action: &str,
     form: &HashMap<String, String>,
@@ -7439,7 +7748,7 @@ fn codex_post(
         return Reply::Json(404, "{\"error\":\"no such chat\"}".into());
     }
     let n = url_encode(name);
-    let here = format!("/space/{n}/codex/{id}");
+    let here = format!("/space/{n}/{agent}/{id}");
     let js = f(form, "js") == "1";
     let answer = |r: std::result::Result<serde_json::Value, String>, ok: &str, to: &str| -> Reply {
         if js {
@@ -7453,17 +7762,47 @@ fn codex_post(
     };
     match action {
         "unlock" => unlock(c, form, &here),
-        "send" => answer(
-            get(
+        "send" => {
+            let r = get::<bool>(
                 c,
                 Op::CodexSend {
                     name: name.into(),
+                    agent: Some(agent.into()),
                     id: id.into(),
                     text: f(form, "text").into(),
                     with: codex_with(form),
                 },
+            );
+            let said = if r == Ok(true) {
+                t("queued")
+            } else {
+                t("sent")
+            };
+            answer(r.map(serde_json::Value::from), said, &here)
+        }
+        "resume" => answer(
+            get(
+                c,
+                Op::CodexResume {
+                    name: name.into(),
+                    agent: Some(agent.into()),
+                    id: id.into(),
+                },
             ),
             t("sent"),
+            &here,
+        ),
+        "unqueue" => answer(
+            get(
+                c,
+                Op::CodexUnqueue {
+                    name: name.into(),
+                    agent: Some(agent.into()),
+                    id: id.into(),
+                    key: f(form, "key").parse().unwrap_or(0),
+                },
+            ),
+            t("Removed"),
             &here,
         ),
         "upload" => answer(
@@ -7471,6 +7810,7 @@ fn codex_post(
                 c,
                 Op::CodexUpload {
                     name: name.into(),
+                    agent: Some(agent.into()),
                     filename: f(form, "filename").into(),
                     data: f(form, "data").into(),
                 },
@@ -7483,6 +7823,7 @@ fn codex_post(
                 c,
                 Op::CodexStop {
                     name: name.into(),
+                    agent: Some(agent.into()),
                     id: id.into(),
                 },
             ),
@@ -7509,6 +7850,7 @@ fn codex_post(
                     c,
                     Op::CodexAnswer {
                         name: name.into(),
+                        agent: Some(agent.into()),
                         id: id.into(),
                         ask: f(form, "ask").parse().unwrap_or(0),
                         decision: f(form, "decision").into(),
@@ -7519,12 +7861,13 @@ fn codex_post(
                 &here,
             )
         }
-        "move" => chat_moved(c, name, id, true, form, &here),
+        "move" => chat_moved(c, name, id, Some(agent), form, &here),
         "rename" => answer(
             get(
                 c,
                 Op::CodexRename {
                     name: name.into(),
+                    agent: Some(agent.into()),
                     id: id.into(),
                     title: f(form, "title").into(),
                 },
@@ -7537,22 +7880,24 @@ fn codex_post(
                 c,
                 Op::CodexArchive {
                     name: name.into(),
+                    agent: Some(agent.into()),
                     id: id.into(),
                 },
             ),
             t("archived"),
-            &format!("/space/{n}#chats"),
+            &format!("/space/{n}#{agent}-chats"),
         ),
         "delete" => answer(
             get(
                 c,
                 Op::CodexDelete {
                     name: name.into(),
+                    agent: Some(agent.into()),
                     id: id.into(),
                 },
             ),
             t("deleted"),
-            &format!("/space/{n}#chats"),
+            &format!("/space/{n}#{agent}-chats"),
         ),
         _ => Reply::Json(404, "{\"error\":\"no such action\"}".into()),
     }
@@ -7618,7 +7963,7 @@ fn codex_model_picker(
         opts.push_str(&format!(
             "<option value=\"{}\" data-efforts=\"{}\" data-effort=\"{}\"{}>{}{}</option>",
             esc(&m.id),
-            esc(&m.efforts.join(" ")),
+            esc(&m.efforts.join("|")),
             esc(&m.default_effort),
             if live && current.is_some_and(|c| c.id == m.id) && (model.is_empty() || model == m.id)
             {
@@ -7635,7 +7980,7 @@ fn codex_model_picker(
         ));
     }
     let efforts: Vec<String> = match current {
-        Some(m) if live && !m.efforts.is_empty() => m.efforts.clone(),
+        Some(m) if live => m.efforts.clone(),
         _ => models
             .iter()
             .flat_map(|m| m.efforts.iter().cloned())
@@ -7666,8 +8011,9 @@ fn codex_model_picker(
     }
     format!(
         "<div class=\"codex-model\"><label>{} <select name=\"model\" class=\"model-pick\">{opts}</select></label>\
-         <label>{} <select name=\"effort\" class=\"effort-pick\">{eopts}</select></label>{}</div>",
+         <label{}>{} <select name=\"effort\" class=\"effort-pick\">{eopts}</select></label>{}</div>",
         t("Model"),
+        if efforts.is_empty() && effort.is_empty() { " hidden" } else { "" },
         t("Effort"),
         if live {
             format!(
@@ -7697,29 +8043,95 @@ fn codex_with(form: &HashMap<String, String>) -> crate::codex::With {
 /// Starts a Codex chat and opens it.
 fn codex_new(c: &Ctx, name: &str, form: &HashMap<String, String>) -> Reply {
     let n = url_encode(name);
+    // Forms from before a space could have several say none: Codex's.
+    let agent = match f(form, "agent") {
+        a if agent_ok(a) => a,
+        _ => crate::config::CODEX,
+    };
     match get::<String>(
         c,
         Op::CodexNew {
             name: name.into(),
+            agent: Some(agent.into()),
             text: f(form, "text").into(),
             with: codex_with(form),
             title: f(form, "title").trim().into(),
         },
     ) {
         Ok(id) if crate::codex::id_ok(&id) => {
-            Reply::Redirect(format!("/space/{n}/codex/{id}"), None)
+            Reply::Redirect(format!("/space/{n}/{agent}/{id}"), None)
         }
         Ok(_) => back(
-            &format!("/space/{n}#chats"),
+            &format!("/space/{n}#{agent}-chats"),
             Err(t("the agent did not start a chat").into()),
         ),
-        Err(e) => back(&format!("/space/{n}#chats"), Err(e)),
+        Err(e) => back(&format!("/space/{n}#{agent}-chats"), Err(e)),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn login_goes_back_to_pages_of_this_site_only() {
+        for (next, to) in [
+            ("/space/fig/antigravity/s-1", "/space/fig/antigravity/s-1"),
+            (
+                "/space/fig?err=no&turns=9#chats",
+                "/space/fig?turns=9#chats",
+            ),
+            ("/space/fig?ok=sent", "/space/fig"),
+            ("", "/"),
+            ("//evil.example/x", "/"),
+            ("/\\evil.example", "/"),
+            ("https://evil.example/", "/"),
+            ("/a\r\nSet-Cookie: x=1", "/"),
+            ("/login?next=/x", "/"),
+            ("/logout", "/"),
+        ] {
+            assert_eq!(next_page(next), to, "{next:?}");
+        }
+        assert_eq!(login_url("/", None), "/login");
+        assert_eq!(
+            login_url("/space/fig?a=b", Some("no")),
+            "/login?err=no&next=%2Fspace%2Ffig%3Fa%3Db"
+        );
+        let none = HashMap::new();
+        assert_eq!(
+            page_of("GET", "/space/a/codex/i/feed", &none),
+            "/space/a/codex/i"
+        );
+        assert_eq!(
+            page_of("POST", "/space/a/chat/i/send", &none),
+            "/space/a/chat/i"
+        );
+        assert_eq!(page_of("POST", "/space/a/start", &none), "/space/a");
+        assert_eq!(page_of("POST", "/logout", &none), "/");
+        assert_eq!(page_of("GET", "/settings", &none), "/settings");
+    }
+
+    #[test]
+    fn sent_pictures_show() {
+        let files = [
+            ".uploads/20261129-101500-a.png".to_string(),
+            ".uploads/20261129-101500-b.txt".to_string(),
+            "picture".to_string(),
+        ];
+        let h = sent_files_html("fig", "antigravity", &files);
+        assert!(h.contains(
+            "<img src=\"/space/fig/picture/antigravity/20261129-101500-a.png\" alt=\"a.png\">"
+        ));
+        assert!(h.contains("📎 b.txt") && h.contains("🖼 picture"));
+        let h = claude_said_html(
+            "fig",
+            "look\n\n@.uploads/20261129-101500-a.png @.uploads/n.txt",
+        );
+        assert!(h.contains("/space/fig/picture/claude/20261129-101500-a.png"));
+        assert!(
+            h.contains("look") && h.contains("@.uploads/n.txt") && !h.contains("@.uploads/2026")
+        );
+    }
 
     #[test]
     fn a_page_has_its_title_and_a_plain_body() {

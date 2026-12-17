@@ -15,6 +15,12 @@ function t(s, args) {
   });
 }
 
+// The login page, which comes back to this one.
+function btLogin() {
+  var l = window.location;
+  return "/login?next=" + encodeURIComponent(l.pathname + l.search + l.hash);
+}
+
 (function () {
   "use strict";
 
@@ -22,7 +28,7 @@ function t(s, args) {
   // there, rather than showing the login page's HTML as data.
   var loggedOut = function (r) {
     if (r.redirected && new URL(r.url).pathname === "/login") {
-      window.location.assign("/login");
+      window.location.assign(btLogin());
       return true;
     }
     return false;
@@ -768,7 +774,7 @@ document.querySelectorAll("time[data-local]").forEach(function (t) {
     return fetch(base + "/" + action, { method: "POST", body: body, credentials: "same-origin" })
       .then(function (r) {
         if (r.redirected && new URL(r.url).pathname === "/login") {
-          window.location.assign("/login");
+          window.location.assign(btLogin());
           throw new Error(t("logged out"));
         }
         return r.json();
@@ -804,7 +810,7 @@ document.querySelectorAll("time[data-local]").forEach(function (t) {
     fetch(feedUrl + "?from=" + encodeURIComponent(offset), { credentials: "same-origin" })
       .then(function (r) {
         if (r.redirected && new URL(r.url).pathname === "/login") {
-          window.location.assign("/login");
+          window.location.assign(btLogin());
           throw new Error(t("logged out"));
         }
         return r.json();
@@ -1133,6 +1139,34 @@ document.querySelectorAll("time[data-local]").forEach(function (t) {
   };
 })();
 
+// Offers the efforts the chosen model takes (on its option, "|" between);
+// none: no choice. An option without them (the default model) leaves all.
+function btEfforts(modelSel, effortSel) {
+  var o = modelSel.selectedOptions[0];
+  if (!effortSel.btAll) effortSel.btAll = effortSel.innerHTML;
+  var keep = effortSel.value;
+  var first = effortSel.querySelector('option[value=""]');
+  if (!o || !o.hasAttribute("data-efforts")) {
+    effortSel.innerHTML = effortSel.btAll;
+    effortSel.value = keep;
+    effortSel.parentNode.hidden = false;
+    return;
+  }
+  var list = o.getAttribute("data-efforts").split("|").filter(Boolean);
+  var usual = o.getAttribute("data-effort");
+  effortSel.innerHTML = "";
+  if (first) effortSel.add(first);
+  list.forEach(function (e) { effortSel.add(new Option(e, e)); });
+  if (list.indexOf(keep) >= 0) effortSel.value = keep;
+  else if (first) effortSel.value = "";
+  else if (list.indexOf(usual) >= 0) effortSel.value = usual;
+  effortSel.parentNode.hidden = !list.length;
+}
+document.querySelectorAll(".codex-model").forEach(function (d) {
+  var m = d.querySelector(".model-pick"), e = d.querySelector(".effort-pick");
+  if (m && e) m.addEventListener("change", function () { btEfforts(m, e); });
+});
+
 // A Codex chat's page: redrawn whenever the chat changes (parts opened
 // stay open), messages and answers sent without leaving the page.
 (function () {
@@ -1147,6 +1181,7 @@ document.querySelectorAll("time[data-local]").forEach(function (t) {
   var version = pageEl.getAttribute("data-version") || "0";
   var lively = false;
   var timer = null;
+  var nowUses = null;
 
   var nearBottom = function () {
     return window.innerHeight + window.scrollY >= document.body.scrollHeight - 120;
@@ -1168,7 +1203,7 @@ document.querySelectorAll("time[data-local]").forEach(function (t) {
 
   var json = function (r) {
     if (r.redirected && new URL(r.url).pathname === "/login") {
-      window.location.assign("/login");
+      window.location.assign(btLogin());
       throw new Error(t("logged out"));
     }
     return r.json();
@@ -1211,6 +1246,7 @@ document.querySelectorAll("time[data-local]").forEach(function (t) {
           wire();
         }
         if (j.title && titleEl) titleEl.textContent = j.title;
+        if (nowUses) nowUses(j);
         lively = j.state === "working" || j.state === "waiting";
         if (stick) toBottom();
       })
@@ -1263,33 +1299,31 @@ document.querySelectorAll("time[data-local]").forEach(function (t) {
       });
   };
 
-  // The model and effort: sent with the next message only once changed;
-  // the efforts offered are the chosen model's.
+  // The model and effort: sent with the next message only once changed
+  // (see btEfforts).
   var modelSel = form.querySelector(".model-pick");
   var effortSel = form.querySelector(".effort-pick");
   var note = form.querySelector(".model-note");
   var changed = false;
-  if (modelSel && effortSel) {
-    modelSel.addEventListener("change", function () {
-      var o = modelSel.selectedOptions[0];
-      var list = ((o && o.getAttribute("data-efforts")) || "").split(" ").filter(Boolean);
-      if (list.length) {
-        var keep = effortSel.value;
-        var want = list.indexOf(keep) >= 0 ? keep : (o.getAttribute("data-effort") || list[0]);
-        effortSel.innerHTML = "";
-        list.forEach(function (e) {
-          var opt = document.createElement("option");
-          opt.value = e;
-          opt.textContent = e;
-          if (e === want) opt.selected = true;
-          effortSel.appendChild(opt);
-        });
+  [modelSel, effortSel].forEach(function (sel) {
+    if (sel) sel.addEventListener("change", function () { changed = true; if (note) note.hidden = false; });
+  });
+  // What the chat uses now, unless another is being chosen here.
+  nowUses = function (j) {
+    if (changed || !modelSel || !effortSel || !j.model) return;
+    if (modelSel.value !== j.model) {
+      if (!Array.prototype.some.call(modelSel.options, function (o) { return o.value === j.model; })) return;
+      modelSel.value = j.model;
+      btEfforts(modelSel, effortSel);
+    }
+    if (j.effort && effortSel.value !== j.effort) {
+      if (!Array.prototype.some.call(effortSel.options, function (o) { return o.value === j.effort; })) {
+        effortSel.add(new Option(j.effort, j.effort));
       }
-      changed = true;
-      if (note) note.hidden = false;
-    });
-    effortSel.addEventListener("change", function () { changed = true; if (note) note.hidden = false; });
-  }
+      effortSel.value = j.effort;
+      effortSel.parentNode.hidden = false;
+    }
+  };
 
   // Files for the next message, saved in the space as they are added:
   // { name, path (once saved), preview (a picture), error }.

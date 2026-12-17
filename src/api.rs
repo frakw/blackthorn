@@ -9,6 +9,8 @@
 //!
 //! Protocol: one JSON request per connection, one JSON response back.
 
+use crate::codex::At;
+use crate::config::CODEX;
 use crate::ops::{self, Action, NewSpace};
 use crate::webauth::{self, Users};
 use crate::{ctx, paths, sys};
@@ -116,6 +118,9 @@ pub enum Op {
     /// agent's.
     ChatExport {
         name: String,
+        /// Which of the space\'s agents (see codex::At).
+        #[serde(default)]
+        agent: Option<String>,
         id: String,
         #[serde(default)]
         bridged: bool,
@@ -124,6 +129,9 @@ pub enum Op {
     /// whole), or carries it over into a new chat there.
     ChatMove {
         name: String,
+        /// Which of the space\'s agents (see codex::At).
+        #[serde(default)]
+        agent: Option<String>,
         id: String,
         #[serde(default)]
         bridged: bool,
@@ -162,10 +170,16 @@ pub enum Op {
     /// A Codex space's chats (see codex.rs).
     CodexChats {
         name: String,
+        /// Which of the space\'s agents (see codex::At).
+        #[serde(default)]
+        agent: Option<String>,
     },
     /// A Codex chat's latest turns, unless nothing changed since `since`.
     CodexFeed {
         name: String,
+        /// Which of the space\'s agents (see codex::At).
+        #[serde(default)]
+        agent: Option<String>,
         id: String,
         #[serde(default)]
         since: u64,
@@ -175,6 +189,9 @@ pub enum Op {
     /// Starts a Codex chat with its first message (needs the chat unlock).
     CodexNew {
         name: String,
+        /// Which of the space\'s agents (see codex::At).
+        #[serde(default)]
+        agent: Option<String>,
         text: String,
         /// Files added, and the model and effort chosen.
         #[serde(default)]
@@ -186,6 +203,9 @@ pub enum Op {
     /// Sends a message to a Codex chat (needs the chat unlock).
     CodexSend {
         name: String,
+        /// Which of the space\'s agents (see codex::At).
+        #[serde(default)]
+        agent: Option<String>,
         id: String,
         text: String,
         #[serde(default)]
@@ -195,21 +215,55 @@ pub enum Op {
     /// unlock). Its path, to send with a message.
     CodexUpload {
         name: String,
+        /// Which of the space\'s agents (see codex::At).
+        #[serde(default)]
+        agent: Option<String>,
         filename: String,
         data: String,
     },
     /// The models Codex offers in a space, and their efforts.
     CodexModels {
         name: String,
+        /// Which of the space\'s agents (see codex::At).
+        #[serde(default)]
+        agent: Option<String>,
+    },
+    /// Sends the messages held in a chat's queue after a stop or an error
+    /// (needs the chat unlock).
+    CodexResume {
+        name: String,
+        #[serde(default)]
+        agent: Option<String>,
+        id: String,
+    },
+    /// Takes a message out of a chat's queue (needs the chat unlock).
+    CodexUnqueue {
+        name: String,
+        #[serde(default)]
+        agent: Option<String>,
+        id: String,
+        key: u64,
+    },
+    /// A picture sent with a message (base64), to show it in the chat.
+    ChatPicture {
+        name: String,
+        agent: String,
+        file: String,
     },
     /// Stops what Codex is doing in a chat (needs the chat unlock).
     CodexStop {
         name: String,
+        /// Which of the space\'s agents (see codex::At).
+        #[serde(default)]
+        agent: Option<String>,
         id: String,
     },
     /// Answers what Codex asks (needs the chat unlock).
     CodexAnswer {
         name: String,
+        /// Which of the space\'s agents (see codex::At).
+        #[serde(default)]
+        agent: Option<String>,
         id: String,
         ask: u64,
         decision: String,
@@ -218,16 +272,25 @@ pub enum Op {
     },
     CodexRename {
         name: String,
+        /// Which of the space\'s agents (see codex::At).
+        #[serde(default)]
+        agent: Option<String>,
         id: String,
         title: String,
     },
     CodexArchive {
         name: String,
+        /// Which of the space\'s agents (see codex::At).
+        #[serde(default)]
+        agent: Option<String>,
         id: String,
     },
     /// Deletes a Codex chat for good.
     CodexDelete {
         name: String,
+        /// Which of the space\'s agents (see codex::At).
+        #[serde(default)]
+        agent: Option<String>,
         id: String,
     },
     /// Remote Control of a Codex space: on, connected, and its name in the
@@ -258,6 +321,9 @@ pub enum Op {
     /// the hub allows by itself. Allowing more needs a code.
     AgentAutoAllow {
         name: String,
+        /// Which, where the space has several behind the ACP bridge.
+        #[serde(default)]
+        agent: Option<String>,
         allow: crate::state::AutoAllow,
         #[serde(default)]
         code: String,
@@ -348,6 +414,9 @@ pub enum Op {
     /// Signs a Codex space in with an OpenAI API key.
     LoginApiKey {
         name: String,
+        /// Codex or Antigravity (None: the one the space has).
+        #[serde(default)]
+        agent: Option<String>,
         key: String,
     },
     /// A space's secrets (never their values).
@@ -639,6 +708,7 @@ impl Op {
                 | Op::AccountNames
                 | Op::ChatFeed { .. }
                 | Op::ChatExport { .. }
+                | Op::ChatPicture { .. }
                 | Op::ChatCommands { .. }
                 | Op::CodexChats { .. }
                 | Op::CodexFeed { .. }
@@ -687,6 +757,8 @@ impl Op {
                 | Op::CodexSend { .. }
                 | Op::CodexUpload { .. }
                 | Op::CodexStop { .. }
+                | Op::CodexResume { .. }
+                | Op::CodexUnqueue { .. }
                 | Op::CodexAnswer { .. }
                 | Op::ChatMove { .. }
                 | Op::ChatImport { .. }
@@ -1202,9 +1274,10 @@ fn need(op: &Op) -> Need {
         | Op::ChatCommands { name }
         | Op::SpaceScreen { name, .. }
         | Op::ChatList { name }
-        | Op::CodexChats { name }
+        | Op::ChatPicture { name, .. }
+        | Op::CodexChats { name, .. }
         | Op::CodexFeed { name, .. }
-        | Op::CodexModels { name }
+        | Op::CodexModels { name, .. }
         | Op::CodexRemote { name }
         | Op::Activity { name, .. } => one(name, View),
         Op::ChatSend { name, .. }
@@ -1216,6 +1289,8 @@ fn need(op: &Op) -> Need {
         | Op::CodexSend { name, .. }
         | Op::CodexUpload { name, .. }
         | Op::CodexStop { name, .. }
+        | Op::CodexResume { name, .. }
+        | Op::CodexUnqueue { name, .. }
         | Op::CodexAnswer { name, .. }
         | Op::CodexRename { name, .. }
         | Op::SpaceSend { name, .. }
@@ -1753,10 +1828,17 @@ fn run_op(
         Op::ChatCommands { name } => json(crate::chat::commands(&name)?),
         Op::ChatMove {
             name,
+            agent,
             id,
             bridged,
             to,
-        } => json(crate::migrate::chat_move(&name, &id, bridged, &to, user)?),
+        } => json(crate::migrate::chat_move(
+            At::new(&name, agent.as_deref()),
+            &id,
+            bridged,
+            &to,
+            user,
+        )?),
         Op::ChatImport {
             name,
             filename,
@@ -1768,37 +1850,70 @@ fn run_op(
                 .context("the file did not arrive whole")?;
             json(crate::migrate::import(&name, &filename, &bytes, user)?)
         }
-        Op::ChatExport { name, id, bridged } => json(if bridged {
-            crate::export::bridged(&name, &id)?
+        Op::ChatPicture { name, agent, file } => {
+            use base64::Engine as _;
+            let data = crate::chat::picture(&name, &agent, &file)?;
+            json(base64::engine::general_purpose::STANDARD.encode(data))
+        }
+        Op::ChatExport {
+            name,
+            agent,
+            id,
+            bridged,
+        } => json(if bridged {
+            crate::export::bridged(At::new(&name, agent.as_deref()), &id)?
         } else {
             crate::export::claude(&name, &id)?
         }),
-        Op::CodexChats { name } => json(crate::codex::chats(&name)?),
+        Op::CodexChats { name, agent } => {
+            json(crate::codex::chats(At::new(&name, agent.as_deref()))?)
+        }
         Op::CodexFeed {
             name,
+            agent,
             id,
             since,
             turns,
         } => {
-            let mut f = crate::codex::feed(&name, &id, since, if turns == 0 { 30 } else { turns })?;
+            let mut f = crate::codex::feed(
+                At::new(&name, agent.as_deref()),
+                &id,
+                since,
+                if turns == 0 { 30 } else { turns },
+            )?;
             let (_, st) = ctx::read_only()?;
             f.level = st.space(&name)?.level(user, admin);
             json(f)
         }
         Op::CodexNew {
             name,
+            agent,
             text,
             with,
             title,
-        } => json(crate::codex::new(&name, &text, &with, &title, user)?),
+        } => json(crate::codex::new(
+            At::new(&name, agent.as_deref()),
+            &text,
+            &with,
+            &title,
+            user,
+        )?),
         Op::CodexSend {
             name,
+            agent,
             id,
             text,
             with,
-        } => json(crate::codex::send(&name, &id, &text, &with, user)?),
+        } => json(crate::codex::send(
+            At::new(&name, agent.as_deref()),
+            &id,
+            &text,
+            &with,
+            user,
+        )?),
         Op::CodexUpload {
             name,
+            agent,
             filename,
             data,
         } => {
@@ -1806,36 +1921,94 @@ fn run_op(
             let bytes = base64::engine::general_purpose::STANDARD
                 .decode(data.trim())
                 .context("the file did not arrive whole")?;
-            json(crate::codex::upload(&name, &filename, &bytes, user)?)
+            json(crate::codex::upload(
+                At::new(&name, agent.as_deref()),
+                &filename,
+                &bytes,
+                user,
+            )?)
         }
-        Op::CodexModels { name } => json(crate::codex::models(&name)?),
-        Op::CodexStop { name, id } => json(crate::codex::stop(&name, &id, user)?),
+        Op::CodexModels { name, agent } => {
+            json(crate::codex::models(At::new(&name, agent.as_deref()))?)
+        }
+        Op::CodexStop { name, agent, id } => json(crate::codex::stop(
+            At::new(&name, agent.as_deref()),
+            &id,
+            user,
+        )?),
+        Op::CodexResume { name, agent, id } => json(crate::codex::resume(
+            At::new(&name, agent.as_deref()),
+            &id,
+            user,
+        )?),
+        Op::CodexUnqueue {
+            name,
+            agent,
+            id,
+            key,
+        } => json(crate::codex::unqueue(
+            At::new(&name, agent.as_deref()),
+            &id,
+            key,
+            user,
+        )?),
         Op::CodexAnswer {
             name,
+            agent,
             id,
             ask,
             decision,
             answers,
         } => json(crate::codex::answer(
-            &name, &id, ask, &decision, &answers, user,
+            At::new(&name, agent.as_deref()),
+            &id,
+            ask,
+            &decision,
+            &answers,
+            user,
         )?),
-        Op::CodexRename { name, id, title } => json(crate::codex::rename(&name, &id, &title)?),
-        Op::CodexArchive { name, id } => json(crate::codex::archive(&name, &id)?),
-        Op::CodexDelete { name, id } => json(crate::codex::delete(&name, &id, user)?),
-        Op::CodexRemote { name } => json(crate::codex::remote(&name)?),
+        Op::CodexRename {
+            name,
+            agent,
+            id,
+            title,
+        } => json(crate::codex::rename(
+            At::new(&name, agent.as_deref()),
+            &id,
+            &title,
+        )?),
+        Op::CodexArchive { name, agent, id } => json(crate::codex::archive(
+            At::new(&name, agent.as_deref()),
+            &id,
+        )?),
+        Op::CodexDelete { name, agent, id } => json(crate::codex::delete(
+            At::new(&name, agent.as_deref()),
+            &id,
+            user,
+        )?),
+        Op::CodexRemote { name } => json(crate::codex::remote(At::new(&name, Some(CODEX)))?),
         Op::CodexRemoteSet { name, on } => json(ops::space_set_codex_remote(&name, on, user)?),
-        Op::AgentAutoAllow { name, allow, .. } => {
-            json(ops::space_set_auto_allow(&name, allow, user)?)
-        }
+        Op::AgentAutoAllow {
+            name, agent, allow, ..
+        } => json(ops::space_set_auto_allow(
+            &name,
+            agent.as_deref(),
+            allow,
+            user,
+        )?),
         Op::AntigravityRemoteSet { name, on } => {
             json(ops::space_set_antigravity_remote(&name, on, user)?)
         }
         Op::AntigravityName { name, app_name, .. } => {
             json(ops::space_set_antigravity_name(&name, &app_name, user)?)
         }
-        Op::CodexPair { name, .. } => json(crate::codex::pair(&name, user)?),
-        Op::CodexDevices { name } => json(crate::codex::devices(&name)?),
-        Op::CodexUnpair { name, device } => json(crate::codex::unpair(&name, &device, user)?),
+        Op::CodexPair { name, .. } => json(crate::codex::pair(At::new(&name, Some(CODEX)), user)?),
+        Op::CodexDevices { name } => json(crate::codex::devices(At::new(&name, Some(CODEX)))?),
+        Op::CodexUnpair { name, device } => json(crate::codex::unpair(
+            At::new(&name, Some(CODEX)),
+            &device,
+            user,
+        )?),
         Op::ChatSend { name, id, text } => json(crate::chat::send(&name, &id, &text, user)?),
         Op::ChatKey { name, id, key } => json(crate::chat::key(&name, &id, &key, user)?),
         Op::ChatUpload {
@@ -2023,7 +2196,9 @@ fn run_op(
         Op::AgentRm {
             name, agent, purge, ..
         } => json(ops::agent_rm(&name, &agent, purge)?),
-        Op::LoginApiKey { name, key } => json(ops::login_api_key(&name, &key)?),
+        Op::LoginApiKey { name, agent, key } => {
+            json(ops::login_api_key(&name, agent.as_deref(), &key)?)
+        }
         Op::CodexShow => json(ops::codex_view()?),
         Op::ClaudeShow => json(ops::claude_view()?),
         Op::AntigravityShow => json(ops::antigravity_view()?),
@@ -2417,11 +2592,13 @@ pub fn all_op_names() -> Vec<String> {
         },
         Op::ChatExport {
             name: s(),
+            agent: None,
             id: s(),
             bridged: false,
         },
         Op::ChatMove {
             name: s(),
+            agent: None,
             id: s(),
             bridged: false,
             to: s(),
@@ -2645,6 +2822,7 @@ pub fn all_op_names() -> Vec<String> {
         },
         Op::AgentAutoAllow {
             name: s(),
+            agent: None,
             allow: Default::default(),
             code: s(),
         },
@@ -2670,6 +2848,7 @@ pub fn all_op_names() -> Vec<String> {
         Op::Update { code: s() },
         Op::LoginApiKey {
             name: s(),
+            agent: None,
             key: s(),
         },
         Op::CodexShow,
@@ -2706,34 +2885,65 @@ pub fn all_op_names() -> Vec<String> {
             open: false,
             code: s(),
         },
-        Op::CodexChats { name: s() },
+        Op::CodexChats {
+            name: s(),
+            agent: None,
+        },
         Op::CodexFeed {
             name: s(),
+            agent: None,
             id: s(),
             since: 0,
             turns: 0,
         },
         Op::CodexNew {
             name: s(),
+            agent: None,
             text: s(),
             with: Default::default(),
             title: s(),
         },
         Op::CodexSend {
             name: s(),
+            agent: None,
             id: s(),
             text: s(),
             with: Default::default(),
         },
         Op::CodexUpload {
             name: s(),
+            agent: None,
             filename: s(),
             data: s(),
         },
-        Op::CodexModels { name: s() },
-        Op::CodexStop { name: s(), id: s() },
+        Op::CodexModels {
+            name: s(),
+            agent: None,
+        },
+        Op::CodexStop {
+            name: s(),
+            agent: None,
+            id: s(),
+        },
+        Op::CodexResume {
+            name: s(),
+            agent: None,
+            id: s(),
+        },
+        Op::CodexUnqueue {
+            name: s(),
+            agent: None,
+            id: s(),
+            key: 0,
+        },
+        Op::ChatPicture {
+            name: s(),
+            agent: s(),
+            file: s(),
+        },
         Op::CodexAnswer {
             name: s(),
+            agent: None,
             id: s(),
             ask: 0,
             decision: s(),
@@ -2741,11 +2951,20 @@ pub fn all_op_names() -> Vec<String> {
         },
         Op::CodexRename {
             name: s(),
+            agent: None,
             id: s(),
             title: s(),
         },
-        Op::CodexArchive { name: s(), id: s() },
-        Op::CodexDelete { name: s(), id: s() },
+        Op::CodexArchive {
+            name: s(),
+            agent: None,
+            id: s(),
+        },
+        Op::CodexDelete {
+            name: s(),
+            agent: None,
+            id: s(),
+        },
         Op::Account,
         Op::AccountPassword {
             current: s(),
@@ -2843,6 +3062,9 @@ pub fn all_op_names() -> Vec<String> {
             | Op::CodexUpload { .. }
             | Op::CodexModels { .. }
             | Op::CodexStop { .. }
+            | Op::CodexResume { .. }
+            | Op::CodexUnqueue { .. }
+            | Op::ChatPicture { .. }
             | Op::CodexAnswer { .. }
             | Op::CodexRename { .. }
             | Op::CodexArchive { .. }

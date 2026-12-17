@@ -14,6 +14,7 @@
 //! OpenAI messages). A Claude transcript into a space with Claude comes in
 //! whole; the rest is carried over the same way.
 
+use crate::codex::At;
 use crate::config::CLAUDE;
 use crate::export::{Message, Transcript};
 use anyhow::{bail, Context, Result};
@@ -34,6 +35,9 @@ pub struct Moved {
     pub carried: bool,
     /// A chat of the space's bridged agent (Codex, Antigravity).
     pub bridged: bool,
+    /// Which one ("codex", "antigravity").
+    #[serde(default)]
+    pub agent: String,
     /// What else to know.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub note: String,
@@ -45,7 +49,11 @@ impl Moved {
         format!(
             "/space/{}/{}/{}",
             crate::webauth::url_encode(&self.space),
-            if self.bridged { "codex" } else { "chat" },
+            if self.bridged {
+                crate::webauth::url_encode(&self.agent)
+            } else {
+                "chat".into()
+            },
             self.id
         )
     }
@@ -53,8 +61,9 @@ impl Moved {
 
 /// Moves (or carries over) a chat of space `name` to space `to`.
 /// `bridged`: the chat is the bridged agent's, not Claude's.
-pub fn chat_move(name: &str, id: &str, bridged: bool, to: &str, by: &str) -> Result<Moved> {
+pub fn chat_move(at: At, id: &str, bridged: bool, to: &str, by: &str) -> Result<Moved> {
     crate::sys::require_root()?;
+    let name = at.space;
     if name == to {
         bail!("the chat is in {to} already");
     }
@@ -64,7 +73,7 @@ pub fn chat_move(name: &str, id: &str, bridged: bool, to: &str, by: &str) -> Res
         return move_claude(name, id, to);
     }
     let t = if bridged {
-        crate::export::bridged(name, id)?
+        crate::export::bridged(at, id)?
     } else {
         crate::export::claude(name, id)?
     };
@@ -132,13 +141,18 @@ fn place_claude(r: &crate::state::Run, id: &str, text: &str) -> Result<()> {
 }
 
 /// Carries a chat over into space `to`: its Markdown saved there, and a
-/// new chat that reads it (the bridged agent's, if the space has one,
-/// else Claude's). `from` says where it came from.
+/// new chat that reads it: with the same agent if the space has it behind
+/// a bridge, else another bridged agent's, else Claude's. `from` says where it came from.
 pub fn carry(t: &Transcript, to: &str, from: &str, by: &str) -> Result<Moved> {
     let (cfg, state) = crate::ctx::read_only()?;
     let sp = state.space(to)?;
-    let bridged = sp.agents.iter().any(|r| cfg.bridged(&r.agent));
-    if !bridged && !sp.has(CLAUDE) {
+    let mut runs = sp.agents.iter().filter(|r| cfg.bridged(&r.agent));
+    let first = runs.clone().next();
+    let bridged = runs
+        .find(|r| r.agent == t.agent)
+        .or(first)
+        .map(|r| r.agent.clone());
+    if bridged.is_none() && !sp.has(CLAUDE) {
         bail!(
             "space {to} runs {}, whose chats are not on the hub",
             sp.agents_text()
@@ -163,18 +177,20 @@ pub fn carry(t: &Transcript, to: &str, from: &str, by: &str) -> Result<Moved> {
              say in a few lines where it left off and what was still to do."
         )
     };
-    if bridged {
-        let path = crate::codex::upload(to, &file, md.as_bytes(), by)?;
+    if let Some(agent) = bridged {
+        let at = At::new(to, Some(&agent));
+        let path = crate::codex::upload(at, &file, md.as_bytes(), by)?;
         let with = crate::codex::With {
             files: vec![path.clone()],
             ..Default::default()
         };
-        let id = crate::codex::new(to, &message(&path), &with, &title, by)?;
+        let id = crate::codex::new(at, &message(&path), &with, &title, by)?;
         return Ok(Moved {
             space: to.into(),
             id,
             carried: true,
             bridged: true,
+            agent,
             note: String::new(),
         });
     }
@@ -192,6 +208,7 @@ pub fn carry(t: &Transcript, to: &str, from: &str, by: &str) -> Result<Moved> {
         id: o.id,
         carried: true,
         bridged: false,
+        agent: String::new(),
         note,
     })
 }
