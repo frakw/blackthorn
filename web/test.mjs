@@ -210,14 +210,17 @@ done();
 await view((v) => { v.scrollTop = 0; });
 await page.getByRole("button", { name: "Load earlier messages" }).click();
 await until("earlier messages load", async () => (await page.getByText("the very first").count()) === 1);
-await page.screenshot({ path: `shot-${name}.png` });
 
 await page.setViewportSize({ width: 390, height: 700 });
 await page.waitForTimeout(300);
 ok("fits a phone", await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth && document.querySelector("#chat-text").getBoundingClientRect().bottom <= window.innerHeight));
-await page.screenshot({ path: `shot-${name}-phone.png` });
 ok("the page policy refused nothing; no errors", bad.length === 0, `\n${[...new Set(bad)].join("\n")}`);
 ok("it talks to the hub only", hosts.size === 1, [...hosts].join(" "));
+// Last: Playwright takes a picture with a style of its own, which the policy
+// refuses in WebKit.
+await page.screenshot({ path: `shot-${name}-phone.png` });
+await page.setViewportSize({ width: 1000, height: 760 });
+await page.screenshot({ path: `shot-${name}.png` });
 await browser.close();
 server.close();
 console.log(failed ? `${failed} checks failed` : "all checks passed");

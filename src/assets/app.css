@@ -560,7 +560,7 @@ ul.agents li .buttons { margin-left: auto; }
 body:has(.aui-page) { display: flex; flex-direction: column; height: 100vh; height: 100dvh; }
 body:has(.aui-page) > .top { flex: none; }
 body:has(.aui-page) > main { flex: 1; min-height: 0; width: 100%; box-sizing: border-box; display: flex; flex-direction: column; padding-bottom: 0; }
-.aui-page { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.aui-page { width: 100%; max-width: 900px; margin: 0 auto; flex: 1; min-height: 0; display: flex; flex-direction: column; }
 #aui, .aui-thread { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .aui-viewport { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .aui-viewport > * { flex: none; }
