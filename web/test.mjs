@@ -188,6 +188,15 @@ await until("a message goes with its files", async () => {
 ok("and the model chosen", sends().at(-1)[1].model === "flash" && sends().at(-1)[1].effort === "low", JSON.stringify(sends().at(-1)[1]));
 await until("its picture shows", () => page.$$eval(".sent-pic img", (x) => x.length === 1 && x[0].naturalWidth === 1));
 ok("its other file by name", (await page.locator(".sent-file").last().innerText()).includes("a.txt"));
+// The newest message is the one a view may stretch: its parts stay one
+// under another, at the right.
+const parts = await page.$$eval(".msg.user", (all) => {
+  const m = all.at(-1), r = (e) => e && e.getBoundingClientRect();
+  const b = r(m.querySelector(".bubble")), f = r(m.querySelector(".sent-files")), p = r(m.querySelector(".sent-pic img")), w = r(m);
+  return { below: f.top >= b.bottom - 1, right: Math.abs(b.right - w.right) < 3, within: p.right <= w.right + 1 && p.left >= w.left - 1,
+    tight: f.height < 200, m: [w.left, w.right, w.height], b: [b.left, b.right, b.bottom], f: [f.left, f.top, f.height], p: [p.left, p.right] };
+});
+ok("a sent message keeps its files under its text, at the right", parts.below && parts.right && parts.within && parts.tight, JSON.stringify(parts));
 done();
 await page.waitForTimeout(1200);
 
