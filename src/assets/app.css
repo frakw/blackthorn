@@ -576,3 +576,8 @@ body:has(.aui-page) > main { flex: 1; min-height: 0; width: 100%; box-sizing: bo
 .aui-viewport .msg.assistant { display: flex; flex-direction: column; gap: 8px; }
 .aui-viewport .msg.assistant > * { margin: 0; max-width: 100%; }
 .aui-viewport .bubble p { margin: 0; }
+/* The newest message may be given a height of its own, to scroll by: its
+   parts stay one under another, at their own heights. */
+.aui-viewport .msg.user { flex-wrap: nowrap; justify-content: flex-start; }
+.aui-viewport .msg.user > * { flex: none; }
+.aui-viewport .sent-files { flex-basis: auto; }
