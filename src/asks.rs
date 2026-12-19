@@ -513,7 +513,7 @@ fn asked(
             &format!("{space} asks for root on {host}"),
             &format!(
                 "{}\n\nApprove or refuse it on the hub: Approvals.",
-                clip(&cmd, 500)
+                clip(&crate::secrets::mask_text(&cmd), 500)
             ),
             "warning",
         );

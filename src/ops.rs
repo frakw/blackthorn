@@ -3544,6 +3544,39 @@ fn antigravity_api_key(name: &str, r: &Run, api_key: &str) -> Result<()> {
     Ok(())
 }
 
+/// The host of an https address ("" if it has none).
+pub fn url_host(url: &str) -> &str {
+    let rest = url.strip_prefix("https://").unwrap_or("");
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let host = &rest[..end];
+    // Anything before an @ is not where it leads.
+    let host = host.rsplit('@').next().unwrap_or(host);
+    host.split(':').next().unwrap_or(host)
+}
+
+/// The providers' own sign-in hosts: Anthropic, OpenAI and Google.
+pub fn login_host_known(host: &str) -> bool {
+    const KNOWN: [&str; 7] = [
+        "claude.ai",
+        "claude.com",
+        "anthropic.com",
+        "openai.com",
+        "chatgpt.com",
+        "google.com",
+        "antigravity.google",
+    ];
+    let host = host.to_ascii_lowercase();
+    KNOWN
+        .iter()
+        .any(|k| host == *k || host.ends_with(&format!(".{k}")))
+}
+
+/// Claude's terminal says it lost its sign-in (revoked, or expired while
+/// the space was off): its file is still there, so nothing else tells.
+pub fn says_signed_out(screen: &str) -> bool {
+    screen.contains("You must be logged in") || screen.contains("claude auth login")
+}
+
 pub fn find_login_url(screen: &str) -> Option<String> {
     screen
         .split_whitespace()
@@ -3571,9 +3604,20 @@ pub fn login_finish(name: &str, agent: Option<&str>, code: &str) -> Result<()> {
         }
         send_keys(&s.key, &sock, Some(code), None, true)?;
     }
+    // Signed in again, the file was there all along: what tells is that
+    // it was written after this sign-in began. (Antigravity's is a mark
+    // the sign-in itself leaves.)
+    let begun = std::fs::metadata(&sock).and_then(|m| m.modified()).ok();
+    let written = || {
+        let at = std::fs::metadata(&creds).and_then(|m| m.modified()).ok();
+        match (at, begun) {
+            (Some(at), Some(begun)) if s.agent != ANTIGRAVITY => at >= begun,
+            (at, _) => at.is_some(),
+        }
+    };
     for _ in 0..60 {
         std::thread::sleep(Duration::from_millis(500));
-        if creds.exists() {
+        if written() {
             login_cancel(&s.key);
             start_after_login(name, &s.agent)?;
             return Ok(());
@@ -4703,6 +4747,19 @@ mod tests {
             "https://claude.com/cai/oauth/authorize?code=true&state=x"
         );
         assert!(find_login_url("nothing").is_none());
+        assert!(says_signed_out(
+            "Error: You must be logged in to use Remote Control.\n\nRemote Control is only available"
+        ));
+        assert!(!says_signed_out("blackthorn: starting space a"));
+        assert_eq!(url_host("https://claude.com/cai/oauth"), "claude.com");
+        assert_eq!(url_host("https://auth.openai.com:443/x?y"), "auth.openai.com");
+        assert_eq!(url_host("https://claude.ai@evil.example/oauth"), "evil.example");
+        assert!(login_host_known("accounts.google.com"));
+        assert!(login_host_known("Claude.ai"));
+        assert!(!login_host_known("evil.example"));
+        assert!(!login_host_known("notclaude.ai"));
+        assert!(!login_host_known("claude.ai.evil.example"));
+        assert!(!login_host_known(""));
     }
 
     #[test]

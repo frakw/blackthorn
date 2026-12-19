@@ -652,7 +652,12 @@ enum AntigravityCmd {
 enum BridgeChatCmd {
     /// List a space's chats, latest first. CHAT below may be the start of
     /// a chat's id.
-    Chats { space: String },
+    Chats {
+        space: String,
+        /// The archived chats instead.
+        #[arg(long)]
+        archived: bool,
+    },
     /// Print a chat: its messages, commands and what the agent waits on.
     Show {
         space: String,
@@ -711,6 +716,8 @@ enum BridgeChatCmd {
     },
     /// Archive a chat: kept, out of the list.
     Archive { space: String, chat: String },
+    /// Bring an archived chat back into the list (see chats --archived).
+    Unarchive { space: String, chat: String },
     /// Delete a chat for good (Codex: in the Codex app too).
     Rm { space: String, chat: String },
     /// Export a chat to one file (or print it): md (Markdown), html, json
@@ -1063,7 +1070,7 @@ fn main() {
 impl BridgeChatCmd {
     fn space(&self) -> &str {
         match self {
-            BridgeChatCmd::Chats { space }
+            BridgeChatCmd::Chats { space, .. }
             | BridgeChatCmd::Show { space, .. }
             | BridgeChatCmd::New { space, .. }
             | BridgeChatCmd::Send { space, .. }
@@ -1073,6 +1080,7 @@ impl BridgeChatCmd {
             | BridgeChatCmd::Answer { space, .. }
             | BridgeChatCmd::Rename { space, .. }
             | BridgeChatCmd::Archive { space, .. }
+            | BridgeChatCmd::Unarchive { space, .. }
             | BridgeChatCmd::Rm { space, .. }
             | BridgeChatCmd::Export { space, .. }
             | BridgeChatCmd::Move { space, .. } => space,
@@ -1090,7 +1098,7 @@ fn chat_cmd(c: BridgeChatCmd, agent: &str) -> Result<()> {
         agent: Some(&agent),
     };
     match c {
-        BridgeChatCmd::Chats { space } => s::codex_chats(at(&space)),
+        BridgeChatCmd::Chats { space, archived } => s::codex_chats(at(&space), archived),
         BridgeChatCmd::Show { space, chat, turns } => s::codex_show(at(&space), &chat, turns),
         BridgeChatCmd::New {
             space,
@@ -1134,6 +1142,7 @@ fn chat_cmd(c: BridgeChatCmd, agent: &str) -> Result<()> {
         } => s::codex_answer(at(&space), &chat, ask, &decision, &answers),
         BridgeChatCmd::Rename { space, chat, name } => s::codex_rename(at(&space), &chat, &name),
         BridgeChatCmd::Archive { space, chat } => s::codex_archive(at(&space), &chat),
+        BridgeChatCmd::Unarchive { space, chat } => s::codex_unarchive(at(&space), &chat),
         BridgeChatCmd::Rm { space, chat } => s::codex_delete(at(&space), &chat),
         BridgeChatCmd::Move { space, chat, to } => s::chat_move(at(&space), &chat, true, &to),
         BridgeChatCmd::Export { space, chat, to } => {
@@ -1723,6 +1732,7 @@ mod tests {
             ("codex_answer", &["codex", "answer"]),
             ("codex_rename", &["codex", "rename"]),
             ("codex_archive", &["codex", "archive"]),
+            ("codex_unarchive", &["codex", "unarchive"]),
             ("codex_delete", &["codex", "rm"]),
             ("codex_remote", &["codex", "remote"]),
             ("codex_remote_set", &["codex", "remote"]),

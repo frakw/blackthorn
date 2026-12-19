@@ -173,6 +173,9 @@ pub enum Op {
         /// Which of the space\'s agents (see codex::At).
         #[serde(default)]
         agent: Option<String>,
+        /// The archived ones instead.
+        #[serde(default)]
+        archived: bool,
     },
     /// A Codex chat's latest turns, unless nothing changed since `since`.
     CodexFeed {
@@ -285,6 +288,14 @@ pub enum Op {
         agent: Option<String>,
         id: String,
     },
+    /// Brings an archived chat back into the list.
+    CodexUnarchive {
+        name: String,
+        /// Which of the space\'s agents (see codex::At).
+        #[serde(default)]
+        agent: Option<String>,
+        id: String,
+    },
     /// Deletes a Codex chat for good.
     CodexDelete {
         name: String,
@@ -343,6 +354,9 @@ pub enum Op {
     },
     SpaceNew {
         space: NewSpace,
+        /// A fresh code: a new space may be given root on a machine.
+        #[serde(default)]
+        code: String,
     },
     SpaceRm {
         name: String,
@@ -751,6 +765,10 @@ impl Op {
             self,
             Op::ChatSend { .. }
                 | Op::ChatKey { .. }
+                // Typing into a space's terminal is typing to its agent,
+                // and Stop ends what it does.
+                | Op::SpaceSend { .. }
+                | Op::ChatStop { .. }
                 | Op::ChatUpload { .. }
                 | Op::AskDecide { .. }
                 | Op::CodexNew { .. }
@@ -768,6 +786,7 @@ impl Op {
     fn step_up_code(&self) -> Option<&str> {
         match self {
             Op::SpaceRm { code, .. }
+            | Op::SpaceNew { code, .. }
             | Op::AgentAdd { code, .. }
             | Op::AgentRm { code, .. }
             | Op::SpaceConnect { code, .. }
@@ -1183,6 +1202,8 @@ fn dispatch(req: Request, server: &Mutex<Server>) -> Out {
             | Op::Activity { .. }
             | Op::ChatList { .. }
             | Op::CodexChats { .. }
+            | Op::AskList { .. }
+            | Op::AskDecide { .. }
     );
     let mut r = run_op(req, server, &user, admin, now);
     if shows_chats {
@@ -1326,6 +1347,7 @@ fn need(op: &Op) -> Need {
         | Op::CodexUnpair { name, .. }
         | Op::ChatRm { name, .. }
         | Op::CodexArchive { name, .. }
+        | Op::CodexUnarchive { name, .. }
         | Op::CodexDelete { name, .. }
         | Op::SpaceShare { name, .. } => one(name, Manage),
         Op::SpaceRename { old, .. } => one(old, Manage),
@@ -1403,7 +1425,9 @@ fn check_password_and_code(
         // was right: tries sent all at once count too.
         for k in &keys {
             let e = s.failures.entry(k.clone()).or_insert((0, 0));
-            if now >= e.1 && e.0 >= MAX_FAILURES {
+            // Old failures are forgotten once their time has passed,
+            // however few: typing errors weeks apart do not add up.
+            if now >= e.1 {
                 *e = (0, 0);
             }
             e.0 += 1;
@@ -1865,9 +1889,14 @@ fn run_op(
         } else {
             crate::export::claude(&name, &id)?
         }),
-        Op::CodexChats { name, agent } => {
-            json(crate::codex::chats(At::new(&name, agent.as_deref()))?)
-        }
+        Op::CodexChats {
+            name,
+            agent,
+            archived,
+        } => json(crate::codex::chats(
+            At::new(&name, agent.as_deref()),
+            archived,
+        )?),
         Op::CodexFeed {
             name,
             agent,
@@ -1978,6 +2007,10 @@ fn run_op(
             &title,
         )?),
         Op::CodexArchive { name, agent, id } => json(crate::codex::archive(
+            At::new(&name, agent.as_deref()),
+            &id,
+        )?),
+        Op::CodexUnarchive { name, agent, id } => json(crate::codex::unarchive(
             At::new(&name, agent.as_deref()),
             &id,
         )?),
@@ -2120,7 +2153,7 @@ fn run_op(
             };
             json(o)
         }
-        Op::SpaceNew { mut space } => {
+        Op::SpaceNew { mut space, .. } => {
             space.owner = Some(user.to_string());
             json(ops::space_new(space)?)
         }
@@ -2627,6 +2660,7 @@ pub fn all_op_names() -> Vec<String> {
         },
         Op::SpaceNew {
             space: NewSpace::default(),
+            code: s(),
         },
         Op::SpaceRm {
             name: s(),
@@ -2888,6 +2922,7 @@ pub fn all_op_names() -> Vec<String> {
         Op::CodexChats {
             name: s(),
             agent: None,
+            archived: false,
         },
         Op::CodexFeed {
             name: s(),
@@ -2956,6 +2991,11 @@ pub fn all_op_names() -> Vec<String> {
             title: s(),
         },
         Op::CodexArchive {
+            name: s(),
+            agent: None,
+            id: s(),
+        },
+        Op::CodexUnarchive {
             name: s(),
             agent: None,
             id: s(),
@@ -3068,6 +3108,7 @@ pub fn all_op_names() -> Vec<String> {
             | Op::CodexAnswer { .. }
             | Op::CodexRename { .. }
             | Op::CodexArchive { .. }
+            | Op::CodexUnarchive { .. }
             | Op::CodexDelete { .. }
             | Op::CodexRemote { .. }
             | Op::CodexRemoteSet { .. }

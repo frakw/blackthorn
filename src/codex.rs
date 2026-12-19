@@ -781,11 +781,23 @@ fn check_id(id: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn chats(at: At) -> Result<Vec<Chat>> {
+/// A space's chats, latest first; `archived`: the archived ones instead.
+pub fn chats(at: At, archived: bool) -> Result<Vec<Chat>> {
     let s = space(at)?;
+    // A bridge from before v0.33 would answer with the chats in the list:
+    // it runs on until its chats rest (see tick).
+    if archived {
+        let v = call(&s.run.key, json!({"op": "version"}), QUICK);
+        if !v.is_ok_and(|v| v["version"].as_str() == Some(env!("CARGO_PKG_VERSION"))) {
+            bail!(
+                "{} still runs the version before the update: its archived chats show once its chats rest",
+                s.who()
+            );
+        }
+    }
     Ok(serde_json::from_value(call(
         &s.run.key,
-        json!({"op": "list"}),
+        json!({"op": "list", "archived": archived}),
         QUICK,
     )?)?)
 }
@@ -1022,6 +1034,14 @@ pub fn archive(at: At, id: &str) -> Result<()> {
     check_id(id)?;
     let s = space(at)?;
     call(&s.run.key, json!({"op": "archive", "id": id}), QUICK)?;
+    Ok(())
+}
+
+/// Brings an archived chat back into the list.
+pub fn unarchive(at: At, id: &str) -> Result<()> {
+    check_id(id)?;
+    let s = space(at)?;
+    call(&s.run.key, json!({"op": "unarchive", "id": id}), QUICK)?;
     Ok(())
 }
 

@@ -855,8 +855,10 @@ fn request(b: &Bridge, method: &str, rpc: Value, params: Value) {
             .and_then(|t| toml::from_str::<Launch>(&t).ok())
             .map(|l| l.auto_allow)
             .unwrap_or_default();
+        // Allowed this once, never for good: an agent that offers only
+        // "always" asks a person instead.
         if let Some(option) = auto_allowed(policy, &params)
-            .then(|| option_of(&params, &["allow_once", "allow_always"]))
+            .then(|| option_of(&params, &["allow_once"]))
             .flatten()
         {
             let outcome = json!({"outcome": "selected", "optionId": option});
@@ -1646,7 +1648,10 @@ fn known(b: &Bridge, id: &str) -> Result<()> {
 fn handle(b: &Arc<Bridge>, req: &Value) -> Result<Value> {
     let op = req["op"].as_str().unwrap_or("");
     match op {
-        "list" => Ok(serde_json::to_value(list(b))?),
+        "list" => Ok(serde_json::to_value(list(
+            b,
+            req["archived"].as_bool().unwrap_or(false),
+        ))?),
         "feed" => Ok(serde_json::to_value(feed(b, req)?)?),
         "models" => Ok(serde_json::to_value(models(b))?),
         "version" => Ok(json!({"version": env!("CARGO_PKG_VERSION")})),
@@ -1800,6 +1805,17 @@ fn handle(b: &Arc<Bridge>, req: &Value) -> Result<Value> {
             st.open.remove(&id);
             st.choices.remove(&id);
             st.live.remove(&id);
+            st.version += 1;
+            b.save(&st);
+            Ok(json!({}))
+        }
+        "unarchive" => {
+            let id = chat_id(req)?;
+            let mut st = b.state.lock().expect("lock");
+            let Some(s) = st.sessions.get_mut(&id) else {
+                bail!("no such chat: {id}");
+            };
+            s.archived = false;
             st.version += 1;
             b.save(&st);
             Ok(json!({}))
@@ -2280,12 +2296,12 @@ fn title_of(s: &Session) -> String {
     }
 }
 
-fn list(b: &Bridge) -> Vec<Chat> {
+fn list(b: &Bridge, archived: bool) -> Vec<Chat> {
     let st = b.state.lock().expect("lock");
     let mut out: Vec<Chat> = st
         .sessions
         .values()
-        .filter(|s| !s.archived)
+        .filter(|s| s.archived == archived)
         .map(|s| Chat {
             id: s.id.clone(),
             title: title_of(s),

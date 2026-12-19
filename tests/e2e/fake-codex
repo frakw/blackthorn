@@ -160,7 +160,7 @@ def handle(m):
         r = {"thread": view(t)}
     elif method == "thread/list":
         ts = sorted(threads.values(), key=lambda t: t["updated"], reverse=True)
-        r = {"data": [view(t) for t in ts if t.get("preview") and not t.get("archived")], "nextCursor": None}
+        r = {"data": [view(t) for t in ts if t.get("preview") and bool(t.get("archived")) == bool(p.get("archived"))], "nextCursor": None}
     elif method == "thread/turns/list":
         t = threads.get(p.get("threadId"))
         if not t:
@@ -178,6 +178,12 @@ def handle(m):
         save()
         r = {}
         note("thread/archived", {"threadId": p["threadId"]})
+    elif method == "thread/unarchive":
+        t = threads[p["threadId"]]
+        t["archived"] = False
+        save()
+        r = {"thread": view(t)}
+        note("thread/unarchived", {"threadId": t["id"]})
     elif method == "thread/delete":
         threads.pop(p["threadId"], None)
         save()

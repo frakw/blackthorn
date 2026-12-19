@@ -800,11 +800,14 @@ echo "$page" | grep -q 'data-taken="[^"]*t1-ro' && ok "with the names already ta
 echo "$page" | grep -q 'value="t1" data-tiers="read-only user root" data-ask="1"' && ok "each machine says what it offers" || fail "machine offers: $(echo "$page" | grep -o '<option value="t1"[^>]*>')"
 echo "$page" | grep -q 'details class="more" data-agent="codex" hidden' && ok "Codex options show only while Codex is ticked" || fail "agent options"
 C=$(csrf)
-r=$(web_post /spaces --data-urlencode "csrf=$C" --data-urlencode "host=t1" --data-urlencode "agent-claude=on" --data-urlencode "login=user")
+r=$(web_post /spaces --data-urlencode "csrf=$C" --data-urlencode "name=t1-nocode" --data-urlencode "host=t1" --data-urlencode "agent-claude=on" --data-urlencode "login=user")
+case "$r" in *"err="*) ok "a space is not created without a fresh code";; *) fail "space without a code: $r";; esac
+thorn ls | grep -q t1-nocode && fail "the space without a code exists" || ok "and none appeared"
+r=$(web_post /spaces --data-urlencode "csrf=$C" --data-urlencode "host=t1" --data-urlencode "agent-claude=on" --data-urlencode "login=user" --data-urlencode "code=$(fresh_code $WEB_SECRET)")
 case "$r" in *"err=give%20the%20space%20a%20name"*) ok "a space without a name is refused";; *) fail "no name: $r";; esac
-r=$(web_post /spaces --data-urlencode "csrf=$C" --data-urlencode "name=t1-ro" --data-urlencode "host=t1" --data-urlencode "agent-claude=on" --data-urlencode "login=user")
+r=$(web_post /spaces --data-urlencode "csrf=$C" --data-urlencode "name=t1-ro" --data-urlencode "host=t1" --data-urlencode "agent-claude=on" --data-urlencode "login=user" --data-urlencode "code=$(fresh_code $WEB_SECRET)")
 case "$r" in *"err=there%20is%20already%20a%20space%20named"*) ok "and one with a name taken";; *) fail "taken name: $r";; esac
-r=$(web_post /spaces --data-urlencode "csrf=$C" --data-urlencode "name=Bad_Name" --data-urlencode "host=t1" --data-urlencode "agent-claude=on" --data-urlencode "login=user")
+r=$(web_post /spaces --data-urlencode "csrf=$C" --data-urlencode "name=Bad_Name" --data-urlencode "host=t1" --data-urlencode "agent-claude=on" --data-urlencode "login=user" --data-urlencode "code=$(fresh_code $WEB_SECRET)")
 case "$r" in *"err=space%20name"*"not%20allowed"*) ok "and one the address cannot take";; *) fail "bad name: $r";; esac
 
 say "what a space's user may read on the hub"
@@ -984,6 +987,13 @@ web_get /chats | grep -o 'New Codex chat</summary>.\{0,700\}' | grep -q 'name="t
 web_get /chats | grep -q "/space/t1-codex/codex/$cid2" && ok "the Chats page lists Codex chats" || fail "codex on chats page"
 thorn codex archive t1-codex "$cid" >/dev/null
 thorn codex chats t1-codex | grep -q "$cid" && fail "an archived chat is still listed" || ok "an archived chat leaves the list"
+thorn codex chats t1-codex --archived | grep -q "$cid" && ok "and is listed among the archived" || fail "codex chats --archived: $(thorn codex chats t1-codex --archived 2>&1)"
+web_get /space/t1-codex | grep -q 'name="archived"' && ok "the space's page offers to show archived chats" || fail "archived box"
+web_get /space/t1-codex | grep -q "codex/$cid/unarchive" && fail "archived chats show unasked" || ok "which stay out of sight until asked for"
+web_get '/space/t1-codex?archived=1' | grep -q "codex/$cid/unarchive" && ok "and lists them, each with a way back" || fail "archived list on the page"
+thorn codex unarchive t1-codex "${cid:0:8}" | grep -q "^brought back chat" && ok "thorn codex unarchive brings a chat back" || fail "codex unarchive"
+thorn codex chats t1-codex | grep -q "$cid" && ok "into the list" || fail "an unarchived chat is not listed"
+thorn codex archive t1-codex "$cid" >/dev/null
 out=$(thorn codex new t1-codex "say bye" --name "to delete" 2>&1)
 dc=$(echo "$out" | sed -n 's/^started chat //p')
 web_get "/space/t1-codex/codex/$dc" | grep -q "codex/$dc/delete" && ok "a Codex chat's page offers Delete" || fail "codex delete button"
@@ -1162,6 +1172,10 @@ for _ in $(seq 10); do thorn antigravity chats t1-antigravity | grep "$gid5" | g
 thorn antigravity chats t1-antigravity | grep "$gid5" | grep -q "Named by the agent" && ok "and take the name Antigravity gives them" || fail "antigravity title: $(thorn antigravity chats t1-antigravity)"
 thorn antigravity archive t1-antigravity "$gid5" >/dev/null
 thorn antigravity chats t1-antigravity | grep -q "$gid5" && fail "an archived Antigravity chat is still listed" || ok "an archived Antigravity chat leaves the list"
+thorn antigravity chats t1-antigravity --archived | grep -q "$gid5" && ok "and is listed among the archived" || fail "antigravity chats --archived"
+thorn antigravity unarchive t1-antigravity "$gid5" >/dev/null
+thorn antigravity chats t1-antigravity | grep -q "$gid5" && ok "an Antigravity chat comes back from the archive" || fail "antigravity unarchive"
+thorn antigravity archive t1-antigravity "$gid5" >/dev/null
 thorn antigravity rm t1-antigravity "$gid4" | grep -q "^deleted chat" && ok "thorn antigravity rm deletes a chat" || fail "antigravity rm"
 hub test -e "$GH/.local/share/blackthorn-acp/$gid4.jsonl" && fail "a deleted chat's file stayed" || ok "and its file"
 thorn restart t1-antigravity >/dev/null 2>&1

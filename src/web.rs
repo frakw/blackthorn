@@ -555,7 +555,11 @@ fn route(
                 },
                 owner: None,
             };
-            match get::<ops::NewDone>(&c, Op::SpaceNew { space }) {
+            match get::<ops::NewDone>(&c, Op::SpaceNew {
+                    space,
+                    code: f(form, "code").into(),
+                },
+            ) {
                 Ok(d) => {
                     let mut m = trt!("created {name}", name = d.name);
                     for n in &d.notes {
@@ -566,7 +570,7 @@ fn route(
                 Err(e) => back("/spaces", Err(e)),
             }
         }
-        ("GET", ["space", _]) => space_page(&c, &name, &flash),
+        ("GET", ["space", _]) => space_page(&c, &name, query.contains_key("archived"), &flash),
         ("GET", ["space", _, "screen"]) => {
             match get::<String>(
                 &c,
@@ -1962,7 +1966,8 @@ fn new_space_form(c: &Ctx, o: &Overview) -> String {
          {root}<div class=\"fields sub\">{rootsel}<label>{then} <select name=\"then\">\
          <option value=\"user\">{user_word}</option><option value=\"read-only\">{ro_word}</option></select></label></div>\
          {ask}{user}{ro}<p class=\"hint\" data-limits{lim_hidden}>{lim}</p></fieldset>\
-         {opts}<div><button class=\"primary\">{create}</button></div></form></details>",
+         {opts}{code}<div><button class=\"primary\">{create}</button></div></form></details>",
+        code = code_field(),
         new_space = t("+ New space"),
         name = t("Name"),
         rules = t(NAME_RULES),
@@ -2025,7 +2030,8 @@ fn spaces_page(c: &Ctx, flash: &Flash) -> Reply {
     Reply::Html(200, page(c, t("Spaces"), &b, flash))
 }
 
-fn space_page(c: &Ctx, name: &str, flash: &Flash) -> Reply {
+/// A space's page; `archived`: its archived chats are listed too.
+fn space_page(c: &Ctx, name: &str, archived: bool, flash: &Flash) -> Reply {
     let o = match overview_or_error(c, name, flash) {
         Ok(o) => o,
         Err(r) => return r,
@@ -2164,6 +2170,34 @@ fn space_page(c: &Ctx, name: &str, flash: &Flash) -> Reply {
         }
     }
 
+    // A Claude that lost its sign-in keeps its file, and starts over and
+    // over: its terminal is what says so.
+    if can_manage
+        && s.agents.iter().any(|a| a.agent == crate::config::CLAUDE && a.state == "running")
+        && get::<String>(
+            c,
+            Op::SpaceScreen {
+                name: s.name.clone(),
+                agent: Some(crate::config::CLAUDE.into()),
+            },
+        )
+        .is_ok_and(|screen| ops::says_signed_out(&screen))
+    {
+        b.push_str(&format!(
+            "<section class=\"card attention\" id=\"login\"><h2>{}</h2><p>{}</p>{}</section>",
+            t("Claude was signed out"),
+            t("Its terminal says it is not signed in, so it cannot start. Sign it in again: open the link on any \
+               device, then paste the code it shows."),
+            button(
+                c,
+                &format!("/space/{n}/login"),
+                t("Start sign-in"),
+                "primary",
+                &format!("<input type=\"hidden\" name=\"agent\" value=\"{}\">", crate::config::CLAUDE),
+            )
+        ));
+    }
+
     if claude {
         b.push_str(&chats_card(c, s));
     }
@@ -2171,7 +2205,7 @@ fn space_page(c: &Ctx, name: &str, flash: &Flash) -> Reply {
         b.push_str("<div id=\"chats\"></div>");
     }
     for a in &s.bridged {
-        b.push_str(&codex_chats_card(c, s, a));
+        b.push_str(&codex_chats_card(c, s, a, archived));
     }
     if (claude || codex) && can_use {
         b.push_str(&import_card(c, s));
@@ -2228,9 +2262,21 @@ fn space_page(c: &Ctx, name: &str, flash: &Flash) -> Reply {
         };
         b.push_str(&format!(
             "<section class=\"card\"><h2>{title}</h2><p class=\"hint\">{} {where_chats}</p>\
-             <pre class=\"screen\" data-src=\"/space/{n}/screen{q}\">…</pre>{}</section>",
+             <pre class=\"screen\" data-src=\"/space/{n}/screen{q}\">…</pre>{}{}</section>",
             t("What its terminal shows, refreshed every few seconds."),
-            if can_use && !is_codex {
+            // Signing in again is always at hand: an agent can lose its
+            // sign-in without the hub seeing it.
+            if can_manage && a.state != "needs login" {
+                button(c, &format!("/space/{n}/login"), t("Sign in again"), "link", &format!(
+                    "<input type=\"hidden\" name=\"agent\" value=\"{}\">",
+                    esc(&a.agent)
+                ))
+            } else {
+                String::new()
+            },
+            if can_use && !is_codex && !c.chat {
+                unlock_form(c, &format!("/space/{n}/codex-unlock"), &crate::config::agent_title(&a.agent))
+            } else if can_use && !is_codex {
                 format!(
                     "<form method=\"post\" action=\"/space/{n}/send\" class=\"send typing\">{}{hidden}<input name=\"text\" \
                      placeholder=\"{}\" autocomplete=\"off\"><button>{}</button></form>\
@@ -4054,7 +4100,7 @@ fn space_post(c: &Ctx, name: &str, action: &str, form: &HashMap<String, String>)
                     t("Sign in"),
                     &format!(
                         "<section class=\"card narrow\"><h1>{}</h1><ol class=\"steps\">\
-                         <li><a class=\"btn primary\" href=\"{}\" target=\"_blank\" rel=\"noopener noreferrer\">{}</a></li>\
+                         <li><a class=\"btn primary\" href=\"{}\" target=\"_blank\" rel=\"noopener noreferrer\">{}</a> {}</li>\
                          <li>{}</li>\
                          <li><form method=\"post\" action=\"/space/{}/login-finish\" class=\"stack\">{}{agent_field}\
                          <button class=\"primary\">{}</button></form></li></ol>\
@@ -4062,6 +4108,7 @@ fn space_post(c: &Ctx, name: &str, action: &str, form: &HashMap<String, String>)
                         tr!("Sign in {space}", space = name),
                         esc(&url),
                         t("Open the sign-in page"),
+                        login_host_note(&url),
                         tr!(
                             "Sign in, then enter this code there: <code class=\"big-code\">{code}</code>",
                             code = code
@@ -4082,13 +4129,14 @@ fn space_post(c: &Ctx, name: &str, action: &str, form: &HashMap<String, String>)
                     t("Sign in"),
                     &format!(
                         "<section class=\"card narrow\"><h1>{}</h1><ol class=\"steps\">\
-                         <li><a class=\"btn primary\" href=\"{}\" target=\"_blank\" rel=\"noopener noreferrer\">{}</a></li>\
+                         <li><a class=\"btn primary\" href=\"{}\" target=\"_blank\" rel=\"noopener noreferrer\">{}</a> {}</li>\
                          <li>{}</li><li><form method=\"post\" \
                          action=\"/space/{}/login-finish\" class=\"stack\">{}{agent_field}<label>{} <input name=\"code\" required \
                          autocomplete=\"off\"></label><button class=\"primary\">{}</button></form></li></ol>{}</section>",
                         tr!("Sign in {space}", space = name),
                         esc(&url),
                         t("Open the sign-in page"),
+                        login_host_note(&url),
                         t("Sign in, then copy the code it shows."),
                         url_encode(name),
                         csrf(c),
@@ -6673,6 +6721,7 @@ fn chats_page(c: &Ctx, flash: &Flash) -> Reply {
             Op::CodexChats {
                 name: s.name.clone(),
                 agent: Some(agent.to_string()),
+                archived: false,
             },
         ) {
             Ok(v) => rows.extend(v.into_iter().map(|ch| {
@@ -6811,6 +6860,22 @@ fn chats_page(c: &Ctx, flash: &Flash) -> Reply {
 // asks to be allowed, answered with buttons.
 
 /// The unlock form for typing into chats from this browser, sent to `to`.
+/// Where a sign-in link leads, beside its button. The link is read off
+/// the space's own terminal, so one that leads elsewhere than a provider
+/// the hub knows says so.
+fn login_host_note(url: &str) -> String {
+    let host = ops::url_host(url);
+    if ops::login_host_known(host) {
+        format!("<code>{}</code>", esc(host))
+    } else {
+        format!(
+            "<code>{}</code> <span class=\"t-bad\">{}</span>",
+            esc(host),
+            t("This is not a sign-in address the hub knows. Open it only if you expect it.")
+        )
+    }
+}
+
 fn unlock_form(c: &Ctx, to: &str, agent: &str) -> String {
     format!(
         "<form method=\"post\" action=\"{}\" class=\"card stack chat-unlock\">{}\
@@ -6843,7 +6908,70 @@ fn chat_state_label(state: &str) -> &'static str {
     }
 }
 
-fn codex_chats_card(c: &Ctx, s: &SpaceView, agent: &str) -> String {
+/// The archived chats of a space's agent, each with a way back into the
+/// list, under a box that shows or hides them.
+fn archived_chats(c: &Ctx, s: &SpaceView, agent: &str, shown: bool) -> String {
+    let n = url_encode(&s.name);
+    let a = url_encode(agent);
+    let toggle = format!(
+        "<form method=\"get\" action=\"/space/{n}#{a}-chats\" class=\"archived-toggle\" data-auto>\
+         <label><input type=\"checkbox\" name=\"archived\" value=\"1\"{}> {}</label>\
+         <noscript><button class=\"link\">{}</button></noscript></form>",
+        if shown { " checked" } else { "" },
+        t("Show archived chats"),
+        t("Apply"),
+    );
+    if !shown {
+        return toggle;
+    }
+    let can_manage = s.level.unwrap_or(crate::state::Level::Owner) >= crate::state::Level::Manage;
+    let now = crate::state::now();
+    let rows = match get::<Vec<crate::codex::Chat>>(
+        c,
+        Op::CodexChats {
+            name: s.name.clone(),
+            agent: Some(agent.into()),
+            archived: true,
+        },
+    ) {
+        Err(e) => format!("<p class=\"t-bad\">{}</p>", esc(&e)),
+        Ok(v) if v.is_empty() => format!("<p class=\"hint\">{}</p>", t("No archived chats.")),
+        Ok(v) => {
+            let rows: String = v
+                .iter()
+                .map(|ch| {
+                    let back = if can_manage {
+                        button(
+                            c,
+                            &format!("/space/{n}/{a}/{}/unarchive", url_encode(&ch.id)),
+                            t("Bring back"),
+                            "",
+                            "",
+                        )
+                    } else {
+                        String::new()
+                    };
+                    format!(
+                        "<li class=\"chat\"><div class=\"chat-main\"><span class=\"chat-title\">{}</span>\
+                         <span class=\"item-meta\">{} · <code>{}</code></span></div>\
+                         <div class=\"chat-actions\">{back}</div></li>",
+                        esc(if ch.title.is_empty() { t("(no message yet)") } else { ch.title.as_str() }),
+                        ago(now.saturating_sub(ch.updated)),
+                        esc(crate::codex::short_id(&ch.id)),
+                    )
+                })
+                .collect();
+            format!("<ul class=\"chats\">{rows}</ul>")
+        }
+    };
+    format!(
+        "{toggle}<h3>{}</h3><p class=\"hint\">{}</p>{rows}",
+        t("Archived chats"),
+        t("Bring a chat back to open it and go on with it."),
+    )
+}
+
+fn codex_chats_card(c: &Ctx, s: &SpaceView, agent: &str, archived: bool) -> String {
     let n = url_encode(&s.name);
     let lvl = s.level.unwrap_or(crate::state::Level::Owner);
     let can_use = lvl >= crate::state::Level::Use;
@@ -6855,6 +6983,7 @@ fn codex_chats_card(c: &Ctx, s: &SpaceView, agent: &str) -> String {
             Op::CodexChats {
                 name: s.name.clone(),
                 agent: Some(agent.into()),
+                archived: false,
             },
         )
     } else {
@@ -6938,9 +7067,15 @@ fn codex_chats_card(c: &Ctx, s: &SpaceView, agent: &str) -> String {
     } else {
         (String::new(), start)
     };
+    // Archived chats are the agent's to list: only while it runs.
+    let old = if running && list.is_ok() {
+        archived_chats(c, s, agent, archived)
+    } else {
+        String::new()
+    };
     format!(
         "<section class=\"card\" id=\"{}-chats\"><div class=\"page-head\"><h2>{}</h2>{button}</div>\
-         <p class=\"hint\">{}</p>{start}{rows}</section>",
+         <p class=\"hint\">{}</p>{start}{rows}{old}</section>",
         esc(agent),
         if s.agents.len() > 1 {
             tr!("{agent} chats", agent = who)
@@ -7999,6 +8134,24 @@ fn codex_post(
             t("archived"),
             &format!("/space/{n}#{agent}-chats"),
         ),
+        // Back in the list, the chat opens; one that did not come back
+        // is still among the archived.
+        "unarchive" => {
+            let r = get(
+                c,
+                Op::CodexUnarchive {
+                    name: name.into(),
+                    agent: Some(agent.into()),
+                    id: id.into(),
+                },
+            );
+            let to = if r.is_ok() {
+                here.clone()
+            } else {
+                format!("/space/{n}?archived=1#{agent}-chats")
+            };
+            answer(r, t("brought back"), &to)
+        }
         "delete" => answer(
             get(
                 c,

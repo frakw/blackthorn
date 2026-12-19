@@ -723,7 +723,10 @@ fn codex_chat(at: At, chat: &str) -> Result<String> {
         return Ok(chat.to_string());
     }
     let chat = chat.trim();
-    let ids: Vec<String> = crate::codex::chats(at)?.into_iter().map(|c| c.id).collect();
+    let ids: Vec<String> = crate::codex::chats(at, false)?
+        .into_iter()
+        .map(|c| c.id)
+        .collect();
     if ids.iter().any(|id| id == chat) {
         return Ok(chat.to_string());
     }
@@ -824,9 +827,11 @@ pub fn chat_export(
     Ok(())
 }
 
-pub fn codex_chats(at: At) -> Result<()> {
-    let chats = crate::codex::chats(at)?;
-    if chats.is_empty() {
+pub fn codex_chats(at: At, archived: bool) -> Result<()> {
+    let chats = crate::codex::chats(at, archived)?;
+    if chats.is_empty() && archived {
+        println!("no archived chats in {}", at.space);
+    } else if chats.is_empty() {
         println!(
             "no chats in {0} yet: thorn {1} new {0} MESSAGE",
             at.space,
@@ -1243,5 +1248,24 @@ pub fn codex_archive(at: At, chat: &str) -> Result<()> {
     let id = codex_chat(at, chat)?;
     crate::codex::archive(at, &id)?;
     println!("archived chat {}", crate::codex::short_id(&id));
+    Ok(())
+}
+
+/// thorn codex unarchive: the chat by its whole id, or the start of it
+/// among the archived ones.
+pub fn codex_unarchive(at: At, chat: &str) -> Result<()> {
+    let chat = chat.trim();
+    let found: Vec<String> = crate::codex::chats(at, true)?
+        .into_iter()
+        .map(|c| c.id)
+        .filter(|id| !chat.is_empty() && id.starts_with(chat))
+        .collect();
+    let id = match found.as_slice() {
+        [one] => one.clone(),
+        [] => anyhow::bail!("no archived chat in {} starts with {chat}", at.space),
+        _ => anyhow::bail!("more than one archived chat starts with {chat}: give more of its id"),
+    };
+    crate::codex::unarchive(at, &id)?;
+    println!("brought back chat {}", crate::codex::short_id(&id));
     Ok(())
 }

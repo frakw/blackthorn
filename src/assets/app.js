@@ -53,6 +53,11 @@ function btLogin() {
     });
   });
 
+  // A box that changes what the page shows: its form goes as it is ticked.
+  document.querySelectorAll("form[data-auto]").forEach(function (f) {
+    f.addEventListener("change", function () { f.submit(); });
+  });
+
   // Copy buttons. The clipboard API needs HTTPS; plain HTTP falls back to
   // selecting the text and the older copy command.
   // Rename pop-ups (<details class="pop">): focus the name, and close with

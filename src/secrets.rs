@@ -630,6 +630,16 @@ impl Scanner {
     }
 }
 
+/// A text with every secret's value masked, for what leaves the hub.
+pub fn mask_text(text: &str) -> String {
+    match ctx::read_only() {
+        Ok((_, state)) if state.spaces.values().any(|s| !s.secrets.is_empty()) => {
+            Scanner::load(&state, crate::state::now()).mask(text)
+        }
+        _ => text.to_string(),
+    }
+}
+
 /// Masks the secrets in what the API is about to send.
 pub fn mask_reply(v: &mut serde_json::Value) {
     let Ok((_, state)) = ctx::read_only() else {

@@ -643,7 +643,10 @@ const SLOW: Duration = Duration::from_secs(80);
 fn handle(b: &Bridge, req: &Value) -> Result<Value> {
     let op = req["op"].as_str().unwrap_or("");
     match op {
-        "list" => Ok(serde_json::to_value(list(b)?)?),
+        "list" => Ok(serde_json::to_value(list(
+            b,
+            req["archived"].as_bool().unwrap_or(false),
+        )?)?),
         "feed" => Ok(serde_json::to_value(feed(b, req)?)?),
         "models" => Ok(serde_json::to_value(models(b)?)?),
         "version" => Ok(json!({"version": env!("CARGO_PKG_VERSION")})),
@@ -749,6 +752,12 @@ fn handle(b: &Bridge, req: &Value) -> Result<Value> {
             let mut st = b.state.lock().expect("lock");
             st.loaded.remove(&id);
             st.threads.remove(&id);
+            Ok(json!({}))
+        }
+        "unarchive" => {
+            let id = thread_id(req)?;
+            b.call("thread/unarchive", json!({"threadId": id}), QUICK)?;
+            b.state.lock().expect("lock").version += 1;
             Ok(json!({}))
         }
         _ => bail!("unknown request {op:?}"),
@@ -898,10 +907,10 @@ fn title(name: Option<&str>, preview: &str) -> String {
     }
 }
 
-fn list(b: &Bridge) -> Result<Vec<Chat>> {
+fn list(b: &Bridge, archived: bool) -> Result<Vec<Chat>> {
     let r = b.call(
         "thread/list",
-        json!({"sortKey": "updated_at", "limit": 100}),
+        json!({"sortKey": "updated_at", "limit": 100, "archived": archived}),
         QUICK,
     )?;
     let st = b.state.lock().expect("lock");
