@@ -4752,8 +4752,14 @@ mod tests {
         ));
         assert!(!says_signed_out("blackthorn: starting space a"));
         assert_eq!(url_host("https://claude.com/cai/oauth"), "claude.com");
-        assert_eq!(url_host("https://auth.openai.com:443/x?y"), "auth.openai.com");
-        assert_eq!(url_host("https://claude.ai@evil.example/oauth"), "evil.example");
+        assert_eq!(
+            url_host("https://auth.openai.com:443/x?y"),
+            "auth.openai.com"
+        );
+        assert_eq!(
+            url_host("https://claude.ai@evil.example/oauth"),
+            "evil.example"
+        );
         assert!(login_host_known("accounts.google.com"));
         assert!(login_host_known("Claude.ai"));
         assert!(!login_host_known("evil.example"));

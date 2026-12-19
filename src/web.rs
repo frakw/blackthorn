@@ -2173,7 +2173,9 @@ fn space_page(c: &Ctx, name: &str, archived: bool, flash: &Flash) -> Reply {
     // A Claude that lost its sign-in keeps its file, and starts over and
     // over: its terminal is what says so.
     if can_manage
-        && s.agents.iter().any(|a| a.agent == crate::config::CLAUDE && a.state == "running")
+        && s.agents
+            .iter()
+            .any(|a| a.agent == crate::config::CLAUDE && a.state == "running")
         && get::<String>(
             c,
             Op::SpaceScreen {
