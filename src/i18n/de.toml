@@ -870,3 +870,4 @@
 "Claude was signed out" = "Claude wurde abgemeldet"
 "Its terminal says it is not signed in, so it cannot start. Sign it in again: open the link on any device, then paste the code it shows." = "Sein Terminal meldet, dass es nicht angemeldet ist, daher startet es nicht. Melde es erneut an: Öffne den Link auf einem beliebigen Gerät und füge den angezeigten Code ein."
 "Sign in again" = "Erneut anmelden"
+"{n} steps" = "{n} Schritte"

@@ -124,12 +124,19 @@ await until("shows the chat, at its newest message", async () =>
 ok("Markdown: tables, code, bold", (await page.locator(".msg.assistant table").count()) === 30 && (await page.locator(".msg.assistant strong").count()) === 30);
 ok("HTML in an answer is shown, not run", (await page.locator(".msg [onclick]").count()) === 0);
 ok("a picture elsewhere is a link", (await page.locator('.msg.assistant img').count()) === 0 && (await page.locator('a[href="https://example.com/x.png"]').count()) === 30);
-ok("a failed command says so", (await page.locator(".badge.bad").first().innerText()).includes("1"));
+ok("what the agent did between two answers is one line, closed", (await page.locator("details.steps").count()) === 30 && (await page.locator("details[open]").count()) === 0
+  && (await page.locator("details.steps > summary").first().innerText()).includes("3 steps"));
+ok("which says that one of them failed", (await page.locator("details.steps > summary .badge.bad").count()) === 15);
+await page.locator("details.steps > summary").first().click();
+ok("opened, it shows them all", (await page.locator("details.steps[open] .steps-list > details.tool").count()) === 3
+  && await page.locator("details.steps[open] .steps-list > details.tool").first().isVisible());
+ok("a failed command says so", (await page.locator(".steps-list .badge.bad").first().textContent()).includes("1"));
+await page.locator("details.steps > summary").first().click();
 ok("who wrote a message", (await page.locator(".by").first().innerText()) === "alex");
 ok("two things under one id both show", (await page.getByText("note one").count()) === 1 && (await page.getByText("error two").count()) === 1);
 ok("the page itself does not scroll", await page.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight));
 
-await page.locator("details.tool summary").last().click();
+await page.locator("details.steps > summary").last().click();
 await say("first");
 await until("a message is sent", async () => (await last("user")).includes("first"));
 await page.evaluate(() => {

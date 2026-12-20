@@ -41,6 +41,26 @@ const post = (action, fields) => {
     });
 };
 
+// What the agent did between two things said (commands, tools, thinking,
+// notes), as one part that opens and closes as a whole; one alone stays as
+// it is.
+function fold(steps) {
+  if (steps.length === 1) {
+    const [{ it, id }] = steps;
+    return it.kind === "reasoning"
+      ? { type: "reasoning", text: it.text }
+      : { type: "tool-call", toolCallId: id, toolName: it.kind, args: {}, artifact: it, result: "" };
+  }
+  return {
+    type: "tool-call",
+    toolCallId: `steps-${steps[0].id}`,
+    toolName: "steps",
+    args: {},
+    artifact: { kind: "steps", steps },
+    result: "",
+  };
+}
+
 // The hub's list of things said and done, as messages: all the agent does
 // between two messages of a person's is one message of several parts.
 function toMessages(feed) {
@@ -54,9 +74,15 @@ function toMessages(feed) {
     return x;
   };
   let cur = null;
+  let steps = [];
+  const close = () => {
+    if (steps.length) cur.content.push(fold(steps));
+    steps = [];
+  };
   feed.items.forEach((it, i) => {
     const id = once(it.id || `${it.kind}-${i}`);
     if (it.kind === "user") {
+      close();
       cur = null;
       out.push({
         role: "user",
@@ -67,11 +93,15 @@ function toMessages(feed) {
       return;
     }
     if (!cur) out.push((cur = { role: "assistant", id: `a-${id}`, content: [] }));
-    if (it.kind === "agent") cur.content.push({ type: "text", text: it.text });
-    else if (it.kind === "plan") cur.content.push({ type: "text", text: `*${t("Plan")}*\n\n${it.text}` });
-    else if (it.kind === "reasoning") cur.content.push({ type: "reasoning", text: it.text });
-    else cur.content.push({ type: "tool-call", toolCallId: id, toolName: it.kind, args: {}, artifact: it, result: "" });
+    // What is said stays in sight, and so does an error.
+    if (it.kind === "agent" || it.kind === "plan" || it.kind === "error") {
+      close();
+      if (it.kind === "agent") cur.content.push({ type: "text", text: it.text });
+      else if (it.kind === "plan") cur.content.push({ type: "text", text: `*${t("Plan")}*\n\n${it.text}` });
+      else cur.content.push(fold([{ it, id }]));
+    } else steps.push({ it, id });
   });
+  close();
   if (cur) {
     const busy = feed.state === "working" || feed.state === "waiting";
     cur.status = busy ? { type: "running" } : { type: "complete", reason: "stop" };
@@ -104,9 +134,37 @@ function badge({ kind, status, exit }) {
 const diffClass = (l) =>
   l.startsWith("+++") || l.startsWith("---") ? "head" : l[0] === "+" ? "add" : l[0] === "-" ? "del" : "";
 
+const stepNames = () => ({ command: "$", files: t("Edit"), tool: t("Tool"), search: t("Search") });
+const firstLine = (text) => (text || "").split("\n")[0];
+
+// Several steps under one line, closed until asked for: how many, the
+// latest of them, and whether one runs or failed.
+const Steps = ({ steps }) => {
+  const { it: latest } = steps[steps.length - 1];
+  const name = latest.kind === "reasoning" ? t("Thinking") : stepNames()[latest.kind];
+  const said = steps.some(({ it }) => it.status === "inProgress")
+    ? ["ok", t("running")]
+    : steps.some(({ it }) => it.status === "failed" || (it.kind === "command" && it.exit))
+      ? ["bad", t("failed")]
+      : null;
+  return (
+    <details className="tool steps">
+      <summary>
+        <span className="tool-name">{t("{n} steps", { n: steps.length })}</span>
+        {" "}{name && `${name} `}{latest.kind !== "reasoning" && <code>{firstLine(latest.text)}</code>}
+        {said && <> <span className={`badge ${said[0]}`}>{said[1]}</span></>}
+      </summary>
+      <div className="steps-list">
+        {steps.map(({ it, id }) => (it.kind === "reasoning" ? <Thinking key={id} text={it.text} /> : <Done key={id} artifact={it} />))}
+      </div>
+    </details>
+  );
+};
+
 // A command, changed files, a tool; or a note, an error.
 const Done = ({ artifact: it }) => {
-  const names = { command: "$", files: t("Edit"), tool: t("Tool"), search: t("Search") };
+  if (it.kind === "steps") return <Steps steps={it.steps} />;
+  const names = stepNames();
   const name = names[it.kind];
   if (!name) return <div className={it.kind === "error" ? "msg note t-bad" : "msg note"}>{it.text}</div>;
   const lines = it.text.split("\n");

@@ -870,3 +870,4 @@
 "Claude was signed out" = "Claude 已被登出"
 "Its terminal says it is not signed in, so it cannot start. Sign it in again: open the link on any device, then paste the code it shows." = "它的終端機顯示尚未登入，所以無法啟動。請重新登入：在任何裝置開啟連結，再貼上它顯示的代碼。"
 "Sign in again" = "重新登入"
+"{n} steps" = "{n} 個步驟"

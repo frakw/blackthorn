@@ -870,3 +870,4 @@
 "Claude was signed out" = "Claude가 로그아웃되었습니다"
 "Its terminal says it is not signed in, so it cannot start. Sign it in again: open the link on any device, then paste the code it shows." = "터미널에 로그인되어 있지 않다고 나와 시작할 수 없습니다. 다시 로그인하세요. 아무 기기에서 링크를 열고 표시된 코드를 붙여 넣습니다."
 "Sign in again" = "다시 로그인"
+"{n} steps" = "{n}단계"

@@ -870,3 +870,4 @@
 "Claude was signed out" = "Se cerró la sesión de Claude"
 "Its terminal says it is not signed in, so it cannot start. Sign it in again: open the link on any device, then paste the code it shows." = "Su terminal dice que no ha iniciado sesión, así que no puede arrancar. Vuelve a iniciarla: abre el enlace en cualquier dispositivo y pega el código que muestre."
 "Sign in again" = "Iniciar sesión de nuevo"
+"{n} steps" = "{n} pasos"
