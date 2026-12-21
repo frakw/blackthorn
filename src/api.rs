@@ -58,6 +58,10 @@ pub enum Op {
         user: String,
         password: String,
         code: String,
+        /// Unlock this browser for typing into chats too, with the same
+        /// code (which works once).
+        #[serde(default)]
+        chat: bool,
     },
     Logout,
     Whoami,
@@ -1114,9 +1118,10 @@ fn dispatch(req: Request, server: &Mutex<Server>) -> Out {
             user,
             password,
             code,
+            chat,
         } => {
             return (
-                login(server, user, password, code, &req, now),
+                login(server, user, password, code, *chat, &req, now),
                 Some(user.clone()),
             )
         }
@@ -1391,12 +1396,41 @@ fn login(
     user: &str,
     password: &str,
     code: &str,
+    chat: bool,
     req: &Request,
     now: u64,
 ) -> Result<serde_json::Value> {
     check_password_and_code(server, user, password, code, req.client, now)?;
     let mut s = server.lock().expect("lock");
-    Ok(new_session(&mut s, user, now, req, "password"))
+    let mut v = new_session(&mut s, user, now, req, "password");
+    // Asked at the login: one code for both, as a code works once.
+    if chat {
+        let (token, _) = new_unlock(&mut s, user, now, req);
+        v["chat"] = serde_json::json!(token);
+    }
+    Ok(v)
+}
+
+/// A chat unlock for this browser: its token and how long it lasts.
+fn new_unlock(s: &mut Server, user: &str, now: u64, req: &Request) -> (String, u64) {
+    let token = webauth::random_token();
+    s.unlocks.insert(
+        token_key(&token),
+        Session {
+            id: webauth::hex(&webauth::random_bytes::<8>()),
+            user: user.to_string(),
+            csrf: String::new(),
+            created: now,
+            last_seen: now,
+            how: "chat".into(),
+            agent: agent_of(req.agent.as_deref()),
+            ip: req.client,
+            login_ip: req.client,
+        },
+    );
+    let life = s.lifetime(now);
+    s.save(now, true);
+    (token, life)
 }
 
 /// Password and a code, counting failures per account and address.
@@ -1436,8 +1470,11 @@ fn check_password_and_code(
     }
     let ok = check_login(user, password, code, now);
     let mut s = server.lock().expect("lock");
-    if ok.is_err() {
-        // The same answer whatever was wrong.
+    if let Err(e) = ok {
+        // The same answer whatever was wrong, but a clock that is off.
+        if let Some(said) = e.downcast_ref::<CodeSaid>() {
+            bail!(said.to_string());
+        }
         bail!("wrong account, password or code");
     }
     for k in keys {
@@ -1749,6 +1786,15 @@ fn check_login(user: &str, password: &str, code: &str, now: u64) -> Result<()> {
         users.save(path)?;
         return Ok(());
     }
+    // Told only after the password was right, and only for a code that is
+    // right at another time: someone who has both is no stranger.
+    if let Some(secs) = webauth::totp_skew(&u.totp_secret, code, now) {
+        eprintln!("api: {user} gave a code {secs} s off the hub's clock");
+        return Err(CodeSaid(webauth::skew_message(secs)).into());
+    }
+    if webauth::totp_used(&u.totp_secret, code, now, u.last_step) {
+        return Err(CodeSaid(webauth::CODE_USED.into()).into());
+    }
     let code = code.trim().to_ascii_lowercase();
     if let Some(i) = u
         .recovery
@@ -1775,9 +1821,29 @@ fn check_code(user: &str, code: &str, now: u64) -> Result<()> {
             u.last_step = step;
             users.save(path)
         }
-        None => bail!("this needs a fresh code from your authenticator app"),
+        None => match webauth::totp_skew(&u.totp_secret, code, now) {
+            Some(secs) => bail!(webauth::skew_message(secs)),
+            None if webauth::totp_used(&u.totp_secret, code, now, u.last_step) => {
+                bail!(webauth::CODE_USED)
+            }
+            None => bail!("this needs a fresh code from your authenticator app"),
+        },
     }
 }
+
+/// What is wrong with a code that is right but cannot be taken: used
+/// already, or right for another time than the hub's. Said as it is, as
+/// only someone with the password and the authenticator gets this far.
+#[derive(Debug)]
+struct CodeSaid(String);
+
+impl std::fmt::Display for CodeSaid {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for CodeSaid {}
 
 fn run_op(
     req: Request,
@@ -2081,26 +2147,13 @@ fn run_op(
             end_other_sessions(server, user, req.token.as_deref(), req.chat.as_deref());
             json(())
         }
-        Op::ChatUnlock { password, code } => {
-            check_password_and_code(server, user, &password, &code, req.client, now)?;
-            let token = webauth::random_token();
+        Op::ChatUnlock {
+            ref password,
+            ref code,
+        } => {
+            check_password_and_code(server, user, password, code, req.client, now)?;
             let mut s = server.lock().expect("lock");
-            s.unlocks.insert(
-                token_key(&token),
-                Session {
-                    id: webauth::hex(&webauth::random_bytes::<8>()),
-                    user: user.to_string(),
-                    csrf: String::new(),
-                    created: now,
-                    last_seen: now,
-                    how: "chat".into(),
-                    agent: agent_of(req.agent.as_deref()),
-                    ip: req.client,
-                    login_ip: req.client,
-                },
-            );
-            let life = s.lifetime(now);
-            s.save(now, true);
+            let (token, life) = new_unlock(&mut s, user, now, &req);
             json(serde_json::json!({ "token": token, "max_age": life }))
         }
         Op::Whoami => {
@@ -2499,6 +2552,9 @@ fn run_op(
                 bail!("start again: the new authenticator was not confirmed within 10 minutes");
             };
             let Some(step) = webauth::verify_totp(&secret, &code, now, 0) else {
+                if let Some(secs) = webauth::totp_skew(&secret, &code, now) {
+                    bail!(webauth::skew_message(secs));
+                }
                 bail!("that code does not match the new authenticator; check the phone's clock and try again");
             };
             let codes = webauth::new_recovery_codes();
@@ -2594,6 +2650,7 @@ pub fn all_op_names() -> Vec<String> {
             user: s(),
             password: s(),
             code: s(),
+            chat: false,
         },
         Op::Logout,
         Op::Whoami,

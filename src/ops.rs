@@ -39,6 +39,10 @@ pub struct HubView {
     pub denied_inbound: Vec<IpAddr>,
     pub web_listen: Vec<String>,
     pub memory_available_mb: Option<u64>,
+    /// Whether the hub's own clock is kept right by NTP (None: not known).
+    /// Codes from an authenticator app depend on it.
+    #[serde(default)]
+    pub clock_synced: Option<bool>,
     /// The networks the hub is on, for the map.
     #[serde(default)]
     pub net: NetView,
@@ -275,6 +279,7 @@ pub fn overview(with_version: bool) -> Result<Overview> {
         denied_inbound: crate::apply::denied_inbound(&cfg, &state),
         web_listen: cfg.web.listen.iter().map(|a| a.to_string()).collect(),
         memory_available_mb: memory_available_mb(),
+        clock_synced: clock_synced(),
         net: net_view(),
     };
     let reaches = crate::reach::load();
@@ -772,6 +777,18 @@ pub fn claude_install() -> Result<()> {
          install -o root -g root -m 755 \"$src\" '{bin}.new'; mv -Tf '{bin}.new' '{bin}'"
     );
     run_installer(CLAUDE_UNIT, "blackthorn: install Claude Code", &script)
+}
+
+/// Whether systemd says the clock is synchronised (timedatectl).
+pub fn clock_synced() -> Option<bool> {
+    match sys::output("timedatectl", &["show", "-p", "NTPSynchronized", "--value"])
+        .ok()?
+        .trim()
+    {
+        "yes" => Some(true),
+        "no" => Some(false),
+        _ => None,
+    }
 }
 
 fn memory_available_mb() -> Option<u64> {

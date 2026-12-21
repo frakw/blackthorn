@@ -871,3 +871,5 @@
 "Its terminal says it is not signed in, so it cannot start. Sign it in again: open the link on any device, then paste the code it shows." = "터미널에 로그인되어 있지 않다고 나와 시작할 수 없습니다. 다시 로그인하세요. 아무 기기에서 링크를 열고 표시된 코드를 붙여 넣습니다."
 "Sign in again" = "다시 로그인"
 "{n} steps" = "{n}단계"
+"its clock is not kept in time (NTP): authenticator codes may be refused. See timedatectl; turn it on with timedatectl set-ntp true" = "시계가 시간 동기화(NTP)되지 않아 인증 앱 코드가 거부될 수 있습니다. timedatectl을 확인하고 timedatectl set-ntp true로 켜세요"
+"Also type into chats from this browser (a code works once, so this saves a second one)" = "이 브라우저에서 채팅 입력도 허용（코드는 한 번만 쓸 수 있어 두 번째 입력을 줄여 줍니다）"

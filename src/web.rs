@@ -1259,12 +1259,14 @@ fn login_page(err: Option<&str>, next: &str) -> Reply {
          <label>{} <input name=\"user\" autocomplete=\"username\" required autofocus></label>\
          <label>{} <input name=\"password\" type=\"password\" autocomplete=\"current-password\" required></label>\
          <label>{} <input name=\"code\" inputmode=\"numeric\" autocomplete=\"one-time-code\" required class=\"code\"></label>\
+         <label class=\"check\"><input type=\"checkbox\" name=\"chat\" value=\"1\"> {}</label>\
          <button class=\"primary\">{}</button>\
          <p class=\"hint\">{}</p><p class=\"hint\">{}</p></form></section>",
         t("Log in"),
         t("Account"),
         t("Password"),
         t("Authenticator code"),
+        t("Also type into chats from this browser (a code works once, so this saves a second one)"),
         t("Log in"),
         t("Lost your phone? A recovery code works in place of the authenticator code."),
         t("No account yet? On the hub, run <code>sudo thorn web user add &lt;name&gt;</code>."),
@@ -1322,6 +1324,7 @@ fn login_post(form: &HashMap<String, String>, client: Option<IpAddr>) -> Reply {
             user: f(form, "user").into(),
             password: f(form, "password").into(),
             code: f(form, "code").into(),
+            chat: f(form, "chat") == "1",
         },
     ));
     login_reply(r, f(form, "next"))
@@ -1332,12 +1335,19 @@ fn login_reply(r: Result<Response>, next: &str) -> Reply {
         Ok(r) if r.ok => {
             let token = r.data["token"].as_str().unwrap_or("").to_string();
             let age = r.data["max_age"].as_u64().unwrap_or(24 * 3600);
-            Reply::Redirect(
-                next_page(next),
-                Some(format!(
-                    "{COOKIE}={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={age}"
-                )),
-            )
+            let mut cookies =
+                format!("{COOKIE}={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={age}");
+            // Unlocked for chats at the same time (several cookies are
+            // separated by a newline).
+            if let Some(chat) = r.data["chat"]
+                .as_str()
+                .filter(|c| c.len() == 64 && c.chars().all(|c| c.is_ascii_hexdigit()))
+            {
+                cookies.push_str(&format!(
+                    "\n{CHAT_COOKIE}={chat}; HttpOnly; SameSite=Strict; Path=/; Max-Age={age}"
+                ));
+            }
+            Reply::Redirect(next_page(next), Some(cookies))
         }
         Ok(r) => Reply::Redirect(
             login_url(next, Some(r.error.as_deref().unwrap_or(t("failed")))),
@@ -1401,6 +1411,15 @@ fn health(o: &Overview) -> String {
                 esc(p)
             ));
         }
+    }
+    if hub.clock_synced == Some(false) {
+        bad.push(
+            t(
+                "its clock is not kept in time (NTP): authenticator codes may be refused. \
+             See timedatectl; turn it on with timedatectl set-ntp true",
+            )
+            .to_string(),
+        );
     }
     if hub.memory_available_mb.is_some_and(|m| m <= 300) {
         bad.push(tr!(

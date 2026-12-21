@@ -226,6 +226,9 @@ struct Seen {
     /// How full the hub's disk was last said to be (see `disk_level`).
     #[serde(default)]
     disk: String,
+    /// The hub's own clock was said to be out of sync.
+    #[serde(default)]
+    hub_clock: bool,
 }
 
 /// How full a disk is, from the share of it still free: "" (fine), "low"
@@ -372,6 +375,20 @@ pub fn tick(state: &State, lifted: &[String], root_ended: &[(String, String)]) {
         }
     }
     seen.clocks.retain(|n| state.hosts.contains_key(n));
+    match ops::clock_synced() {
+        Some(false) if !seen.hub_clock => {
+            seen.hub_clock = true;
+            msgs.push((
+                "the hub's clock is not kept in time".into(),
+                "NTP is not synchronising it, so authenticator codes may be refused as it drifts. \
+                 On the hub: timedatectl; turn it on with timedatectl set-ntp true."
+                    .into(),
+                "alarm_clock",
+            ));
+        }
+        Some(false) => {}
+        _ => seen.hub_clock = false,
+    }
     if let Some((free, total, pct)) = hub_disk() {
         if let Some((title, body)) = disk_message(&mut seen.disk, free, total, pct) {
             msgs.push((title, body, "floppy_disk"));

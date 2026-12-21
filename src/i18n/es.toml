@@ -871,3 +871,5 @@
 "Its terminal says it is not signed in, so it cannot start. Sign it in again: open the link on any device, then paste the code it shows." = "Su terminal dice que no ha iniciado sesión, así que no puede arrancar. Vuelve a iniciarla: abre el enlace en cualquier dispositivo y pega el código que muestre."
 "Sign in again" = "Iniciar sesión de nuevo"
 "{n} steps" = "{n} pasos"
+"its clock is not kept in time (NTP): authenticator codes may be refused. See timedatectl; turn it on with timedatectl set-ntp true" = "Su reloj no se sincroniza (NTP): los códigos del autenticador pueden rechazarse. Mira timedatectl; actívalo con timedatectl set-ntp true"
+"Also type into chats from this browser (a code works once, so this saves a second one)" = "Escribir también en los chats desde este navegador (un código sirve una sola vez; así te ahorras otro)"

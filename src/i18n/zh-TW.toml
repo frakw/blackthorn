@@ -871,3 +871,5 @@
 "Its terminal says it is not signed in, so it cannot start. Sign it in again: open the link on any device, then paste the code it shows." = "它的終端機顯示尚未登入，所以無法啟動。請重新登入：在任何裝置開啟連結，再貼上它顯示的代碼。"
 "Sign in again" = "重新登入"
 "{n} steps" = "{n} 個步驟"
+"its clock is not kept in time (NTP): authenticator codes may be refused. See timedatectl; turn it on with timedatectl set-ntp true" = "它的時鐘沒有在校時（NTP），驗證器的代碼可能會被拒絕。請看 timedatectl；用 timedatectl set-ntp true 開啟校時"
+"Also type into chats from this browser (a code works once, so this saves a second one)" = "同時允許這個瀏覽器在聊天中輸入（每個碼只能用一次，勾選可省去再輸入一次）"

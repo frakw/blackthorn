@@ -1092,6 +1092,7 @@ mod tests {
                 denied_inbound: vec![],
                 web_listen: vec!["100.64.0.10:7180".into()],
                 memory_available_mb: None,
+                clock_synced: None,
                 net: NetView {
                     control: Some("headscale.example.com".into()),
                     lan: Some("192.168.10.0/24".into()),

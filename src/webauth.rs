@@ -216,6 +216,43 @@ pub fn verify_totp(secret_b32: &str, code: &str, now: u64, last_step: u64) -> Op
         .find(|&step| step > last_step && hotp(&secret, step) == want)
 }
 
+/// A code that is right, for a time further off than `verify_totp`
+/// takes: how far, in seconds (negative: the code is older than the hub's
+/// clock), up to ten minutes either way. Such a code is still refused; it
+/// tells that a clock is off, the hub's or the authenticator's.
+pub fn totp_skew(secret_b32: &str, code: &str, now: u64) -> Option<i64> {
+    let code = code.trim().replace(' ', "");
+    if code.len() != 6 || !code.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let want: u32 = code.parse().ok()?;
+    let secret = base32_decode(secret_b32).ok()?;
+    let cur = i64::try_from(now / STEP).ok()?;
+    (2..=20i64)
+        .flat_map(|d| [-d, d])
+        .find(|d| u64::try_from(cur + d).is_ok_and(|s| hotp(&secret, s) == want))
+        .map(|d| d * STEP as i64)
+}
+
+/// The code is right for now but was used already (a code works once).
+pub fn totp_used(secret_b32: &str, code: &str, now: u64, last_step: u64) -> bool {
+    last_step > 0 && verify_totp(secret_b32, code, now, 0).is_some_and(|step| step <= last_step)
+}
+
+/// What to say of a code used already.
+pub const CODE_USED: &str = "that code was used already, a moment ago: a code works once. \
+     Wait for the next one your authenticator shows";
+
+/// What to say of a code right for another time.
+pub fn skew_message(secs: i64) -> String {
+    format!(
+        "that code is right, but for about {} seconds {} by the hub's clock: the hub's clock and your \
+         authenticator's differ by that much. Check the hub's time (timedatectl) and the phone's",
+        secs.unsigned_abs(),
+        if secs < 0 { "ago" } else { "from now" }
+    )
+}
+
 pub fn new_secret() -> String {
     base32_encode(&random_bytes::<20>())
 }
@@ -453,6 +490,19 @@ mod tests {
             "too old"
         );
         assert!(verify_totp(&secret, "28708", 59, 0).is_none());
+        // A hub 45 s ahead: the code of the step before last is refused,
+        // and said to be a clock's doing.
+        let code = totp_now(&secret, 1_000_000).unwrap();
+        let ahead = 1_000_000 - 1_000_000 % STEP + 2 * STEP;
+        assert!(verify_totp(&secret, &code, ahead, 0).is_none());
+        assert_eq!(totp_skew(&secret, &code, ahead), Some(-60));
+        assert_eq!(totp_skew(&secret, &code, 1_000_000), None);
+        assert_eq!(totp_skew(&secret, "000000x", ahead), None);
+        assert!(skew_message(-60).contains("60 seconds ago"));
+        // Used, then given again (to unlock chats right after logging in).
+        assert!(totp_used(&secret, "287082", 59, step));
+        assert!(!totp_used(&secret, "287082", 59, 0));
+        assert!(!totp_used(&secret, "123456", 59, step));
         assert!(verify_totp(&secret, "abcdef", 59, 0).is_none());
     }
 
