@@ -1064,6 +1064,7 @@ mod tests {
                 dir: n.into(),
                 unattended: false,
                 sign_in: crate::agents::SignIn::ClaudeLink,
+                takes_key: false,
                 remote: Some(crate::agents::Remote::Claude),
                 acp: false,
                 auto_allow: String::new(),

@@ -125,9 +125,20 @@ pub(super) fn space_post(
                 agent: agent.clone(),
             },
         ) {
+            // In a terminal the hub shows: its own page.
+            Ok(ops::LoginStarted { shown: true, .. }) => Reply::Redirect(
+                format!(
+                    "{here}/login{}",
+                    agent
+                        .as_deref()
+                        .map_or(String::new(), |a| format!("?agent={}", url_encode(a)))
+                ),
+                None,
+            ),
             Ok(ops::LoginStarted {
                 url,
                 code: Some(code),
+                ..
             }) => Reply::Html(
                 200,
                 page(
@@ -157,7 +168,9 @@ pub(super) fn space_post(
                     &Flash::default(),
                 ),
             ),
-            Ok(ops::LoginStarted { url, code: None }) => Reply::Html(
+            Ok(ops::LoginStarted {
+                url, code: None, ..
+            }) => Reply::Html(
                 200,
                 page(
                     c,
@@ -194,6 +207,29 @@ pub(super) fn space_post(
                 },
             );
             back(&here, r.map(|_| t("signed in; it is starting").into()))
+        }
+        "login-send" => {
+            let text = opt(form, "text").or_else(|| form.get("text").cloned().filter(|t| !t.is_empty()));
+            let key = opt(form, "key");
+            let r = get::<serde_json::Value>(
+                c,
+                Op::LoginSend {
+                    name: name.into(),
+                    agent: agent.clone(),
+                    // A line is sent with its Enter; the Enter key alone
+                    // sends an empty one.
+                    enter: text.is_some(),
+                    text,
+                    key,
+                },
+            );
+            let page = format!(
+                "{here}/login{}",
+                agent
+                    .as_deref()
+                    .map_or(String::new(), |a| format!("?agent={}", url_encode(a)))
+            );
+            back(&page, r.map(|_| t("sent").into()))
         }
         "login-key" => {
             let r = get::<serde_json::Value>(

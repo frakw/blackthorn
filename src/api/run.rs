@@ -432,6 +432,23 @@ pub(super) fn run_op(
             json(())
         }
         Op::LoginStart { name, agent } => json(ops::login_start(&name, agent.as_deref())?),
+        Op::LoginScreen { name, agent } => json(ops::login_screen(&name, agent.as_deref())?),
+        Op::LoginSend {
+            name,
+            agent,
+            text,
+            key,
+            enter,
+        } => {
+            ops::login_send(
+                &name,
+                agent.as_deref(),
+                text.as_deref(),
+                key.as_deref(),
+                enter,
+            )?;
+            json(())
+        }
         Op::LoginFinish { name, agent, code } => {
             json(ops::login_finish(&name, agent.as_deref(), &code)?)
         }
@@ -443,6 +460,8 @@ pub(super) fn run_op(
             json(ops::login_api_key(&name, agent.as_deref(), &key)?)
         }
         Op::CodexShow => json(ops::codex_view()?),
+        Op::ProgramShow { agent } => json(ops::program_view(ops::installer_of(&agent)?)?),
+        Op::ProgramInstall { agent, .. } => json(ops::program_install(ops::installer_of(&agent)?)?),
         Op::ClaudeShow => json(ops::claude_view()?),
         Op::AntigravityShow => json(ops::antigravity_view()?),
         Op::CaShow => json(crate::ca::status()?),

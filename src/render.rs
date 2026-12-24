@@ -743,6 +743,8 @@ mod tests {
                 args: vec!["--no-auto-commits".into()],
                 instructions: "AGENTS.md".into(),
                 acp: false,
+                login: Vec::new(),
+                key_env: None,
             },
         );
         let l = launch("x", s, &aider, &cfg);

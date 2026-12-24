@@ -39,13 +39,14 @@ pub fn new(o: NewSpace) -> Result<()> {
         println!("note: {n}");
     }
     let several = s.agents.len() > 1;
+    let (cfg, _) = ctx::read_only()?;
     for r in &s.agents {
         let flag = if several {
             format!(" --agent {}", r.agent)
         } else {
             String::new()
         };
-        if ops::logged_in(r) {
+        if ops::logged_in(&cfg, r) {
             println!(
                 "{} is running; open it with: sudo thorn attach {name}{flag}",
                 r.agent
@@ -104,18 +105,84 @@ fn sign_in(r: &crate::state::Run) -> SignIn {
         .unwrap_or_default()
 }
 
+/// What `runuser` is told so that a sign-in run at root's terminal gets a
+/// terminal of its own: a program running as a space's user could push
+/// keys into the one it is given (TIOCSTI), for root's shell to read once
+/// it has ended. Nothing when this is no terminal (a key or a code piped
+/// in).
+fn own_terminal() -> &'static [&'static str] {
+    use std::io::IsTerminal as _;
+    if std::io::stdin().is_terminal() {
+        &["--pty"]
+    } else {
+        &[]
+    }
+}
+
+/// An agent signed in with a command of its own (OpenCode, Grok, an ACP
+/// agent of config.toml): that command at this terminal, as the space's
+/// user; or an API key read from standard input, where it takes one.
+fn shown_login(
+    name: &str,
+    s: &crate::state::Run,
+    cfg: &crate::config::Config,
+    spec: &crate::agents::AgentSpec,
+    api_key: bool,
+) -> Result<()> {
+    if api_key {
+        if !spec.takes_key() {
+            bail!(
+                "{} takes no API key from the hub: sudo thorn login {name} --agent {}",
+                spec.title,
+                s.agent
+            );
+        }
+        let key = crate::seal::read_password("API key (not shown): ")?;
+        ops::login_api_key(name, Some(&s.agent), &key)?;
+        println!("signed in; {} of space {name} is starting", spec.title);
+        return Ok(());
+    }
+    let c = ops::login_command(cfg, s)?;
+    println!(
+        "Signing in {} of space {name} with its own sign-in ({} {}). Answer what it asks.\n",
+        spec.title,
+        c.bin.display(),
+        c.args.join(" ")
+    );
+    let status = Command::new("runuser")
+        .args(["-u", &s.user()])
+        .args(own_terminal())
+        .args(["--", "env"])
+        .args(c.env.iter().map(|(k, v)| format!("{k}={v}")))
+        .arg(format!("HOME={}", s.home().display()))
+        .arg(&c.bin)
+        .args(&c.args)
+        .current_dir(s.workdir())
+        .status()
+        .with_context(|| format!("running {}", c.bin.display()))?;
+    if !status.success() {
+        bail!("sign-in did not complete");
+    }
+    ops::start_after_login(name, &s.agent)?;
+    println!("\n{} of space {name} is running", spec.title);
+    Ok(())
+}
+
 pub fn login(name: &str, agent: Option<&str>, api_key: bool) -> Result<()> {
     sys::require_root()?;
     let (cfg, state) = ctx::read_only()?;
     let sp = state.space(name)?.clone();
-    // An API key is Codex's or Antigravity's.
+    // An API key is for the agent that takes one.
     let keyed = sp
         .agents
         .iter()
-        .find(|r| sign_in(r).api_key())
+        .find(|r| cfg.spec(&r.agent).is_some_and(|a| a.takes_key()))
         .map(|r| r.agent.as_str());
     let agent = agent.or(if api_key { keyed } else { None });
     let s = sp.pick(agent)?.clone();
+    if let Some(spec) = cfg.spec(&s.agent).filter(|a| a.sign_in == SignIn::Shown) {
+        return shown_login(name, &s, &cfg, &spec, api_key);
+    }
     if sign_in(&s) == SignIn::DeviceCode {
         return codex_login(name, &s, &cfg, api_key);
     }
@@ -123,7 +190,7 @@ pub fn login(name: &str, agent: Option<&str>, api_key: bool) -> Result<()> {
         return antigravity_login(name, api_key);
     }
     if api_key {
-        bail!("only Codex and Antigravity sign in with an API key");
+        bail!("{} does not sign in with an API key", s.agent);
     }
     if !sign_in(&s).by_hub() {
         bail!(
@@ -136,7 +203,9 @@ pub fn login(name: &str, agent: Option<&str>, api_key: bool) -> Result<()> {
     let home = s.home();
     println!("Signing in Claude of space {name}. Open the link it prints on any device, then paste the code here.\n");
     let status = Command::new("runuser")
-        .args(["-u", &user, "--", "env"])
+        .args(["-u", &user])
+        .args(own_terminal())
+        .args(["--", "env"])
         .arg(format!("HOME={}", home.display()))
         .arg("DISABLE_AUTOUPDATER=1")
         .arg(&cfg.claude_bin)
@@ -175,7 +244,9 @@ fn codex_login(
         "Signing in Codex of space {name}: open the page it prints on any device and enter the code.\n"
     );
     let status = Command::new("runuser")
-        .args(["-u", &user, "--", "env"])
+        .args(["-u", &user])
+        .args(own_terminal())
+        .args(["--", "env"])
         .arg(format!("HOME={}", home.display()))
         .arg(&cfg.codex_bin)
         .args(["login", "--device-auth"])

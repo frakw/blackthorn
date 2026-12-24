@@ -124,6 +124,17 @@ pub fn all_op_names() -> Vec<String> {
             name: s(),
             agent: None,
         },
+        Op::LoginScreen {
+            name: s(),
+            agent: None,
+        },
+        Op::LoginSend {
+            name: s(),
+            agent: None,
+            text: None,
+            key: None,
+            enter: false,
+        },
         Op::AgentAdd {
             name: s(),
             agent: s(),
@@ -308,6 +319,11 @@ pub fn all_op_names() -> Vec<String> {
         },
         Op::CodexShow,
         Op::CodexInstall { code: s() },
+        Op::ProgramShow { agent: s() },
+        Op::ProgramInstall {
+            agent: s(),
+            code: s(),
+        },
         Op::ClaudeShow,
         Op::ClaudeInstall { code: s() },
         Op::AntigravityShow,
@@ -473,6 +489,8 @@ pub fn all_op_names() -> Vec<String> {
             | Op::LoginStart { .. }
             | Op::LoginFinish { .. }
             | Op::LoginCancel { .. }
+            | Op::LoginScreen { .. }
+            | Op::LoginSend { .. }
             | Op::AgentAdd { .. }
             | Op::AgentRm { .. }
             | Op::SpaceConnect { .. }
@@ -504,6 +522,8 @@ pub fn all_op_names() -> Vec<String> {
             | Op::LoginApiKey { .. }
             | Op::CodexShow
             | Op::CodexInstall { .. }
+            | Op::ProgramShow { .. }
+            | Op::ProgramInstall { .. }
             | Op::ClaudeShow
             | Op::ClaudeInstall { .. }
             | Op::AntigravityShow

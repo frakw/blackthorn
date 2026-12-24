@@ -163,6 +163,9 @@ pub struct AgentView {
     /// (see agents::AgentSpec).
     #[serde(default)]
     pub sign_in: SignIn,
+    /// An API key signs it in (as well).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub takes_key: bool,
     #[serde(default)]
     pub remote: Option<crate::agents::Remote>,
 }
@@ -337,10 +340,12 @@ pub fn overview(with_version: bool) -> Result<Overview> {
                         dir: r.dir.clone(),
                         unattended: unattended(&r.args)
                             || (r.agent == CLAUDE && unattended(&cfg.claude_args))
+                            || spec.as_ref().is_some_and(|a| a.free_hand)
                             || r.auto_allow == crate::state::AutoAllow::All,
                         acp: cfg.acp(&r.agent),
                         auto_allow: r.auto_allow.word().to_string(),
                         sign_in: spec.as_ref().map(|a| a.sign_in).unwrap_or_default(),
+                        takes_key: spec.as_ref().is_some_and(|a| a.takes_key()),
                         remote: spec.as_ref().and_then(|a| a.remote),
                     }
                 })

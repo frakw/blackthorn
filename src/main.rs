@@ -127,14 +127,16 @@ enum Cmd {
         #[arg(long)]
         root: Option<String>,
     },
-    /// Sign a space's Claude or Codex in, then start it. Codex: a device
-    /// code (a page and a code to enter there), or --api-key.
+    /// Sign a space's agent in, then start it. Codex: a device code (a
+    /// page and a code to enter there). OpenCode, Grok and other ACP
+    /// agents: their own sign-in command, at this terminal. Or --api-key.
     Login {
         name: String,
         /// Which agent, in a space of several.
         #[arg(long)]
         agent: Option<String>,
-        /// Codex: read an OpenAI API key from standard input instead.
+        /// Read an API key from standard input instead (Codex,
+        /// Antigravity, Grok, and ACP agents with `key_env`).
         #[arg(long)]
         api_key: bool,
     },
@@ -405,6 +407,10 @@ enum Cmd {
     LoadKeys { key: String },
     #[command(name = "_tick", hide = true)]
     Tick,
+    /// For an installer: what the ACP registry (on standard input) says
+    /// of an agent for a platform: its version, address and SHA-256.
+    #[command(name = "_registry", hide = true)]
+    Registry { agent: String, platform: String },
     /// Run by an update when the installer has ended: goes back to the
     /// version before if the hub does not answer.
     #[command(name = "_updated", hide = true)]
@@ -1857,6 +1863,14 @@ fn run(cli: Cli) -> Result<()> {
         Cmd::LoadKeys { key } => init_cmd::load_keys(&key),
         Cmd::Tick => init_cmd::tick(),
         Cmd::Updated { failed, from } => config_cmd::updated(failed, &from),
+        Cmd::Registry { agent, platform } => {
+            use std::io::Read as _;
+            let mut text = String::new();
+            std::io::stdin().take(8 << 20).read_to_string(&mut text)?;
+            let (version, url, sum) = ops::registry_entry(&text, &agent, &platform)?;
+            println!("{version} {url} {sum}");
+            Ok(())
+        }
         Cmd::Certs => init_cmd::certs_tick(),
         Cmd::Api => api::serve(),
         Cmd::WebServe => web::serve(),
@@ -1925,6 +1939,8 @@ mod tests {
             ("login_start", &["login"]),
             ("login_finish", &["login"]),
             ("login_cancel", &["login"]),
+            ("login_screen", &["login"]),
+            ("login_send", &["login"]),
             ("space_connect", &["connect"]),
             ("space_disconnect", &["disconnect"]),
             ("host_scan", &["host", "add"]),
@@ -1992,6 +2008,8 @@ mod tests {
             ("antigravity_remote_set", &["antigravity", "remote"]),
             ("antigravity_name", &["antigravity", "remote"]),
             ("codex_show", &["codex", "status"]),
+            ("program_show", &["agent", "status"]),
+            ("program_install", &["agent", "install"]),
             ("codex_install", &["codex", "install"]),
             ("codex_chats", &["codex", "chats"]),
             ("codex_feed", &["codex", "show"]),

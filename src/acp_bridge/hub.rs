@@ -319,7 +319,7 @@ pub(super) fn open_new(b: &Bridge, wait: Duration) -> Result<String> {
                     e.message
                 );
             }
-            authenticate(b);
+            authenticate(b, &methods_in(&b.dir));
             b.call("session/new", params, wait)?
         }
         Err(e) => bail!("{}: {}", b.who, e.message),

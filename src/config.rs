@@ -162,6 +162,16 @@ pub struct Agent {
     /// (with `args`, e.g. ["--acp"]): its chats are on the hub's web page.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub acp: bool,
+    /// An ACP agent: the arguments of its sign-in command, after `bin`
+    /// (e.g. ["auth", "login"]). The hub runs it in a terminal it shows
+    /// on the space's page. Without it, the hub uses the sign-in the
+    /// agent itself offers over ACP, if it is one done in a terminal.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub login: Vec<String>,
+    /// An ACP agent: the environment variable an API key reaches it in
+    /// (e.g. "XAI_API_KEY"), for signing a space in with a key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key_env: Option<String>,
 }
 
 fn default_instructions() -> String {
@@ -293,7 +303,15 @@ mod tests {
         assert_eq!(c.instructions_file("claude"), "CLAUDE.md");
         assert_eq!(
             c.agent_names(),
-            vec!["claude", "codex", "antigravity", "aider", "goose"]
+            vec![
+                "claude",
+                "codex",
+                "antigravity",
+                "opencode",
+                "grok",
+                "aider",
+                "goose"
+            ]
         );
         assert!(c.bridged("codex") && c.bridged("antigravity") && c.bridged("goose"));
         assert!(!c.bridged("aider") && !c.bridged("claude"));

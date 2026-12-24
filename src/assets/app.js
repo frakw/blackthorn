@@ -640,6 +640,25 @@ function btLogin() {
           var atBottom = screen.scrollHeight - screen.scrollTop - screen.clientHeight < 30;
           screen.textContent = t.replace(/\s+$/, "");
           if (atBottom) screen.scrollTop = screen.scrollHeight;
+          // A sign-in's terminal: the link it shows gets a button, and
+          // once it says it has signed in the page finishes by itself.
+          var link = screen.getAttribute("data-link") && document.querySelector(screen.getAttribute("data-link"));
+          if (link && link.hidden) {
+            var m = t.match(/https:\/\/[^\s"'<>]{8,2000}/);
+            if (m) {
+              var url = m[0].replace(/[.,:;)\]]+$/, "");
+              link.querySelector("a").href = url;
+              var host = link.querySelector("code");
+              try { if (host) host.textContent = new URL(url).host; } catch (e) {}
+              link.hidden = false;
+            }
+          }
+          var until = screen.getAttribute("data-until");
+          if (until && !screen.btDone && t.split("\n").some(function (l) { return l.trim() === until; })) {
+            screen.btDone = true;
+            var done = document.getElementById(screen.getAttribute("data-then"));
+            if (done) done.submit();
+          }
         })
         .catch(function () {});
     };

@@ -620,6 +620,20 @@ fn route(
                 Err(e) => Reply::Text(format!("({e})")),
             }
         }
+        // A sign-in in a terminal the hub shows.
+        ("GET", ["space", _, "login"]) => sign_in_page(&c, &name, query, &flash),
+        ("GET", ["space", _, "login", "screen"]) => {
+            match get::<ops::LoginShown>(
+                &c,
+                Op::LoginScreen {
+                    name: name.clone(),
+                    agent: query.get("agent").cloned(),
+                },
+            ) {
+                Ok(s) => Reply::Text(s.screen),
+                Err(e) => Reply::Text(format!("({e})")),
+            }
+        }
         ("POST", ["space", _, action]) => space_post(&c, &name, action, form),
         // A chat, whichever agent's: /space/NAME/AGENT/chat/ID.
         ("GET", ["space", _, agent, "chat", id]) if chat_agent_ok(agent) => {
@@ -773,6 +787,22 @@ fn route(
                 },
             )
             .map(|_| t("installing Antigravity; this takes a minute or two").into()),
+        ),
+        ("POST", ["program", agent, "install"]) => back(
+            &format!("/settings#{}", url_encode(agent)),
+            get::<serde_json::Value>(
+                &c,
+                Op::ProgramInstall {
+                    agent: agent.to_string(),
+                    code: f(form, "code").into(),
+                },
+            )
+            .map(|_| {
+                tr!(
+                    "installing {program}; this takes a minute or two",
+                    program = crate::agents::built_in(agent).map_or(agent.to_string(), |a| a.product)
+                )
+            }),
         ),
         ("POST", ["codex", "install"]) => back(
             "/settings#codex",
@@ -1270,6 +1300,7 @@ fn page_of(method: &str, path: &str, query: &HashMap<String, String>) -> String 
             return format!("/space/{n}/{agent}/{id}")
         }
         ["space", n, "screen"] => return format!("/space/{n}"),
+        ["space", n, "login", "screen"] => return format!("/space/{n}/login"),
         _ => {}
     }
     if method == "POST" {

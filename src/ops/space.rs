@@ -138,17 +138,17 @@ pub fn rename_in_shares(old: &str, new: &str) -> Result<()> {
     ctx.commit()
 }
 
-pub fn logged_in(r: &Run) -> bool {
+pub fn logged_in(cfg: &Config, r: &Run) -> bool {
     // An API key the hub's bridge gives it (Antigravity: a Gemini API
     // key, in place of a Google account).
-    if let Some(var) = crate::agents::built_in(&r.agent).and_then(|a| a.key_env) {
+    if let Some(var) = cfg.spec(&r.agent).and_then(|a| a.key_env) {
         if std::fs::read_to_string(r.home().join(acp_bridge::STORE).join(acp_bridge::ENV_FILE))
             .is_ok_and(|t| t.contains(&format!("{var}=")))
         {
             return true;
         }
     }
-    match credentials_file(r) {
+    match credentials_file(cfg, r) {
         Some(f) => f.exists(),
         None => true,
     }
@@ -158,8 +158,8 @@ pub fn logged_in(r: &Run) -> bool {
 /// (Claude Code, Codex; for Antigravity with a Google account, a mark the
 /// hub's sign-in leaves once `agy acp --login` succeeds, as Antigravity
 /// keeps its own in the system keyring or where it likes).
-pub(super) fn credentials_file(r: &Run) -> Option<PathBuf> {
-    let file = crate::agents::built_in(&r.agent)?.credentials?;
+pub(super) fn credentials_file(cfg: &Config, r: &Run) -> Option<PathBuf> {
+    let file = cfg.spec(&r.agent)?.credentials?;
     Some(r.home().join(file))
 }
 
@@ -405,7 +405,7 @@ pub fn space_new(o: NewSpace) -> Result<NewDone> {
     let start: Vec<String> = space
         .agents
         .iter()
-        .map(|r| (r.key.clone(), logged_in(r)))
+        .map(|r| (r.key.clone(), logged_in(&ctx.cfg, r)))
         .filter(|(_, ok)| *ok)
         .map(|(k, _)| k)
         .collect();
@@ -620,7 +620,7 @@ pub fn agent_add(name: &str, agent: &str) -> Result<String> {
     }
     let key = fresh_key(&ctx.state);
     let r = make_run(agent, &key, &s.rc_name)?;
-    let start = logged_in(&r);
+    let start = logged_in(&ctx.cfg, &r);
     ctx.state
         .spaces
         .get_mut(name)
@@ -859,7 +859,7 @@ impl Action {
 /// each of their agents or only `agent`. Returns one line per agent.
 pub fn space_control(action: Action, names: &[String], agent: Option<&str>) -> Result<Vec<String>> {
     sys::require_root()?;
-    let (_, state) = ctx::read_only()?;
+    let (cfg, state) = ctx::read_only()?;
     let targets: Vec<(String, Space)> = if names.is_empty() {
         state
             .spaces
@@ -884,7 +884,7 @@ pub fn space_control(action: Action, names: &[String], agent: Option<&str>) -> R
             } else {
                 name.clone()
             };
-            if action != Action::Stop && !logged_in(r) {
+            if action != Action::Stop && !logged_in(&cfg, r) {
                 out.push(format!(
                     "{label}: not signed in yet (thorn login {name}{})",
                     if s.agents.len() > 1 {

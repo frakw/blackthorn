@@ -1,9 +1,25 @@
 #!/bin/sh
-# Stands in for the Antigravity CLI (agy) in tests. `acp` speaks the Agent
-# Client Protocol (the Python below); `acp --login` signs in with Google in
-# the terminal: it prints a Google page and waits for the code. Signed in
-# means ~/.fake-agy-google (Google), or a Gemini API key in the environment
-# with settings.json naming the Gemini API.
+# Stands in for an agent that speaks the Agent Client Protocol in tests:
+# which one, by the name it is run under.
+#
+#   agy       the Antigravity CLI. `acp` speaks the protocol (the Python
+#             below); `acp --login` signs in with Google in the terminal: it
+#             prints a Google page and waits for the code. Signed in means
+#             ~/.fake-agy-google (Google), or a Gemini API key in the
+#             environment with settings.json naming the Gemini API.
+#   opencode  like OpenCode: `acp`; works without an account, but a message
+#             that starts with "paid" needs one; `auth login` asks for a
+#             provider, then a key. It lists and resumes chats, offers its
+#             sign-in as one done in a terminal, and its effort setting has
+#             no category.
+#   grok      like Grok Build: `agent stdio`; signed in means
+#             ~/.grok/auth.json or XAI_API_KEY; `login --device-auth` shows a
+#             page and a code, and waits for ~/.fake-grok-approved. It only
+#             loads chats, its effort is `reasoning_effort`, and it takes a
+#             setting's value in an object of its own.
+#   goose     an agent blackthorn knows nothing of: `acp`; it says itself,
+#             over the protocol, that it signs in in a terminal (`--login`
+#             after its arguments, with FAKE_LOGIN=1), which asks a token.
 ACP=$(cat <<'PY'
 # What a message says decides the turn:
 #   "run ..."   asks permission to run `ssh t1 uptime` ("run: CMD": CMD), then
@@ -16,6 +32,7 @@ ACP=$(cat <<'PY'
 import json, os, sys, threading, uuid
 
 HOME = os.environ["HOME"]
+KIND = os.environ.get("FAKE_KIND", "agy")
 STORE = os.path.join(HOME, ".fake-acp.json")
 ARGS = os.path.join(HOME, "fake-acp.args")
 
@@ -44,12 +61,18 @@ def options(sid):
     levels = ["low", "high"] if c["model"] == "fake-pro" else ["low"]
     if c["thought"] not in levels:
         c["thought"] = levels[0]
+    effort = {"id": "thought", "name": "Thinking", "category": "thought_level", "type": "select",
+              "currentValue": c["thought"], "options": [{"value": v, "name": v.title()} for v in levels]}
+    if KIND == "opencode":
+        effort["id"] = "effort"
+        del effort["category"]
+    elif KIND == "grok":
+        effort["id"] = "reasoning_effort"
     return [
         {"id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": c["model"],
          "options": [{"group": "g", "name": "Gemini", "options": [
              {"value": "fake-pro", "name": "Fake Pro"}, {"value": "fake-flash", "name": "Fake Flash"}]}]},
-        {"id": "thought", "name": "Thinking", "category": "thought_level", "type": "select",
-         "currentValue": c["thought"], "options": [{"value": v, "name": v.title()} for v in levels]}]
+        effort]
 
 
 def save():
@@ -79,6 +102,12 @@ def say(sid, text):
 
 
 def signed_in():
+    if KIND == "opencode":
+        return True
+    if KIND == "grok":
+        return os.path.exists(os.path.join(HOME, ".grok", "auth.json")) or len(os.environ.get("XAI_API_KEY", "")) > 20
+    if KIND == "goose":
+        return os.path.exists(os.path.join(HOME, ".fake-goose-auth"))
     try:
         with open(os.path.join(HOME, ".gemini", "antigravity-cli", "settings.json")) as f:
             provider = json.load(f).get("modelProvider")
@@ -181,13 +210,35 @@ def handle(m):
         return
     r = None
     if method == "initialize":
-        record("initialize fs=%s terminal=%s" % (
-            json.dumps(p.get("clientCapabilities", {}).get("fs")), p.get("clientCapabilities", {}).get("terminal")))
+        caps = p.get("clientCapabilities", {})
+        record("initialize fs=%s terminal=%s auth=%s" % (
+            json.dumps(caps.get("fs")), caps.get("terminal"), json.dumps(caps.get("auth"))))
+        shown = (caps.get("auth") or {}).get("terminal")
         r = {"protocolVersion": 1, "agentInfo": {"name": "fake-gemini", "title": "Fake Gemini", "version": "0.0.0"},
              "agentCapabilities": {"loadSession": True, "sessionCapabilities": {"close": {}},
                                    "promptCapabilities": {"image": True}},
              "authMethods": [{"id": "oauth-personal", "name": "Log in with Google"},
                              {"id": "gemini-api-key", "name": "Gemini API key"}]}
+        if KIND == "opencode":
+            r["agentInfo"] = {"name": "fake-opencode", "title": "Fake OpenCode", "version": "0.0.0"}
+            r["agentCapabilities"]["sessionCapabilities"] = {"list": {}, "resume": {}, "close": {}}
+            login = {"id": "opencode-login", "name": "Login with opencode"}
+            if shown:
+                login.update({"type": "terminal", "args": ["--login"]})
+            r["authMethods"] = [login]
+        elif KIND == "grok":
+            r["agentInfo"] = {"name": "fake-grok", "title": "Fake Grok", "version": "0.0.0"}
+            r["agentCapabilities"] = {"loadSession": True}
+            r["authMethods"] = []
+        elif KIND == "goose":
+            r["agentInfo"] = {"name": "fake-goose", "version": "0.0.0"}
+            r["authMethods"] = [{"id": "browser", "name": "Log in with a browser"}]
+            if shown:
+                r["authMethods"].append({"id": "login", "name": "Log in here", "type": "terminal",
+                                         "args": ["--login"], "env": {"FAKE_LOGIN": "1", "PATH": "/nowhere"}})
+    elif method == "authenticate":
+        record("authenticate %s" % p.get("methodId"))
+        r = {}
     elif method == "session/new":
         if not signed_in():
             out({"id": mid, "error": {"code": -32000, "message": "Authentication required."}})
@@ -195,7 +246,8 @@ def handle(m):
         sid = str(uuid.uuid4())
         sessions[sid] = []
         save()
-        record("session/new cwd=%s key=%s" % (p.get("cwd"), "yes" if os.environ.get("GEMINI_API_KEY") else "no"))
+        key = os.environ.get("GEMINI_API_KEY") or os.environ.get("XAI_API_KEY")
+        record("session/new cwd=%s key=%s" % (p.get("cwd"), "yes" if key else "no"))
         r = {"sessionId": sid, "configOptions": options(sid)}
     elif method == "session/load":
         sid = p.get("sessionId")
@@ -207,20 +259,40 @@ def handle(m):
             kind = "user_message_chunk" if role == "user" else "agent_message_chunk"
             note(sid, {"sessionUpdate": kind, "content": {"type": "text", "text": text}})
         r = {"configOptions": options(sid)}
+    elif method == "session/resume" and KIND == "opencode":
+        if p.get("sessionId") not in sessions:
+            out({"id": mid, "error": {"code": -32002, "message": "no such session"}})
+            return
+        record("session/resume")
+        r = {"configOptions": options(p.get("sessionId"))}
+    elif method == "session/list" and KIND == "opencode":
+        r = {"sessions": [{"sessionId": s, "cwd": p.get("cwd") or "/"} for s in sessions]}
     elif method == "session/set_config_option":
         sid = p.get("sessionId")
         key = p.get("configId")
+        value = p.get("value")
+        # Grok Build's guide has the value in an object of its own.
+        if KIND == "grok":
+            if not isinstance(value, dict):
+                out({"id": mid, "error": {"code": -32602, "message": "invalid params: value"}})
+                return
+            value = value.get("value")
         found = [o for o in options(sid) if o["id"] == key]
         values = [v["value"] for o in found for x in o["options"] for v in x.get("options", [x])]
-        if p.get("value") not in values:
+        if not isinstance(value, str) or value not in values:
             out({"id": mid, "error": {"code": -32602, "message": "no such value"}})
             return
-        config[sid][key] = p["value"]
-        record("session/set_config_option %s=%s" % (key, p["value"]))
+        config[sid]["model" if key == "model" else "thought"] = value
+        record("session/set_config_option %s=%s" % (key, value))
         r = {"configOptions": options(sid)}
     elif method == "session/prompt":
         if p.get("sessionId") not in sessions:
             out({"id": mid, "error": {"code": -32002, "message": "no such session"}})
+            return
+        text = " ".join(c.get("text", "") for c in p["prompt"] if c.get("type") == "text")
+        if KIND == "opencode" and text.startswith("paid") and not os.path.exists(os.path.join(HOME, ".fake-opencode-auth")):
+            record("session/prompt refused: no account")
+            out({"id": mid, "error": {"code": -32000, "message": "Authentication required: this model needs an account."}})
             return
         prompt(mid, p)
         return
@@ -241,9 +313,50 @@ for line in sys.stdin:
 PY
 )
 
-case "$1 $2" in
-  "--version "*) echo "0.0.0-fake"; exit 0 ;;
-  "acp --login")
+kind=$(basename "$0")
+case "$kind" in opencode|grok|goose) ;; *) kind=agy ;; esac
+export FAKE_KIND=$kind
+case "$kind:$1 $2" in
+  *":--version "*) echo "0.0.0-fake"; exit 0 ;;
+  "opencode:auth login")
+    echo "Add credential"
+    echo "  1. OpenCode Zen"
+    echo "  2. Another provider"
+    printf 'Select provider: '
+    read -r provider
+    case "$provider" in 1|2) ;; *) echo "No provider selected."; exit 1 ;; esac
+    printf 'Enter your API key: '
+    read -r key
+    [ ${#key} -ge 8 ] || { echo "That is not a key."; exit 1; }
+    echo "provider $provider" > "$HOME/.fake-opencode-auth"
+    echo "Login successful."
+    exit 0 ;;
+  "opencode:acp "*) exec python3 -c "$ACP" ;;
+  "grok:login --device-auth")
+    echo "To sign in, open this page and enter the code:"
+    echo ""
+    echo "  https://accounts.x.ai/device"
+    echo ""
+    echo "  Code: WXYZ-1234"
+    echo ""
+    echo "Waiting for approval..."
+    i=0
+    while [ $i -lt 120 ] && [ ! -f "$HOME/.fake-grok-approved" ]; do sleep 1; i=$((i + 1)); done
+    [ -f "$HOME/.fake-grok-approved" ] || { echo "Timed out."; exit 1; }
+    mkdir -p "$HOME/.grok" && echo '{}' > "$HOME/.grok/auth.json"
+    echo "Signed in."
+    exit 0 ;;
+  "grok:agent stdio") exec python3 -c "$ACP" ;;
+  "goose:acp --login")
+    [ "$FAKE_LOGIN" = 1 ] || { echo "this sign-in wants FAKE_LOGIN=1"; exit 3; }
+    printf 'Token: '
+    read -r token
+    [ -n "$token" ] || { echo "No token."; exit 1; }
+    echo "$token" > "$HOME/.fake-goose-auth"
+    echo "Logged in."
+    exit 0 ;;
+  "goose:acp "*) exec python3 -c "$ACP" ;;
+  "agy:acp --login")
     echo "Open this link in a browser to log in with Google:"
     echo ""
     echo "  https://accounts.google.com/o/oauth2/auth?access_type=offline&client_id=fake&scope=openid&state=fake"
@@ -256,13 +369,13 @@ case "$1 $2" in
     echo "fake-$code" > "$HOME/.fake-agy-google"
     echo "Logged in."
     exit 0 ;;
-  "acp "*) exec python3 -c "$ACP" ;;
-  "remote-control serve")
+  "agy:acp "*) exec python3 -c "$ACP" ;;
+  "agy:remote-control serve")
     # Remote Control for the Antigravity app: says where it runs, and under
     # which name, then stays.
     real=$(getent passwd "$(id -un)" | cut -d: -f6)
     echo "remote-control serve in $(pwd) home $HOME as $(grep -o '"cliRemoteControlHostname": *"[^"]*"' "$HOME/.gemini/config/config.json" | cut -d'"' -f4) rules $(test -f "$HOME/.gemini/GEMINI.md" && echo yes)" >> "$real/fake-acp.args"
     exec python3 -c 'import time; time.sleep(10**9)' fake-remote-control-serve ;;
 esac
-echo "fake agy: $*" >&2
+echo "fake $kind: $*" >&2
 exit 2

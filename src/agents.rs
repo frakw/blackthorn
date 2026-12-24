@@ -1,6 +1,6 @@
-//! Every agent blackthorn runs, in one table: Claude Code, Codex and
-//! Antigravity, which it knows by itself, and those of `[agents.X]` in
-//! config.toml. What the rest of the hub does for an agent it decides by
+//! Every agent blackthorn runs, in one table: Claude Code, Codex,
+//! Antigravity, OpenCode and Grok, which it knows by itself, and those of
+//! `[agents.X]` in config.toml. What the rest of the hub does for an agent it decides by
 //! what this table says of it (how it is driven, how it signs in, what
 //! reaches it from its maker's app), not by its name.
 
@@ -19,6 +19,16 @@ pub const CODEX_BIN: &str = "/usr/local/bin/codex";
 /// key.
 pub const ANTIGRAVITY: &str = "antigravity";
 pub const ANTIGRAVITY_BIN: &str = "/usr/local/bin/agy";
+/// OpenCode (`opencode acp`), built in since v0.39: behind the hub's ACP
+/// bridge, signed in with its own `opencode auth login`, in a terminal
+/// the hub shows.
+pub const OPENCODE: &str = "opencode";
+pub const OPENCODE_BIN: &str = "/usr/local/bin/opencode";
+/// xAI's Grok Build (`grok agent stdio`), built in since v0.39: behind the
+/// hub's ACP bridge, signed in with a device code (`grok login
+/// --device-auth`, in a terminal the hub shows) or an xAI API key.
+pub const GROK: &str = "grok";
+pub const GROK_BIN: &str = "/usr/local/bin/grok";
 
 /// How the hub talks to an agent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,6 +65,10 @@ pub enum SignIn {
     /// Antigravity's: a Google account (a link, its code pasted back); or
     /// a Gemini API key.
     GoogleLink,
+    /// A command of the agent's own, run in a terminal the hub shows:
+    /// what it prints is on the page, and what you answer is typed in.
+    /// It is signed in once the command ends well.
+    Shown,
 }
 
 impl SignIn {
@@ -63,7 +77,9 @@ impl SignIn {
         self != SignIn::Terminal
     }
 
-    /// An API key signs it in as well.
+    /// An API key signs it in as well. (One signed in in a terminal the
+    /// hub shows: if the table names the variable its key goes in, see
+    /// `AgentSpec::takes_key`.)
     pub fn api_key(self) -> bool {
         matches!(self, SignIn::DeviceCode | SignIn::GoogleLink)
     }
@@ -88,6 +104,8 @@ pub enum Installer {
     Claude,
     Codex,
     Antigravity,
+    OpenCode,
+    Grok,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -107,11 +125,19 @@ pub struct AgentSpec {
     /// The file it reads its instructions from, in its work folder.
     pub instructions: String,
     pub sign_in: SignIn,
+    /// `SignIn::Shown`: the arguments of its sign-in command, after its
+    /// program. None given: the way to sign in in a terminal that the
+    /// agent itself offers over ACP, if it offers one.
+    pub login: Vec<String>,
     /// The file under its home that is there once it is signed in.
     pub credentials: Option<String>,
     /// The variable an API key is given to it in (by the ACP bridge).
     pub key_env: Option<String>,
     pub remote: Option<Remote>,
+    /// As it comes it runs commands and changes files without asking
+    /// (OpenCode: its own settings can make it ask). The hub counts such
+    /// a space as one that skips permission prompts.
+    pub free_hand: bool,
     /// None: put in place by hand, where config.toml says.
     pub install: Option<Installer>,
     /// A folder under its home, and a file in it, for instructions that
@@ -133,13 +159,35 @@ pub fn built_in(id: &str) -> Option<AgentSpec> {
         args: Vec::new(),
         instructions: "AGENTS.md".into(),
         sign_in: SignIn::Terminal,
+        login: Vec::new(),
         credentials: None,
         key_env: None,
         remote: None,
+        free_hand: false,
         install: None,
         global_rules: None,
     };
     Some(match id {
+        // Nothing of its tells from outside whether it has an account
+        // with one of its providers: it starts as it is, and the bridge
+        // says when it asks for a sign-in.
+        OPENCODE => AgentSpec {
+            install: Some(Installer::OpenCode),
+            args: vec!["acp".into()],
+            sign_in: SignIn::Shown,
+            login: vec!["auth".into(), "login".into()],
+            free_hand: true,
+            ..own("OpenCode", "OpenCode", Drive::Acp, OPENCODE_BIN)
+        },
+        GROK => AgentSpec {
+            install: Some(Installer::Grok),
+            args: vec!["agent".into(), "stdio".into()],
+            sign_in: SignIn::Shown,
+            login: vec!["login".into(), "--device-auth".into()],
+            credentials: Some(".grok/auth.json".into()),
+            key_env: Some("XAI_API_KEY".into()),
+            ..own("Grok", "Grok Build", Drive::Acp, GROK_BIN)
+        },
         CLAUDE => AgentSpec {
             install: Some(Installer::Claude),
             instructions: "CLAUDE.md".into(),
@@ -182,7 +230,7 @@ pub fn built_in(id: &str) -> Option<AgentSpec> {
 }
 
 /// The built-in agents' ids, in the order they are listed.
-pub const BUILT_IN: [&str; 3] = [CLAUDE, CODEX, ANTIGRAVITY];
+pub const BUILT_IN: [&str; 5] = [CLAUDE, CODEX, ANTIGRAVITY, OPENCODE, GROK];
 
 /// How an agent is driven, for places that have no settings at hand: a
 /// built-in's own way; any other is behind the ACP bridge if that left
@@ -200,38 +248,81 @@ pub fn title(id: &str) -> String {
     built_in(id).map_or_else(|| id.to_string(), |s| s.title)
 }
 
+impl AgentSpec {
+    /// An API key signs it in (as well).
+    pub fn takes_key(&self) -> bool {
+        self.sign_in.api_key() || (self.sign_in == SignIn::Shown && self.key_env.is_some())
+    }
+}
+
+/// An agent of `[agents.X]` in config.toml.
+fn custom(id: &str, a: &crate::config::Agent) -> AgentSpec {
+    AgentSpec {
+        id: id.to_string(),
+        title: id.to_string(),
+        product: id.to_string(),
+        built_in: false,
+        drive: if a.acp { Drive::Acp } else { Drive::Command },
+        bin: a.bin.clone(),
+        args: a.args.clone(),
+        instructions: a.instructions.clone(),
+        // Behind the bridge its terminal is the bridge's: its sign-in gets
+        // one of its own, which the hub shows.
+        sign_in: if a.acp {
+            SignIn::Shown
+        } else {
+            SignIn::Terminal
+        },
+        login: a.login.clone(),
+        credentials: None,
+        key_env: a.key_env.clone().filter(|_| a.acp),
+        remote: None,
+        free_hand: false,
+        install: None,
+        global_rules: None,
+    }
+}
+
 impl Config {
     /// What blackthorn knows of an agent; None for one that is neither
     /// built in nor in config.toml (any more).
     pub fn spec(&self, id: &str) -> Option<AgentSpec> {
+        let own = self.agents.get(id);
         if let Some(mut s) = built_in(id) {
-            match s.drive {
-                Drive::ClaudeTmux => {
+            match id {
+                CLAUDE => {
                     s.bin = self.claude_bin.clone();
                     s.args = self.claude_args.clone();
                 }
-                Drive::CodexAppServer => s.bin = self.codex_bin.clone(),
-                _ => s.bin = self.antigravity_bin.clone(),
+                CODEX => s.bin = self.codex_bin.clone(),
+                ANTIGRAVITY => s.bin = self.antigravity_bin.clone(),
+                // The agents built in since v0.39 may have been set up
+                // under [agents] before: such a hub keeps its own.
+                _ => {
+                    if let Some(a) = own {
+                        return Some(if a.acp {
+                            AgentSpec {
+                                bin: a.bin.clone(),
+                                args: a.args.clone(),
+                                instructions: a.instructions.clone(),
+                                install: None,
+                                login: if a.login.is_empty() {
+                                    s.login
+                                } else {
+                                    a.login.clone()
+                                },
+                                key_env: a.key_env.clone().or(s.key_env),
+                                ..s
+                            }
+                        } else {
+                            custom(id, a)
+                        });
+                    }
+                }
             }
             return Some(s);
         }
-        let a = self.agents.get(id)?;
-        Some(AgentSpec {
-            id: id.to_string(),
-            title: id.to_string(),
-            product: id.to_string(),
-            built_in: false,
-            drive: if a.acp { Drive::Acp } else { Drive::Command },
-            bin: a.bin.clone(),
-            args: a.args.clone(),
-            instructions: a.instructions.clone(),
-            sign_in: SignIn::Terminal,
-            credentials: None,
-            key_env: None,
-            remote: None,
-            install: None,
-            global_rules: None,
-        })
+        Some(custom(id, own?))
     }
 
     pub fn agent_exists(&self, name: &str) -> bool {
@@ -288,7 +379,15 @@ mod tests {
         .unwrap();
         assert_eq!(
             c.agent_names(),
-            ["claude", "codex", "antigravity", "aider", "goose"]
+            [
+                "claude",
+                "codex",
+                "antigravity",
+                "opencode",
+                "grok",
+                "aider",
+                "goose"
+            ]
         );
         assert!(c.agent_names().iter().all(|n| c.spec(n).is_some()));
         let claude = c.spec(CLAUDE).unwrap();
@@ -312,7 +411,49 @@ mod tests {
         assert_eq!(aider.drive, Drive::Command);
         assert!(!aider.built_in && !aider.sign_in.by_hub() && aider.remote.is_none());
         assert_eq!(aider.instructions, "CONVENTIONS.md");
-        assert_eq!(c.spec("goose").unwrap().drive, Drive::Acp);
+        // An ACP agent of config.toml signs in in a terminal the hub
+        // shows, with its command if config.toml names one.
+        let goose = c.spec("goose").unwrap();
+        assert_eq!(goose.drive, Drive::Acp);
+        assert_eq!(goose.sign_in, SignIn::Shown);
+        assert!(goose.login.is_empty() && !goose.takes_key() && goose.install.is_none());
+        // The two built in since v0.39.
+        let opencode = c.spec(OPENCODE).unwrap();
+        assert_eq!(opencode.bin, PathBuf::from(OPENCODE_BIN));
+        assert_eq!(opencode.args, ["acp"]);
+        assert_eq!(opencode.login, ["auth", "login"]);
+        assert!(opencode.built_in && opencode.drive == Drive::Acp && !opencode.takes_key());
+        assert_eq!(opencode.install, Some(Installer::OpenCode));
+        assert!(opencode.credentials.is_none() && opencode.free_hand);
+        let grok = c.spec(GROK).unwrap();
+        assert_eq!(grok.args, ["agent", "stdio"]);
+        assert_eq!(grok.login, ["login", "--device-auth"]);
+        assert_eq!(grok.sign_in, SignIn::Shown);
+        assert!(grok.takes_key() && grok.sign_in.by_hub() && !grok.free_hand);
+        assert_eq!(grok.key_env.as_deref(), Some("XAI_API_KEY"));
+        assert_eq!(grok.credentials.as_deref(), Some(".grok/auth.json"));
+        // A hub that set one of them up under [agents] before keeps its
+        // own: behind the bridge with what blackthorn knows of its
+        // sign-in, or as the plain command it was.
+        let mine: Config = toml::from_str(
+            "[agents.opencode]\nbin = \"/home/me/opencode\"\nargs = [\"acp\", \"--x\"]\nacp = true\n\
+             [agents.grok]\nbin = \"/home/me/grok\"\n\
+             [agents.goose]\nbin = \"/usr/local/bin/goose\"\nacp = true\nlogin = [\"configure\"]\n\
+             key_env = \"GOOSE_KEY\"\n",
+        )
+        .unwrap();
+        let opencode = mine.spec(OPENCODE).unwrap();
+        assert_eq!(opencode.bin, PathBuf::from("/home/me/opencode"));
+        assert_eq!(opencode.args, ["acp", "--x"]);
+        assert_eq!(opencode.login, ["auth", "login"]);
+        assert!(opencode.install.is_none() && opencode.sign_in == SignIn::Shown);
+        let grok = mine.spec(GROK).unwrap();
+        assert_eq!(grok.drive, Drive::Command);
+        assert!(!grok.built_in && grok.sign_in == SignIn::Terminal && grok.key_env.is_none());
+        let goose = mine.spec("goose").unwrap();
+        assert_eq!(goose.login, ["configure"]);
+        assert!(goose.takes_key());
+        assert_eq!(mine.agent_names().len(), 6);
         assert!(c.spec("gone").is_none());
         assert_eq!(c.drive("gone"), Drive::Command);
         assert_eq!(c.instructions_file("gone"), "CLAUDE.md");

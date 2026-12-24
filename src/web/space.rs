@@ -539,6 +539,86 @@ pub(super) fn spaces_page(c: &Ctx, flash: &Flash) -> Reply {
     Reply::Html(200, page(c, t("Spaces"), &b, flash))
 }
 
+/// A sign-in in a terminal the hub shows: what the agent's own sign-in
+/// command prints, a line to answer it with, and the keys its menus take.
+/// The page reads the terminal again every few seconds, and finishes by
+/// itself once the command has ended well.
+pub(super) fn sign_in_page(
+    c: &Ctx,
+    name: &str,
+    query: &HashMap<String, String>,
+    flash: &Flash,
+) -> Reply {
+    let agent = query.get("agent").cloned().filter(|a| !a.is_empty());
+    let n = url_encode(name);
+    let shown = match get::<ops::LoginShown>(
+        c,
+        Op::LoginScreen {
+            name: name.into(),
+            agent: agent.clone(),
+        },
+    ) {
+        Ok(s) => s,
+        Err(e) => return back(&format!("/space/{n}"), Err(e)),
+    };
+    let (q, hidden) = match &agent {
+        Some(a) => (
+            format!("?agent={}", url_encode(a)),
+            format!(
+                "<input type=\"hidden\" name=\"agent\" value=\"{}\">",
+                esc(a)
+            ),
+        ),
+        None => Default::default(),
+    };
+    let keys: String = SPECIAL_KEYS
+        .iter()
+        .map(|k| {
+            format!(
+                "<form method=\"post\" action=\"/space/{n}/login-send\" class=\"inline send\">{}{hidden}\
+                 <input type=\"hidden\" name=\"key\" value=\"{k}\"><button>{k}</button></form>",
+                csrf(c)
+            )
+        })
+        .collect();
+    // The link it shows, if it shows one yet (the page finds it as the
+    // terminal changes).
+    let link = match &shown.url {
+        Some(url) => format!(
+            "<p class=\"login-link\"><a class=\"btn\" href=\"{}\" target=\"_blank\" rel=\"noopener noreferrer\">{}</a> {}</p>",
+            esc(url),
+            t("Open the link it shows"),
+            login_host_note(url)
+        ),
+        None => format!(
+            "<p class=\"login-link\" hidden><a class=\"btn\" target=\"_blank\" rel=\"noopener noreferrer\">{}</a> <code></code></p>",
+            t("Open the link it shows")
+        ),
+    };
+    let body = format!(
+        "<section class=\"card\"><h1>{}</h1><p class=\"hint\">{}</p>\
+         <pre class=\"screen\" data-src=\"/space/{n}/login/screen{q}\" data-until=\"{}\" data-then=\"login-done\" \
+         data-link=\".login-link\">{}</pre>{link}\
+         <form method=\"post\" action=\"/space/{n}/login-send\" class=\"send typing\">{}{hidden}<input name=\"text\" \
+         placeholder=\"{}\" autocomplete=\"off\" autocapitalize=\"off\" spellcheck=\"false\"><button>{}</button></form>\
+         <div class=\"buttons keys\">{keys}</div>\
+         <div class=\"buttons\"><form method=\"post\" action=\"/space/{n}/login-finish\" id=\"login-done\" class=\"inline\">{}{hidden}\
+         <button class=\"primary\">{}</button></form>{}</div></section>",
+        tr!("Sign in {space}", space = name),
+        t("This is the agent's own sign-in, in a terminal on the hub. Answer what it asks: type a line, or \
+           press its keys. When it has signed in, the space starts by itself."),
+        esc(ops::SIGNED_IN_LINE),
+        esc(&shown.screen),
+        csrf(c),
+        t("type a line, Enter sends it"),
+        t("Send"),
+        csrf(c),
+        t("It has signed in: finish"),
+        button(c, &format!("/space/{n}/login-cancel"), t("Cancel"), "link", &hidden),
+    );
+    Reply::Html(200, page(c, t("Sign in"), &body, flash))
+}
+
 /// A space's page; `archived`: its archived chats are listed too.
 pub(super) fn space_page(c: &Ctx, name: &str, archived: bool, flash: &Flash) -> Reply {
     let o = match overview_or_error(c, name, flash) {
@@ -669,6 +749,32 @@ pub(super) fn space_page(c: &Ctx, name: &str, archived: bool, flash: &Flash) -> 
                 t("API key"),
                 t("Sign in with the key"),
             ));
+        } else if a.sign_in == SignIn::Shown {
+            let title = crate::config::agent_title(&a.agent);
+            let key = if a.takes_key {
+                format!(
+                    "<h3>{}</h3><p class=\"hint\">{}</p><form method=\"post\" action=\"/space/{n}/login-key\" \
+                     class=\"stack\">{}{}<label>{} <input name=\"key\" type=\"password\" required autocomplete=\"off\" \
+                     spellcheck=\"false\"></label><div><button>{}</button></div></form>",
+                    t("With an API key"),
+                    t("Billed to the key's account. Give the space a key of its own, so it can be revoked alone."),
+                    csrf(c),
+                    hidden,
+                    t("API key"),
+                    t("Sign in with the key"),
+                )
+            } else {
+                String::new()
+            };
+            b.push_str(&format!(
+                "<section class=\"card attention\" id=\"login\"><h2>{}</h2><p>{}</p>{}{key}</section>",
+                tr!("Sign in to {agent}", agent = title),
+                tr!(
+                    "{agent} asks to be signed in. Start, and answer its own sign-in on the page that opens.",
+                    agent = title
+                ),
+                button(c, &format!("/space/{n}/login"), t("Start sign-in"), "primary", &hidden),
+            ));
         } else if a.agent == crate::config::CLAUDE {
             b.push_str(&format!(
                 "<section class=\"card attention\" id=\"login\"><h2>{}</h2><p>{}</p>{}</section>",
@@ -786,9 +892,13 @@ pub(super) fn space_page(c: &Ctx, name: &str, archived: bool, flash: &Flash) -> 
             // Signing Claude in again is always at hand: a chat of its can
             // lose its sign-in without the hub seeing it. The others, when
             // something is wrong with them.
+            // One that signs in with a command of its own may have
+            // more than one account to sign in to (OpenCode's providers).
             if can_manage
                 && a.state != "needs login"
-                && (a.agent == crate::config::CLAUDE || a.state != "running")
+                && (a.agent == crate::config::CLAUDE
+                    || a.sign_in == SignIn::Shown
+                    || a.state != "running")
             {
                 button(c, &format!("/space/{n}/login"), t("Sign in again"), "link", &format!(
                     "<input type=\"hidden\" name=\"agent\" value=\"{}\">",

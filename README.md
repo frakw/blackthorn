@@ -310,8 +310,8 @@ restores the old settings at any time.
 | `thorn ls` | Spaces: machines, agents, logins, state, what they can reach |
 | `thorn new HOST [--agent A[,B]] [--name N] [--access user\|read-only] [--root 8h\|forever\|no] [--single] [--local] [--arg A]...` | Create a space on a machine, with one agent or several (`--agent claude,codex`) |
 | `thorn agent ls SPACE` / `agent add SPACE AGENT` / `agent rm SPACE AGENT [--purge]` | A space's agents: list, add one, take one away (its sign-in and chats are archived unless `--purge`) |
-| `thorn login SPACE [--agent A] [--api-key]` | Sign a space's Claude, Codex or Antigravity in, then start it (Codex: a device code; Antigravity: a Google page and its code; either: an API key on standard input) |
-| `thorn agent status [AGENT]` / `agent install AGENT` | The agents' programs on the hub (`claude`, `codex`, `antigravity`): each one's version; install or update one with its maker's installer |
+| `thorn login SPACE [--agent A] [--api-key]` | Sign a space's agent in, then start it (Codex: a device code; Antigravity: a Google page and its code; OpenCode, Grok and other ACP agents: their own sign-in command, at this terminal; `--api-key`: an API key on standard input, for those that take one) |
+| `thorn agent status [AGENT]` / `agent install AGENT` | The agents' programs on the hub (`claude`, `codex`, `antigravity`, `opencode`, `grok`): each one's version; install or update one from its maker |
 | `thorn codex models SPACE` / `thorn antigravity models SPACE` | The models and efforts the space's agent offers |
 | `thorn codex remote SPACE [on\|off]` / `pair` / `devices` / `unpair SPACE DEVICE` | The Codex app's Remote Control of a space: on or off, a pairing code, the devices paired |
 | `thorn antigravity allow SPACE [ask\|ssh\|all]` | Which of its permission requests the hub allows by itself |
@@ -528,6 +528,41 @@ chat again when the space restarts. Any other agent that speaks ACP runs
 the same way with `acp = true` (below). One space can run Claude, Codex,
 Antigravity and other ACP agents together, each with chats of its own.
 
+**OpenCode** (the open source coding agent, which works with many model
+providers) and **Grok Build** (xAI's) run in a space the same way since
+v0.39, behind the same bridge: install one once (`sudo thorn agent install
+opencode`, or Settings → OpenCode: the version the ACP registry lists, from
+OpenCode's own releases, checked against the registry's SHA-256, into
+`/opt/opencode`; `sudo thorn agent install grok`, or Settings → Grok Build:
+xAI's installer), then
+
+```sh
+sudo thorn new fig --agent opencode           # creates "fig-opencode"
+sudo thorn login fig-opencode                 # OpenCode's own `auth login`: pick a provider
+sudo thorn new fig --agent grok               # creates "fig-grok"
+sudo thorn login fig-grok                     # `grok login --device-auth`: a page and a code
+sudo thorn login fig-grok --api-key           # or an xAI API key on standard input
+sudo thorn chat new fig-grok --message "Check the disk space on fig"
+```
+
+These two sign in with **a command of their own**, which the hub runs as
+the space's user: at your terminal with `thorn login`, or from the space's
+page, which shows the command's terminal: what it prints (a link it shows
+gets a button), a line to answer it with, and the keys its menus take. Once
+the command ends well, the space starts. OpenCode starts before any
+sign-in (nothing of its tells the hub from outside whether it has an
+account with a provider), and its page keeps **Sign in again** at hand
+for each provider you add; when an agent answers that it needs signing
+in, its space shows *needs login*. An xAI API key goes to the space's
+`~/.local/share/blackthorn-acp/env` (600), as `XAI_API_KEY`.
+
+OpenCode, as it comes, runs commands and changes files **without asking**
+(Grok and the others ask, and the chat waits for your answer): the hub
+counts an OpenCode space as one that skips permission prompts, and warns
+when such a space has root. OpenCode's own settings can make it ask (its
+`permissions`, in the space's `~/.config/opencode/opencode.json`); see
+OpenCode's documentation.
+
 A Codex or Antigravity chat has two views. **Try the new view**, at the top
 of a chat, shows this browser's chats in one built on
 [assistant-ui](https://github.com/assistant-ui/assistant-ui): what is
@@ -550,7 +585,19 @@ instructions = "CONVENTIONS.md"   # where it reads its instructions
 bin = "/usr/local/bin/goose"
 args = ["acp"]
 acp = true
+login = ["configure"]              # its sign-in command, after bin (optional)
+key_env = "GOOSE_API_KEY"          # the variable an API key reaches it in (optional)
 ```
+
+An ACP agent signs in like OpenCode and Grok: `thorn login SPACE`, or
+*Sign in* on its page, runs its sign-in command in a terminal the hub
+shows. Without `login`, the hub runs what the agent itself names over the
+protocol as its sign-in "in a terminal" (its own command with the
+arguments and variables it gives), if it names one; an agent says so when
+it starts, so start the space once first. With `key_env`, `thorn login
+SPACE --api-key` and the page take an API key instead. An entry named
+`opencode` or `grok` stands in place of blackthorn's own (with `acp =
+true`, behind the bridge with your `bin` and `args`).
 
 Every space gets an instructions file (`CLAUDE.md`, or the agent's own)
 listing what it can reach, as whom, and the rules of the hub.
@@ -954,7 +1001,7 @@ address, set it again with `thorn config set`.
 | `inbound.deny_from` | `[]` | More addresses to drop (managed machines are always dropped) |
 | `web.listen` | `[]` | Where the web UI listens; empty: off |
 | `antigravity_bin` | `/usr/local/bin/agy` | Antigravity CLI binary Antigravity spaces run (`thorn agent install antigravity` links it) |
-| `agents.<name>` | | Other agents: `bin`, `args`, `instructions`, `acp` (speaks ACP: chats on the web page) |
+| `agents.<name>` | | Other agents: `bin`, `args`, `instructions`, `acp` (speaks ACP: chats on the web page), and for an ACP agent `login` (its sign-in command's arguments) and `key_env` (the variable an API key reaches it in) |
 
 ## With Tailscale or Headscale
 

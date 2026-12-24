@@ -352,7 +352,7 @@ pub fn import(file: &Path, replace: bool, password: Option<&str>) -> Result<Impo
     for (name, _, r) in ctx.state.runs() {
         let unit = paths::space_unit(&r.key);
         sys::systemctl(&["enable", &unit])?;
-        if crate::ops::logged_in(r) {
+        if crate::ops::logged_in(&ctx.cfg, r) {
             sys::systemctl(&["restart", &unit])?;
             if !started.iter().any(|n| n == name) {
                 started.push(name.to_string());

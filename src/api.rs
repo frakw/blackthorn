@@ -422,6 +422,21 @@ pub enum Op {
         #[serde(default)]
         agent: Option<String>,
     },
+    /// What a sign-in in a terminal the hub shows has on its screen.
+    LoginScreen {
+        name: String,
+        #[serde(default)]
+        agent: Option<String>,
+    },
+    /// Types into that terminal: an answer to what the sign-in asks.
+    LoginSend {
+        name: String,
+        #[serde(default)]
+        agent: Option<String>,
+        text: Option<String>,
+        key: Option<String>,
+        enter: bool,
+    },
     /// Adds an agent to a space: another AI that may do what the space
     /// may, so it takes the step-up code.
     AgentAdd {
@@ -498,6 +513,16 @@ pub enum Op {
     ClaudeShow,
     /// Installs or updates Claude Code on the hub.
     ClaudeInstall {
+        code: String,
+    },
+    /// The program of an agent the hub installs (OpenCode, Grok): its
+    /// version, an install running.
+    ProgramShow {
+        agent: String,
+    },
+    /// Installs or updates it.
+    ProgramInstall {
+        agent: String,
         code: String,
     },
     /// Codex on the hub: its version, an install running.
@@ -743,6 +768,7 @@ impl Op {
                 | Op::CodexRemote { .. }
                 | Op::CodexDevices { .. }
                 | Op::SpaceScreen { .. }
+                | Op::LoginScreen { .. }
                 | Op::HostPubkey { .. }
                 | Op::ConfigShow
                 | Op::TailnetPeers
@@ -751,6 +777,7 @@ impl Op {
                 | Op::Activity { .. }
                 | Op::UpdateCheck { .. }
                 | Op::CodexShow
+                | Op::ProgramShow { .. }
                 | Op::ClaudeShow
                 | Op::AntigravityShow
                 | Op::CaShow
@@ -810,6 +837,7 @@ impl Op {
             | Op::ConfigSet { code, .. }
             | Op::Update { code, .. }
             | Op::CodexInstall { code }
+            | Op::ProgramInstall { code, .. }
             | Op::ClaudeInstall { code }
             | Op::AntigravityInstall { code }
             | Op::CodexPair { code, .. }
@@ -1294,6 +1322,8 @@ fn need(op: &Op) -> Need {
         | Op::Update { .. }
         | Op::CodexShow
         | Op::CodexInstall { .. }
+        | Op::ProgramShow { .. }
+        | Op::ProgramInstall { .. }
         | Op::ClaudeShow
         | Op::ClaudeInstall { .. }
         | Op::AntigravityShow
@@ -1349,6 +1379,8 @@ fn need(op: &Op) -> Need {
         | Op::LoginStart { name, .. }
         | Op::LoginFinish { name, .. }
         | Op::LoginCancel { name, .. }
+        | Op::LoginScreen { name, .. }
+        | Op::LoginSend { name, .. }
         | Op::LoginApiKey { name, .. }
         | Op::AgentAdd { name, .. }
         | Op::AgentRm { name, .. }

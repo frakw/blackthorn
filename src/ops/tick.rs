@@ -9,7 +9,17 @@ pub fn agent_state(cfg: &Config, r: &Run) -> String {
     if !cfg.agent_exists(&r.agent) {
         return "unsupported".into();
     }
-    if !logged_in(r) {
+    if !logged_in(cfg, r) {
+        return "needs login".into();
+    }
+    // An agent behind the ACP bridge says so itself when it wants signing
+    // in (the bridge leaves word).
+    if cfg.acp(&r.agent)
+        && r.home()
+            .join(acp_bridge::STORE)
+            .join(acp_bridge::SIGN_IN_FILE)
+            .exists()
+    {
         return "needs login".into();
     }
     match sys::unit_state(&paths::space_unit(&r.key)).as_str() {

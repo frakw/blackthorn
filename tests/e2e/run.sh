@@ -1363,6 +1363,113 @@ thorn antigravity new t1-antigravity "with a key" | grep -q "started chat" && ok
 hub grep -q "key=yes" "$GH/fake-acp.args" && ok "the bridge gives Antigravity the key" || fail "antigravity key env: $(hub cat "$GH/fake-acp.args")"
 thorn rm t1-antigravity --purge >/dev/null
 
+say "opencode: an agent that signs in with a command of its own"
+out=$(thorn new t1 --agent opencode 2>&1) && fail "an OpenCode space before OpenCode is installed: $out" || ok "no OpenCode space before OpenCode is installed"
+echo "$out" | grep -q "thorn agent install opencode" && ok "and it says how to install it" || fail "opencode hint: $out"
+page=$(web_get /settings)
+echo "$page" | grep -q 'action="/program/opencode/install"' && echo "$page" | grep -q 'action="/program/grok/install"' && ok "Settings offers to install OpenCode and Grok Build" || fail "opencode and grok cards"
+for a in opencode grok goose; do docker cp "$HERE/fake-acp" "$P-hub:/usr/local/bin/$a"; hub chmod 755 "/usr/local/bin/$a"; done
+thorn agent status opencode | grep -q "installed: 0.0.0-fake" && thorn agent status | grep -q "^Grok Build: installed: 0.0.0-fake" && ok "thorn agent status shows their versions" || fail "opencode status: $(thorn agent status 2>&1)"
+printf 'x\n' | thorn _registry opencode linux-x86_64 2>&1 | grep -q "reading the registry" && ok "an installer takes nothing from a list it cannot read" || fail "registry reader"
+thorn new t1 --agent opencode --root no | grep -q "created space t1-opencode" && ok "thorn new t1 --agent opencode creates t1-opencode" || fail "opencode space"
+ko=$(key_of t1-opencode)
+OH=/var/lib/blackthorn/spaces/$ko
+OA="$OH/.local/share/blackthorn-acp"
+for _ in $(seq 30); do thorn chat ls t1-opencode >/dev/null 2>&1 && break; sleep 1; done
+thorn chat ls t1-opencode | grep -q "no chats in t1-opencode yet" && ok "it runs behind the ACP bridge before any sign-in" || fail "opencode bridge: $(thorn chat ls t1-opencode 2>&1); $(thorn log t1-opencode | tail -5)"
+hub grep -q 'auth={"terminal": true}' "$OH/fake-acp.args" && ok "the bridge tells the agent it can show a sign-in terminal" || fail "auth capability: $(hub cat "$OH/fake-acp.args")"
+hub grep -q '"id":"opencode-login"' "$OA/auth-methods.json" && hub grep -q '"terminal":true' "$OA/auth-methods.json" && ok "and keeps the sign-in the agent offers" || fail "auth methods: $(hub cat "$OA/auth-methods.json" 2>&1)"
+oid=$(thorn chat new t1-opencode --message "hello opencode" | grep -o '[0-9a-f-]\{36\}' | head -1)
+for _ in $(seq 10); do thorn chat show t1-opencode "$oid" | grep -q 'You said: \*\*hello opencode\*\*' && break; sleep 1; done
+thorn chat show t1-opencode "$oid" | grep -q 'You said: \*\*hello opencode\*\*' && ok "and answers" || fail "opencode chat: $(thorn chat show t1-opencode "$oid" 2>&1)"
+web_get /space/t1-opencode | grep -q "Sign in to OpenCode" && fail "a sign-in was asked for before OpenCode asked" || ok "nothing asks for a sign-in until OpenCode does"
+web_get /space/t1-opencode | grep -q "Sign in again" && ok "though its sign-in is at hand (for another provider)" || fail "no sign-in again for opencode"
+thorn chat send t1-opencode "$oid" "paid work" >/dev/null 2>&1
+for _ in $(seq 15); do hub test -f "$OA/sign-in-needed" && break; sleep 1; done
+hub test -f "$OA/sign-in-needed" && thorn ls | grep "^t1-opencode " | grep -q "needs login" && ok "when OpenCode asks to be signed in, the space needs login" || fail "opencode asks: $(thorn ls); $(thorn log t1-opencode | tail -5)"
+web_get /space/t1-opencode | grep -q "Sign in to OpenCode" && ok "and its page offers the sign-in" || fail "opencode sign-in card"
+C=$(csrf)
+r=$(web_post /space/t1-opencode/login --data-urlencode "csrf=$C")
+case "$r" in */space/t1-opencode/login) ok "which opens a page with its terminal";; *) fail "opencode sign-in start: $r";; esac
+for _ in $(seq 10); do web_get /space/t1-opencode/login/screen | grep -q "Select provider" && break; sleep 1; done
+web_get /space/t1-opencode/login/screen | grep -q "Select provider" && ok "showing what OpenCode's own sign-in asks" || fail "opencode sign-in screen: $(web_get /space/t1-opencode/login/screen)"
+web_get /space/t1-opencode/login | grep -q 'data-until="blackthorn: signed in"' && ok "the page waits for it to end well" || fail "sign-in page: $(web_get /space/t1-opencode/login | head -c 600)"
+r=$(web_post /space/t1-opencode/login-finish --data-urlencode "csrf=$C")
+case "$r" in *err=*finished*) ok "and does not finish before it has";; *) fail "finished early: $r";; esac
+web_post /space/t1-opencode/login-send --data-urlencode "csrf=$C" --data-urlencode "text=1" >/dev/null
+for _ in $(seq 10); do web_get /space/t1-opencode/login/screen | grep -q "Enter your API key" && break; sleep 1; done
+web_post /space/t1-opencode/login-send --data-urlencode "csrf=$C" --data-urlencode "text=sk-fake-key-0123456789" >/dev/null
+for _ in $(seq 10); do web_get /space/t1-opencode/login/screen | grep -q "blackthorn: signed in" && break; sleep 1; done
+web_get /space/t1-opencode/login/screen | grep -q "blackthorn: signed in" && ok "answers typed on the page reach it" || fail "opencode sign-in answers: $(web_get /space/t1-opencode/login/screen)"
+r=$(web_post /space/t1-opencode/login-finish --data-urlencode "csrf=$C")
+case "$r" in *"ok=signed"*) ok "and the sign-in finishes";; *) fail "opencode sign-in finish: $r";; esac
+hub grep -q "provider 1" "$OH/.fake-opencode-auth" && ok "OpenCode kept its sign-in" || fail "opencode auth file"
+for _ in $(seq 30); do hub test -f "$OA/sign-in-needed" || break; sleep 1; done
+hub test -f "$OA/sign-in-needed" && fail "the hub still asks for a sign-in: $(thorn log t1-opencode | tail -5)" || ok "started again, the hub no longer asks"
+for _ in $(seq 30); do thorn chat ls t1-opencode >/dev/null 2>&1 && break; sleep 1; done
+thorn chat send t1-opencode "$oid" "paid work" >/dev/null 2>&1
+for _ in $(seq 15); do thorn chat show t1-opencode "$oid" | grep -q 'You said: \*\*paid work\*\*' && break; sleep 1; done
+thorn chat show t1-opencode "$oid" | grep -q 'You said: \*\*paid work\*\*' && hub grep -q "session/resume" "$OH/fake-acp.args" && ok "and the chat goes on where it was (resumed, as OpenCode offers)" || fail "opencode after sign-in: $(thorn chat show t1-opencode "$oid" 2>&1 | tail -5)"
+thorn chat send t1-opencode "$oid" "think less" --effort low >/dev/null 2>&1
+for _ in $(seq 10); do hub grep -q "thought=low text=think less" "$OH/fake-acp.args" && break; sleep 1; done
+hub grep -q "session/set_config_option effort=low" "$OH/fake-acp.args" && ok "its effort setting is found by its name" || fail "opencode effort: $(hub tail -4 "$OH/fake-acp.args")"
+web_get /space/t1-opencode | grep -q "skips permission prompts" && fail "an OpenCode space without root warns of root" || ok "no warning while it has no root"
+thorn rm t1-opencode --purge >/dev/null
+
+say "grok: a device code in the hub's terminal, or an API key"
+thorn new t1 --agent grok --root no | grep -q "created space t1-grok" && ok "thorn new t1 --agent grok creates t1-grok" || fail "grok space"
+kx=$(key_of t1-grok)
+XH=/var/lib/blackthorn/spaces/$kx
+thorn ls | grep "^t1-grok " | grep -q "needs login" && ok "it waits for its sign-in" || fail "grok state: $(thorn ls)"
+page=$(web_get /space/t1-grok)
+echo "$page" | grep -q "Sign in to Grok" && echo "$page" | grep -q 'action="/space/t1-grok/login-key"' && ok "its page offers the sign-in, and an API key" || fail "grok sign-in card"
+C=$(csrf)
+r=$(web_post /space/t1-grok/login --data-urlencode "csrf=$C")
+case "$r" in */space/t1-grok/login) ok "the sign-in opens its terminal";; *) fail "grok sign-in start: $r";; esac
+for _ in $(seq 10); do web_get /space/t1-grok/login/screen | grep -q "WXYZ-1234" && break; sleep 1; done
+page=$(web_get /space/t1-grok/login)
+echo "$page" | grep -q "WXYZ-1234" && echo "$page" | grep -q 'href="https://accounts.x.ai/device"' && ok "with the code, and the page to enter it on as a link" || fail "grok device code: $(web_get /space/t1-grok/login/screen)"
+echo "$page" | grep -q "not a sign-in address the hub knows" && fail "x.ai is not known" || ok "an address the hub knows"
+hub touch "$XH/.fake-grok-approved"
+for _ in $(seq 15); do web_get /space/t1-grok/login/screen | grep -q "blackthorn: signed in" && break; sleep 1; done
+r=$(web_post /space/t1-grok/login-finish --data-urlencode "csrf=$C")
+case "$r" in *"ok=signed"*) ok "once approved there, the sign-in finishes";; *) fail "grok sign-in finish: $r $(web_get /space/t1-grok/login/screen)";; esac
+hub test -f "$XH/.grok/auth.json" && ok "Grok kept its sign-in" || fail "grok auth.json"
+for _ in $(seq 30); do thorn chat ls t1-grok >/dev/null 2>&1 && break; sleep 1; done
+xid=$(thorn chat new t1-grok --message "hello grok" | grep -o '[0-9a-f-]\{36\}' | head -1)
+for _ in $(seq 10); do thorn chat show t1-grok "$xid" | grep -q 'You said: \*\*hello grok\*\*' && break; sleep 1; done
+thorn chat show t1-grok "$xid" | grep -q 'You said: \*\*hello grok\*\*' && ok "and Grok answers" || fail "grok chat: $(thorn chat show t1-grok "$xid" 2>&1); $(thorn log t1-grok | tail -5)"
+thorn chat send t1-grok "$xid" "think less" --effort low >/dev/null 2>&1
+for _ in $(seq 10); do hub grep -q "thought=low text=think less" "$XH/fake-acp.args" && break; sleep 1; done
+hub grep -q "session/set_config_option reasoning_effort=low" "$XH/fake-acp.args" && ok "its effort is set the way Grok takes it" || fail "grok effort: $(hub tail -4 "$XH/fake-acp.args"); $(thorn log t1-grok | tail -3)"
+thorn stop t1-grok >/dev/null
+hub rm -f "$XH/.grok/auth.json"
+thorn ls | grep "^t1-grok " | grep -q "needs login" && ok "without its sign-in it needs login again" || fail "grok signed out: $(thorn ls)"
+echo "xai-NotARealKeyButLongEnough0123456789" | thorni login t1-grok --api-key >/dev/null && ok "thorn login --api-key signs Grok in with a key" || fail "grok api key"
+hub grep -q '^XAI_API_KEY=xai-NotARealKey' "$XH/.local/share/blackthorn-acp/env" && [ "$(hub stat -c '%U %a' "$XH/.local/share/blackthorn-acp/env")" = "bt-$kx 600" ] && ok "kept for its environment, the space's own" || fail "grok key file"
+for _ in $(seq 30); do thorn chat ls t1-grok >/dev/null 2>&1 && break; sleep 1; done
+thorn chat new t1-grok --message "with a key" | grep -q "started chat" && hub grep -q "key=yes" "$XH/fake-acp.args" && ok "and Grok works with the key" || fail "grok with key: $(hub tail -3 "$XH/fake-acp.args"); $(thorn log t1-grok | tail -5)"
+thorn rm t1-grok --purge >/dev/null
+
+say "an ACP agent of config.toml says itself how it signs in"
+hub sh -c 'printf "\n[agents.goose]\nbin = \"/usr/local/bin/goose\"\nargs = [\"acp\"]\nacp = true\n" >> /etc/blackthorn/config.toml'
+thorn new t1 --agent goose --root no | grep -q "created space t1-goose" && ok "thorn new t1 --agent goose creates t1-goose" || fail "goose space: $(thorn new t1 --agent goose --root no 2>&1)"
+kq=$(key_of t1-goose)
+QH=/var/lib/blackthorn/spaces/$kq
+for _ in $(seq 30); do thorn chat ls t1-goose >/dev/null 2>&1 && break; sleep 1; done
+thorn chat new t1-goose --message "hello" 2>&1 | grep -q "needs signing in" && ok "it starts, and says it needs signing in when asked for a chat" || fail "goose signed out: $(thorn chat new t1-goose --message hello 2>&1)"
+thorn ls | grep "^t1-goose " | grep -q "needs login" && ok "so the space needs login" || fail "goose state: $(thorn ls)"
+web_get /space/t1-goose | grep -q "Sign in to goose" && ok "and its page offers a sign-in" || fail "goose sign-in card"
+out=$(printf 'tok-123\n' | thorni login t1-goose 2>&1) && ok "thorn login runs the sign-in the agent itself named" || fail "goose login: $out"
+echo "$out" | grep -q "goose acp --login" || fail "goose login command: $out"
+hub grep -q "tok-123" "$QH/.fake-goose-auth" && ok "with the variables it named (and no others)" || fail "goose auth: $out"
+for _ in $(seq 30); do hub test -f "$QH/.local/share/blackthorn-acp/sign-in-needed" || break; sleep 1; done
+for _ in $(seq 30); do thorn chat ls t1-goose >/dev/null 2>&1 && break; sleep 1; done
+thorn chat new t1-goose --message "hello goose" | grep -q "started chat" && ! thorn ls | grep "^t1-goose " | grep -q "needs login" && ok "signed in, it works and the hub stops asking" || fail "goose after sign-in: $(thorn ls); $(thorn log t1-goose | tail -5)"
+hub grep -q "authenticate" "$QH/fake-acp.args" && fail "a terminal sign-in was named to the agent" || ok "a sign-in done in a terminal is never named to the agent"
+thorn rm t1-goose --purge >/dev/null
+hub sed -i '/^\[agents.goose\]$/,$d' /etc/blackthorn/config.toml
+
 say "spaces of several agents"
 # The key of a space's agent: its [[spaces.NAME.agents]] table with agent = AGENT.
 run_key() { hub python3 -c 'import sys, tomllib

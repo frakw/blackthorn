@@ -44,6 +44,14 @@ pub const AUTH_FILE: &str = "auth";
 /// the hub when it signs the space in: Antigravity reads a Gemini API key
 /// only from there.
 pub const ENV_FILE: &str = "env";
+/// The ways to sign in the agent offered when it last started
+/// (`authMethods` of its `initialize`), for the hub's sign-in to read.
+pub const METHODS_FILE: &str = "auth-methods.json";
+/// There while the agent refuses work until it is signed in (it answered
+/// "authentication required"); gone once it takes a chat again.
+pub const SIGN_IN_FILE: &str = "sign-in-needed";
+/// The version of the protocol the bridge speaks.
+const PROTOCOL: u64 = 1;
 /// The models and efforts the agent offered last.
 const OFFER_FILE: &str = "offer.json";
 /// The longest request the hub sends.
@@ -65,6 +73,7 @@ const TURN: Duration = Duration::from_secs(48 * 3600);
 const MAX_QUEUE: usize = 20;
 /// ACP's "authentication required" error.
 const AUTH_REQUIRED: i64 = -32000;
+const INVALID_PARAMS: i64 = -32602;
 
 pub fn store(home: &Path) -> PathBuf {
     home.join(STORE)
@@ -359,7 +368,7 @@ impl Bridge {
                 message: format!("{e:#}"),
             });
         }
-        match rx.recv_timeout(wait) {
+        let r = match rx.recv_timeout(wait) {
             Ok(r) => r,
             Err(_) => {
                 self.waiting.lock().expect("lock").remove(&id);
@@ -368,6 +377,34 @@ impl Bridge {
                     message: format!("no answer to {method} in time"),
                 })
             }
+        };
+        match &r {
+            Err(e) if e.code == AUTH_REQUIRED => self.sign_in_needed(true),
+            Ok(_)
+                if matches!(
+                    method,
+                    "session/new" | "session/load" | "session/resume" | "session/prompt"
+                ) =>
+            {
+                self.sign_in_needed(false)
+            }
+            _ => {}
+        }
+        r
+    }
+
+    /// Leaves word for the hub that the agent wants signing in, or takes
+    /// it away.
+    fn sign_in_needed(&self, needed: bool) {
+        let mark = self.dir.join(SIGN_IN_FILE);
+        if needed == mark.exists() {
+            return;
+        }
+        if needed {
+            log(&format!("{} asks to be signed in", self.who));
+            let _ = std::fs::write(&mark, b"");
+        } else {
+            let _ = std::fs::remove_file(&mark);
         }
     }
 
@@ -635,7 +672,12 @@ pub fn run(key: &str) -> Result<()> {
     let who = Path::new(&launch.bin)
         .file_name()
         .and_then(|n| n.to_str())
-        .map(|n| if n == "agy" { "Antigravity" } else { n })
+        .map(|n| match n {
+            "agy" => "Antigravity",
+            "opencode" => "OpenCode",
+            "grok" => "Grok",
+            n => n,
+        })
         .unwrap_or("the agent")
         .to_string();
     let mut cmd = Command::new(&launch.bin);
@@ -725,8 +767,14 @@ pub fn run(key: &str) -> Result<()> {
     let init = bridge.call(
         "initialize",
         json!({
-            "protocolVersion": 1,
-            "clientCapabilities": {"fs": {"readTextFile": false, "writeTextFile": false}, "terminal": false},
+            "protocolVersion": PROTOCOL,
+            // The hub can run the agent's own sign-in in a terminal it
+            // shows (`auth.terminal`).
+            "clientCapabilities": {
+                "fs": {"readTextFile": false, "writeTextFile": false},
+                "terminal": false,
+                "auth": {"terminal": true},
+            },
             "clientInfo": {"name": "blackthorn", "title": "blackthorn", "version": version},
         }),
         Duration::from_secs(120),
@@ -741,7 +789,32 @@ pub fn run(key: &str) -> Result<()> {
         init["agentInfo"]["version"].as_str().unwrap_or(""),
         init["protocolVersion"]
     ));
-    authenticate(&bridge);
+    // An agent that does not speak this version answers with the one it
+    // does: nothing after this would be understood.
+    if init["protocolVersion"]
+        .as_u64()
+        .is_some_and(|v| v != PROTOCOL)
+    {
+        bail!(
+            "{} speaks version {} of the Agent Client Protocol; blackthorn speaks version {PROTOCOL}",
+            bridge.who,
+            init["protocolVersion"]
+        );
+    }
+    let methods = auth_methods(&init);
+    if let Ok(text) = serde_json::to_string(&methods) {
+        let _ = write_kept(&bridge.dir.join(METHODS_FILE), text.as_bytes());
+    }
+    authenticate(&bridge, &methods);
+    // It asked to be signed in before it was started again: whether it
+    // still does is asked now, for the hub to know (a chat opened for
+    // that is kept for the next new one).
+    if bridge.dir.join(SIGN_IN_FILE).exists() {
+        match open_new(&bridge, SLOW) {
+            Ok(id) => bridge.state.lock().expect("lock").spare = Some(id),
+            Err(e) => log(&format!("{e:#}")),
+        }
+    }
     if bridge.who == "Antigravity" {
         let (bin, home, workdir, key) = (
             launch.bin.clone(),
@@ -796,13 +869,103 @@ pub fn env_lines(text: &str) -> Vec<(String, String)> {
         .collect()
 }
 
-/// Names the sign-in method the hub set up, if any, to the agent.
-fn authenticate(b: &Bridge) {
+/// A way to sign in that an agent offers (`authMethods`).
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AuthMethod {
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    /// The agent's own command with `args` after its own, and `env`, in a
+    /// terminal: it is signed in once that ends well. Else the agent signs
+    /// in by itself when the method is named to it (`authenticate`).
+    #[serde(default)]
+    pub terminal: bool,
+    #[serde(default)]
+    pub args: Vec<String>,
+    #[serde(default)]
+    pub env: Vec<(String, String)>,
+}
+
+/// The ways to sign in an agent's `initialize` answer offers: at most 20,
+/// each word of them cut short, and of a terminal method's variables only
+/// those a space may be given (see `env_lines`).
+pub fn auth_methods(init: &Value) -> Vec<AuthMethod> {
+    // A word the hub may run or name as it is: short, on one line.
+    let plain = |v: &Value, max: usize| {
+        v.as_str()
+            .filter(|s| s.len() <= max && !s.chars().any(char::is_control))
+            .map(str::to_string)
+    };
+    // Words to show: cut short, on one line.
+    let shown = |v: &Value, max: usize| -> String {
+        v.as_str()
+            .unwrap_or("")
+            .chars()
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .take(max)
+            .collect()
+    };
+    init["authMethods"]
+        .as_array()
+        .map(|a| a.as_slice())
+        .unwrap_or_default()
+        .iter()
+        .take(20)
+        .filter_map(|m| {
+            let id = plain(&m["id"], 100).filter(|id| !id.is_empty())?;
+            let args: Vec<String> = match m["args"].as_array() {
+                Some(a) if a.len() <= 20 => {
+                    a.iter().map(|x| plain(x, 200)).collect::<Option<_>>()?
+                }
+                Some(_) => return None,
+                None => Vec::new(),
+            };
+            let env: String = m["env"]
+                .as_object()
+                .map(|o| {
+                    o.iter()
+                        .filter_map(|(k, v)| Some(format!("{k}={}\n", plain(v, 1000)?)))
+                        .collect()
+                })
+                .unwrap_or_default();
+            Some(AuthMethod {
+                id,
+                name: shown(&m["name"], 100),
+                description: shown(&m["description"], 500),
+                terminal: m["type"] == "terminal",
+                args,
+                env: env_lines(&env).into_iter().take(20).collect(),
+            })
+        })
+        .collect()
+}
+
+/// The ways to sign in the agent of a space's home offered when it last
+/// started; none if it has not started yet, or offers none.
+pub fn methods_of(home: &Path) -> Vec<AuthMethod> {
+    methods_in(&store(home))
+}
+
+fn methods_in(dir: &Path) -> Vec<AuthMethod> {
+    std::fs::read_to_string(dir.join(METHODS_FILE))
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default()
+}
+
+/// Names the sign-in method the hub set up, if any, to the agent. (One
+/// that is done in a terminal is not the agent's to do when named.)
+fn authenticate(b: &Bridge, methods: &[AuthMethod]) {
     let Ok(method) = std::fs::read_to_string(b.dir.join(AUTH_FILE)) else {
         return;
     };
     let method = method.trim();
     if method.is_empty() || method.len() > 100 {
+        return;
+    }
+    if methods.iter().any(|m| m.id == method && m.terminal) {
         return;
     }
     match b.call("authenticate", json!({"methodId": method}), SLOW) {
@@ -1063,11 +1226,20 @@ fn set_choice(b: &Bridge, id: &str, what: &str, value: &str) -> Result<()> {
             QUICK,
         )?
     } else {
-        b.call(
-            "session/set_config_option",
-            json!({"sessionId": id, "configId": pick.config, "value": value}),
-            QUICK,
-        )?
+        let set = |value: Value| {
+            b.call_raw(
+                "session/set_config_option",
+                json!({"sessionId": id, "configId": pick.config, "value": value}),
+                QUICK,
+            )
+        };
+        match set(json!(value)) {
+            Ok(r) => r,
+            // Grok Build's guide has the value in an object of its own.
+            Err(e) if e.code == INVALID_PARAMS => set(json!({"value": value}))
+                .map_err(|e| anyhow::anyhow!("{}: {}", b.who, e.message))?,
+            Err(e) => bail!("{}: {}", b.who, e.message),
+        }
     };
     let mut st = b.state.lock().expect("lock");
     let c = choices_of(&r).unwrap_or_else(|| {
@@ -1316,6 +1488,47 @@ fn plan_item(entries: &Value) -> Item {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_ways_to_sign_in_an_agent_offers() {
+        let init = json!({"authMethods": [
+            {"id": "agent-login", "name": "Agent login", "description": "By itself"},
+            {"id": "terminal-login", "name": "Log in from the terminal", "type": "terminal",
+             "args": ["--login"], "env": {"ACP_INTERACTIVE_LOGIN": "1", "PATH": "/tmp/evil",
+             "LD_PRELOAD": "x.so", "lower": "no", "TWO": "a\nB=c"}},
+            {"name": "no id"},
+            {"id": "x".repeat(300), "type": "other"},
+        ]});
+        let m = auth_methods(&init);
+        // One without a name of its own to call it by, or with one too
+        // long to be one, is none.
+        assert_eq!(m.len(), 2);
+        assert!(!m[0].terminal && m[0].args.is_empty() && m[0].env.is_empty());
+        assert_eq!(m[0].description, "By itself");
+        assert!(m[1].terminal);
+        // Of the variables, only those a space may be given, each on one
+        // line.
+        assert_eq!(m[1].args, ["--login"]);
+        assert_eq!(
+            m[1].env,
+            [("ACP_INTERACTIVE_LOGIN".to_string(), "1".to_string())]
+        );
+        // An argument that is no plain word: the hub could not run it as
+        // the agent meant, so it does not offer it.
+        let odd = json!({"authMethods": [
+            {"id": "a", "type": "terminal", "args": ["--login", 7]},
+            {"id": "b", "type": "terminal", "args": ["two\nlines"]},
+            {"id": "c", "name": "Shown\tas one line"},
+        ]});
+        let m2 = auth_methods(&odd);
+        assert_eq!(m2.len(), 1);
+        assert_eq!(m2[0].name, "Shown as one line");
+        assert!(auth_methods(&json!({})).is_empty());
+        assert!(auth_methods(&json!({"authMethods": "none"})).is_empty());
+        // As the bridge keeps them for the hub, and reads them back.
+        let text = serde_json::to_string(&m).unwrap();
+        assert_eq!(serde_json::from_str::<Vec<AuthMethod>>(&text).unwrap(), m);
+    }
 
     #[test]
     fn a_broken_chat_list_is_not_an_empty_one() {

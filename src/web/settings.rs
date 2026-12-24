@@ -211,10 +211,20 @@ pub(super) fn settings_page(c: &Ctx, flash: &Flash) -> Reply {
     let codex = get::<ops::ProgramView>(c, Op::CodexShow).unwrap_or_default();
     let claude = get::<ops::ProgramView>(c, Op::ClaudeShow).unwrap_or_default();
     let agy = get::<ops::ProgramView>(c, Op::AntigravityShow).unwrap_or_default();
+    // The agents built in since v0.39, each with its installer.
+    let more: Vec<(&str, ops::ProgramView)> = [crate::agents::OPENCODE, crate::agents::GROK]
+        .into_iter()
+        .filter_map(|a| {
+            get::<ops::ProgramView>(c, Op::ProgramShow { agent: a.into() })
+                .ok()
+                .map(|v| (a, v))
+        })
+        .collect();
+    let more_cards: String = more.iter().map(|(a, v)| program_card(c, a, v)).collect();
     let ca = ca_card(c);
     let secrets = all_secrets_card(c);
     let b = format!(
-        "<h1>{}</h1>{}{}{}{}{}{}{}{ca}{secrets}<section class=\"card\"><h2>{}</h2><p class=\"hint\">{}{you} {}</p>\
+        "<h1>{}</h1>{}{}{}{}{}{more_cards}{}{}{ca}{secrets}<section class=\"card\"><h2>{}</h2><p class=\"hint\">{}{you} {}</p>\
          {peers_note}<form method=\"post\" action=\"/settings\" class=\"stack settings\">{}{fields}{}\
          <div><button class=\"primary\">{}</button></div></form></section>\
          <dialog id=\"add-address\" data-picker=\"{}\"><form method=\"dialog\" class=\"stack\">\
@@ -253,18 +263,25 @@ pub(super) fn settings_page(c: &Ctx, flash: &Flash) -> Reply {
         t("Only from the hub's own terminal: the file holds every secret here."),
     );
     // Watched while an install or sign-in runs.
-    let head = if claude.running {
-        "<meta http-equiv=\"refresh\" content=\"5;url=/settings#claude\">"
+    let watched = if claude.running {
+        "claude"
     } else if codex.running {
-        "<meta http-equiv=\"refresh\" content=\"5;url=/settings#codex\">"
+        "codex"
     } else if agy.running {
-        "<meta http-equiv=\"refresh\" content=\"5;url=/settings#antigravity\">"
+        "antigravity"
+    } else if let Some((a, _)) = more.iter().find(|(_, v)| v.running) {
+        a
     } else if ts.busy.is_some() {
-        "<meta http-equiv=\"refresh\" content=\"5;url=/settings#tailscale\">"
+        "tailscale"
     } else {
         ""
     };
-    Reply::Html(200, page_with(c, t("Settings"), &b, flash, head))
+    let head = if watched.is_empty() {
+        String::new()
+    } else {
+        format!("<meta http-equiv=\"refresh\" content=\"5;url=/settings#{watched}\">")
+    };
+    Reply::Html(200, page_with(c, t("Settings"), &b, flash, &head))
 }
 
 /// Every secret on the hub: what to replace, and where, after a break-in.
@@ -513,6 +530,43 @@ pub(super) fn codex_card(c: &Ctx, v: &ops::ProgramView) -> String {
         t("OpenAI's coding agent, for spaces that run it instead of Claude Code. It is installed with OpenAI's \
            own installer into <code>/opt/codex</code>, where spaces can run it but not change it; spaces use a new \
            version once restarted. Each Codex space signs in on its own, with a ChatGPT account or an OpenAI API key.")
+    )
+}
+
+/// OpenCode or Grok Build on the hub: installed, which version; install
+/// or update.
+pub(super) fn program_card(c: &Ctx, agent: &str, v: &ops::ProgramView) -> String {
+    let Some(spec) = crate::agents::built_in(agent) else {
+        return String::new();
+    };
+    let Some(which) = spec.install else {
+        return String::new();
+    };
+    let state = install_state(
+        c,
+        v,
+        &spec.product,
+        &format!("/program/{}/install", url_encode(agent)),
+        ops::program_unit(which),
+        &tr!("Spaces can run {agent} once it is.", agent = spec.title),
+    );
+    let about = match which {
+        crate::agents::Installer::OpenCode => t(
+            "The open source coding agent, which works with many model providers. The hub installs the version \
+             the Agent Client Protocol's registry lists, from OpenCode's own releases and checked against the \
+             registry's SHA-256, into <code>/opt/opencode</code>, where spaces can run it but not change it. Each \
+             OpenCode space signs in to its providers on its own, from its page.",
+        ),
+        _ => t(
+            "xAI's coding agent. It is installed with xAI's own installer, where spaces can run it but not \
+             change it; spaces use a new version once restarted. Each Grok space signs in on its own, with an \
+             xAI account (a device code) or an xAI API key.",
+        ),
+    };
+    format!(
+        "<section class=\"card\" id=\"{}\"><h2>{}</h2><p class=\"hint\">{about}</p>{state}</section>",
+        esc(agent),
+        esc(&spec.product),
     )
 }
 
