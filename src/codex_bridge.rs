@@ -69,6 +69,10 @@ struct State {
     /// Remote Control as Codex last said: its status, the name the Codex
     /// app shows, and the environment paired devices reach.
     remote: Value,
+    /// How often Remote Control came back since `reconnects_since` (see
+    /// `notice`).
+    reconnects: u32,
+    reconnects_since: Option<std::time::Instant>,
     /// The last pairing code asked for: the code, until when it works
     /// (seconds since 1970), and how many devices were paired before it.
     pairing: Option<(String, i64, usize)>,
@@ -395,7 +399,25 @@ fn notice(b: &Bridge, method: &str, p: &Value) {
         let mut st = b.state.lock().expect("lock");
         let was = st.remote["status"].as_str().unwrap_or("").to_string();
         let now = p["status"].as_str().unwrap_or("");
-        if was != now {
+        // It drops and comes back many times an hour, which is not news:
+        // counted, and said once an hour. Any other change is said.
+        let back = was == "connecting" && now == "connected";
+        let dropped = was == "connected" && now == "connecting";
+        if back {
+            st.reconnects += 1;
+            let since = *st
+                .reconnects_since
+                .get_or_insert_with(std::time::Instant::now);
+            if since.elapsed() >= Duration::from_secs(3600) {
+                log(&format!(
+                    "Remote Control: connected again {} times in the last hour",
+                    st.reconnects
+                ));
+                st.reconnects = 0;
+                st.reconnects_since = Some(std::time::Instant::now());
+            }
+        } else if was != now && (!dropped || st.reconnects == 0) {
+            // The first drop of an hour is said too: it may not come back.
             log(&format!("Remote Control: {now}"));
         }
         st.remote = p.clone();
