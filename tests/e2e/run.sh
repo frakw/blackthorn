@@ -996,7 +996,7 @@ thorn chat show t1-codex "${cid%%-*}" --agent codex | grep -q "You said: \*\*hel
 thorn chat ls t1-codex --agent claude 2>&1 | grep -q "runs no claude; it runs codex" && ok "an agent the space does not run is said so" || fail "chat --agent claude: $(thorn chat ls t1-codex --agent claude 2>&1)"
 thorn chat new t1-codex 2>&1 | grep -q "starts with a message" && ok "a chat of a bridged agent needs its first message" || fail "chat new without a message: $(thorn chat new t1-codex 2>&1)"
 thorn chat open t1-codex "$cid" 2>&1 | grep -q "open is for Claude's chats" && ok "what only Claude's chats have says so" || fail "chat open for codex: $(thorn chat open t1-codex "$cid" 2>&1)"
-thorn chat rename t1-claude 00000000 x 2>&1 | grep -q "not renamed from the command line" && ok "and what Claude's chats do not have here" || fail "chat rename for claude: $(thorn chat rename t1-claude 00000000 x 2>&1)"
+thorn chat rename t1-main 00000000 x 2>&1 | grep -q "not renamed from the command line" && ok "and what Claude's chats do not have here" || fail "chat rename for claude: $(thorn chat rename t1-main 00000000 x 2>&1)"
 thorn chat --help | grep -q "answer" && ! thorn codex --help | grep -q "^  chats " && ok "thorn chat lists every verb; thorn codex keeps the old ones out of sight" || fail "help: $(thorn codex --help)"
 md=$(thorn codex export t1-codex "${cid%%-*}" 2>&1)
 echo "$md" | grep -q "^## Codex" && echo "$md" | grep -q "You said: \*\*hello codex\*\*" && ok "thorn codex export writes the chat as Markdown" || fail "codex export: $md"
