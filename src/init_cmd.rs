@@ -29,6 +29,27 @@ pub struct InitOpts {
     pub no_web: bool,
 }
 
+/// The command that installs `pkgs` (Debian's names) with this system's
+/// own package manager: apt, dnf or pacman, whichever `has`. With none of
+/// them, the packages alone.
+fn install_hint(pkgs: &[&str], has: impl Fn(&str) -> bool) -> String {
+    // What Debian calls openssh-client: Fedora's, then Arch's.
+    let named = |ssh: &'static str| -> Vec<&str> {
+        pkgs.iter()
+            .map(|p| if *p == "openssh-client" { ssh } else { p })
+            .collect()
+    };
+    if has("apt-get") {
+        format!("apt install {}", pkgs.join(" "))
+    } else if has("dnf") {
+        format!("dnf install {}", named("openssh-clients").join(" "))
+    } else if has("pacman") {
+        format!("pacman -S --needed {}", named("openssh").join(" "))
+    } else {
+        format!("{} (with your system's package manager)", pkgs.join(" "))
+    }
+}
+
 pub fn init(opts: InitOpts) -> Result<()> {
     sys::require_root()?;
 
@@ -41,8 +62,8 @@ pub fn init(opts: InitOpts) -> Result<()> {
         let mut pkgs = missing.clone();
         pkgs.dedup();
         bail!(
-            "missing programs; install them first:\n  apt install {}",
-            pkgs.join(" ")
+            "missing programs; install them first:\n  {}",
+            install_hint(&pkgs, sys::which)
         );
     }
 
@@ -562,6 +583,28 @@ pub fn load_keys(key: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn missing_programs_are_named_for_this_system() {
+        let pkgs = ["tmux", "openssh-client", "nftables"];
+        let only = |one: &'static str| move |p: &str| p == one;
+        assert_eq!(
+            install_hint(&pkgs, only("apt-get")),
+            "apt install tmux openssh-client nftables"
+        );
+        assert_eq!(
+            install_hint(&pkgs, only("dnf")),
+            "dnf install tmux openssh-clients nftables"
+        );
+        assert_eq!(
+            install_hint(&pkgs, only("pacman")),
+            "pacman -S --needed tmux openssh nftables"
+        );
+        assert_eq!(
+            install_hint(&pkgs, |_| false),
+            "tmux openssh-client nftables (with your system's package manager)"
+        );
+    }
 
     #[test]
     fn ssh_session_sources() {
