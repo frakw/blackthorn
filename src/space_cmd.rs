@@ -1142,11 +1142,11 @@ pub fn antigravity_remote(space: &str, state: Option<&str>, name: Option<&str>) 
     }
     let (_, st) = ctx::read_only()?;
     let s = st.space(space)?;
-    if s.run(crate::config::ANTIGRAVITY).is_none() {
+    let Some(r) = s.run(crate::config::ANTIGRAVITY) else {
         bail!("space {space} runs no Antigravity");
-    }
-    let shown = s.antigravity_name.as_deref().unwrap_or(&s.rc_name);
-    if s.antigravity_remote {
+    };
+    let shown = r.remote.name.as_deref().unwrap_or(&s.rc_name);
+    if r.remote.on {
         println!("{space}: Remote Control on; the Antigravity app lists it as {shown}");
     } else {
         println!(

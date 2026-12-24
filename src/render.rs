@@ -463,16 +463,23 @@ pub fn launch(name: &str, space: &Space, run: &Run, cfg: &Config) -> Launch {
         None => (LaunchKind::Command, "/bin/false".into(), Vec::new()),
     };
     args.extend(run.args.iter().cloned());
+    let remote = spec.and_then(|a| a.remote);
     Launch {
         name: name.to_string(),
         kind,
         bin,
         rc_name: space.rc_name.clone(),
         remote_control: space.remote_control,
-        codex_remote: space.codex_remote && kind == LaunchKind::Codex,
-        antigravity_remote: space.antigravity_remote
-            && spec.is_some_and(|a| a.remote == Some(Remote::Antigravity)),
-        antigravity_name: space.antigravity_name.clone().unwrap_or_default(),
+        // (The file keeps these names: the bridges of spaces at work,
+        // still of the version before an update, read it again and again.)
+        codex_remote: run.remote.on && remote == Some(Remote::Codex),
+        antigravity_remote: run.remote.on && remote == Some(Remote::Antigravity),
+        antigravity_name: run
+            .remote
+            .name
+            .clone()
+            .filter(|_| remote == Some(Remote::Antigravity))
+            .unwrap_or_default(),
         auto_allow: if kind == LaunchKind::Acp {
             run.auto_allow
         } else {

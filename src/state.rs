@@ -432,20 +432,15 @@ pub struct Space {
     /// (the web UI or `thorn attach`).
     #[serde(default = "yes", skip_serializing_if = "is_true")]
     pub remote_control: bool,
-    /// Codex only: also reachable from the Codex app (Settings >
-    /// Connections) on devices paired with a code
-    /// from the hub, through OpenAI's relay. Off unless turned on.
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub codex_remote: bool,
-    /// Antigravity only: also reachable from the Antigravity app (Remote
-    /// Control), through Google: `agy remote-control serve` runs beside
-    /// the chats of the hub's page. Off unless turned on.
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub antigravity_remote: bool,
-    /// The name the Antigravity app lists it under; its Remote Control
-    /// name (rc_name) unless set.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub antigravity_name: Option<String>,
+    /// Before v0.37 the space itself said whether Codex's and
+    /// Antigravity's apps reach it: read once, then kept with each agent
+    /// (`Run::remote`).
+    #[serde(default, rename = "codex_remote", skip_serializing)]
+    old_codex_remote: bool,
+    #[serde(default, rename = "antigravity_remote", skip_serializing)]
+    old_antigravity_remote: bool,
+    #[serde(default, rename = "antigravity_name", skip_serializing)]
+    old_antigravity_name: Option<String>,
     /// Name shown in Remote Control on your phone or laptop. The Claude app
     /// names the environment after the work folder, so it is also the
     /// name of each agent's work folder.
@@ -510,6 +505,33 @@ pub struct Run {
     /// permission requests the bridge answers by itself.
     #[serde(default, skip_serializing_if = "AutoAllow::is_ask")]
     pub auto_allow: AutoAllow,
+    /// Its maker's app reaching its chats, for the agents that have one
+    /// (see agents::Remote; Claude's Remote Control is the space's own
+    /// `remote_control`).
+    #[serde(default, skip_serializing_if = "RemoteSet::is_unset")]
+    pub remote: RemoteSet,
+}
+
+/// An agent's own app reaching its chats: Codex's (Settings >
+/// Connections, on devices paired with a code from the hub, through
+/// OpenAI's relay), Antigravity's (Remote Control, through Google: `agy
+/// remote-control serve` runs beside the chats of the hub's page).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct RemoteSet {
+    /// Off unless turned on.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub on: bool,
+    /// The name the app lists it under; the space's Remote Control name
+    /// (rc_name) unless set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+impl RemoteSet {
+    fn is_unset(&self) -> bool {
+        *self == RemoteSet::default()
+    }
 }
 
 /// Which permission requests of an agent behind the ACP bridge are
@@ -559,6 +581,7 @@ impl Run {
             dir: dir.to_string(),
             args: Vec::new(),
             auto_allow: AutoAllow::Ask,
+            remote: RemoteSet::default(),
         }
     }
 
@@ -690,9 +713,9 @@ impl Space {
             agents: vec![Run::new(agent, key, rc_name)],
             mode: Mode::Server,
             remote_control: true,
-            codex_remote: false,
-            antigravity_remote: false,
-            antigravity_name: None,
+            old_codex_remote: false,
+            old_antigravity_remote: false,
+            old_antigravity_name: None,
             rc_name: rc_name.to_string(),
             conversation: String::new(),
             created,
@@ -989,6 +1012,27 @@ impl State {
             }
             s.old_dir = None;
             s.old_args = None;
+            // Before v0.37: the apps' reach, said by the space.
+            let on = [
+                (
+                    crate::agents::CODEX,
+                    std::mem::take(&mut s.old_codex_remote),
+                ),
+                (
+                    crate::agents::ANTIGRAVITY,
+                    std::mem::take(&mut s.old_antigravity_remote),
+                ),
+            ];
+            for (agent, on) in on {
+                if let Some(r) = s.run_mut(agent).filter(|_| on) {
+                    r.remote.on = true;
+                }
+            }
+            if let Some(name) = s.old_antigravity_name.take() {
+                if let Some(r) = s.run_mut(crate::agents::ANTIGRAVITY) {
+                    r.remote.name = Some(name);
+                }
+            }
         }
         for s in self.spaces.values_mut() {
             let Some(host) = s.old_host.take() else {
@@ -1791,6 +1835,45 @@ since = 1
         assert_eq!(
             s.run("codex").unwrap().workdir(),
             std::path::PathBuf::from("/var/lib/blackthorn/spaces/c0dec0de/fig-claude")
+        );
+    }
+
+    #[test]
+    fn the_apps_reach_moves_from_the_space_to_its_agents() {
+        use crate::agents::{ANTIGRAVITY, CODEX};
+        let mut st = State::default();
+        let mut s = space("fig");
+        s.agents.push(Run::new(CODEX, "k2", "w"));
+        s.agents.push(Run::new(ANTIGRAVITY, "k3", "w"));
+        st.spaces.insert("one".into(), s);
+        let text = toml::to_string(&st).unwrap();
+        // As v0.36 wrote it.
+        let old = text.replacen(
+            "[spaces.one]\n",
+            "[spaces.one]\ncodex_remote = true\nantigravity_remote = true\nantigravity_name = \"agy one\"\n",
+            1,
+        );
+        assert_ne!(old, text, "{text}");
+        let mut back: State = toml::from_str(&old).unwrap();
+        back.upgrade();
+        let s = &back.spaces["one"];
+        assert!(!s.agents[0].remote.on, "Claude's is the space's own");
+        assert!(s.run(CODEX).unwrap().remote.on);
+        let agy = &s.run(ANTIGRAVITY).unwrap().remote;
+        assert!(agy.on);
+        assert_eq!(agy.name.as_deref(), Some("agy one"));
+        let new = toml::to_string(&back).unwrap();
+        assert!(
+            !new.contains("codex_remote") && !new.contains("antigravity_name"),
+            "{new}"
+        );
+        let mut again: State = toml::from_str(&new).unwrap();
+        again.upgrade();
+        assert_eq!(again.spaces["one"].agents, s.agents);
+        // One that never had them on has nothing written.
+        assert!(
+            !text.contains("[spaces.one.agents.remote]") && !text.contains("remote = {"),
+            "{text}"
         );
     }
 

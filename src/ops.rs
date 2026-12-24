@@ -3,7 +3,7 @@
 //! things. Functions that change state open (and lock) the context
 //! themselves and never print; they return what happened.
 
-use crate::agents::{Drive, SignIn};
+use crate::agents::{Drive, Remote, SignIn};
 use crate::config::{Config, CLAUDE};
 use crate::ctx::{self, Ctx};
 use crate::state::{
@@ -375,6 +375,13 @@ pub fn overview(with_version: bool) -> Result<Overview> {
                     }
                 })
                 .collect();
+            // What the space's agent with this app has set for it.
+            let reach = |app: Remote| {
+                s.agents
+                    .iter()
+                    .find(|r| cfg.spec(&r.agent).is_some_and(|a| a.remote == Some(app)))
+                    .map(|r| &r.remote)
+            };
             SpaceView {
                 name: name.clone(),
                 machines,
@@ -382,11 +389,10 @@ pub fn overview(with_version: bool) -> Result<Overview> {
                 agents,
                 mode: s.mode,
                 remote_control: s.remote_control,
-                codex_remote: s.codex_remote,
-                antigravity_remote: s.antigravity_remote,
-                antigravity_name: s
-                    .antigravity_name
-                    .clone()
+                codex_remote: reach(Remote::Codex).is_some_and(|r| r.on),
+                antigravity_remote: reach(Remote::Antigravity).is_some_and(|r| r.on),
+                antigravity_name: reach(Remote::Antigravity)
+                    .and_then(|r| r.name.clone())
                     .unwrap_or_else(|| s.rc_name.clone()),
                 bridged: s
                     .agents
@@ -2765,14 +2771,14 @@ pub fn space_set_antigravity_remote(name: &str, on: bool, by: &str) -> Result<()
         .spaces
         .get_mut(name)
         .with_context(|| format!("no space named {name:?} (thorn ls lists them)"))?;
-    if s.run(crate::config::ANTIGRAVITY).is_none() {
-        bail!("space {name} runs no Antigravity");
-    }
     let key = s.key.clone();
-    if s.antigravity_remote == on {
+    let Some(r) = s.run_mut(crate::config::ANTIGRAVITY) else {
+        bail!("space {name} runs no Antigravity");
+    };
+    if r.remote.on == on {
         return Ok(());
     }
-    s.antigravity_remote = on;
+    r.remote.on = on;
     ctx.commit()?;
     drop(ctx);
     crate::activity::record(
@@ -2801,16 +2807,16 @@ pub fn space_set_antigravity_name(name: &str, app_name: &str, by: &str) -> Resul
         .spaces
         .get_mut(name)
         .with_context(|| format!("no space named {name:?} (thorn ls lists them)"))?;
-    if s.run(crate::config::ANTIGRAVITY).is_none() {
-        bail!("space {name} runs no Antigravity");
-    }
     let key = s.key.clone();
     let new = (!app_name.is_empty() && app_name != s.rc_name).then(|| app_name.to_string());
     let shown = new.clone().unwrap_or_else(|| s.rc_name.clone());
-    if s.antigravity_name == new {
+    let Some(r) = s.run_mut(crate::config::ANTIGRAVITY) else {
+        bail!("space {name} runs no Antigravity");
+    };
+    if r.remote.name == new {
         return Ok(shown);
     }
-    s.antigravity_name = new;
+    r.remote.name = new;
     ctx.commit()?;
     drop(ctx);
     crate::activity::record(
@@ -2833,14 +2839,15 @@ pub fn space_set_codex_remote(name: &str, on: bool, by: &str) -> Result<bool> {
         .spaces
         .get_mut(name)
         .with_context(|| format!("no space named {name:?} (thorn ls lists them)"))?;
-    let Some(r) = s.run(crate::config::CODEX) else {
+    let key = s.key.clone();
+    let Some(r) = s.run_mut(crate::config::CODEX) else {
         bail!("space {name} runs no Codex");
     };
-    let (unit, key) = (paths::space_unit(&r.key), s.key.clone());
-    if s.codex_remote == on {
+    let unit = paths::space_unit(&r.key);
+    if r.remote.on == on {
         return Ok(false);
     }
-    s.codex_remote = on;
+    r.remote.on = on;
     ctx.commit()?;
     drop(ctx);
     crate::activity::record(
