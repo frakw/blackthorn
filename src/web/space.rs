@@ -626,10 +626,7 @@ pub(super) fn space_page(c: &Ctx, name: &str, archived: bool, flash: &Flash) -> 
         Err(r) => return r,
     };
     let Some(s) = o.spaces.iter().find(|s| s.name == name) else {
-        return Reply::Html(
-            404,
-            page(c, name, &format!("<h1>{}</h1>", t("No such space")), flash),
-        );
+        return nothing_here(c, name, t("No such space"), "/spaces", t("Spaces"), flash);
     };
     let n = url_encode(&s.name);
     let claude = s.has(crate::config::CLAUDE);

@@ -245,14 +245,13 @@ pub(super) fn host_page(c: &Ctx, name: &str, flash: &Flash) -> Reply {
         Err(r) => return r,
     };
     let Some(h) = o.hosts.iter().find(|h| h.name == name) else {
-        return Reply::Html(
-            404,
-            page(
-                c,
-                name,
-                &format!("<h1>{}</h1>", t("No such machine")),
-                flash,
-            ),
+        return nothing_here(
+            c,
+            name,
+            t("No such machine"),
+            "/hosts",
+            t("Machines"),
+            flash,
         );
     };
     let n = url_encode(&h.name);

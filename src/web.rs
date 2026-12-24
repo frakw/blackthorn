@@ -889,15 +889,7 @@ fn route(
                 space_post(&c, &space, "codex-new", form)
             }
         }
-        _ => Reply::Html(
-            404,
-            page(
-                &c,
-                t("Not found"),
-                &format!("<h1>{}</h1>", t("Not found")),
-                &Flash::default(),
-            ),
-        ),
+        _ => not_found(&c, &Flash::default()),
     }
 }
 

@@ -310,12 +310,29 @@ pub(super) fn ask_card(c: &Ctx, a: &crate::asks::Ask, back_to: &str) -> String {
 }
 
 pub(super) fn not_found(c: &Ctx, flash: &Flash) -> Reply {
+    nothing_here(c, t("Not found"), t("Not found"), "/", t("Map"), flash)
+}
+
+/// A page for what is not there (a wrong address, a space or a machine
+/// that is gone), with the way to where such things are listed.
+pub(super) fn nothing_here(
+    c: &Ctx,
+    title: &str,
+    what: &str,
+    list: &str,
+    list_name: &str,
+    flash: &Flash,
+) -> Reply {
     Reply::Html(
         404,
         page(
             c,
-            t("Not found"),
-            &format!("<h1>{}</h1>", t("Not found")),
+            title,
+            &format!(
+                "<h1>{}</h1><p><a class=\"btn\" href=\"{list}\">{}</a></p>",
+                esc(what),
+                esc(list_name)
+            ),
             flash,
         ),
     )
