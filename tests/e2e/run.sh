@@ -827,6 +827,13 @@ sick broken
 [ "$(hub systemctl is-active "blackthorn-space@$ks")" = active ] && ok "an agent that keeps ending leaves its unit active" || fail "unit of t1-sick"
 thorn ls | grep "^t1-sick " | grep -q "failed" && ok "and is failed all the same" || fail "broken: $(thorn ls)"
 thorn status | grep "t1-sick" | grep -q "failed.*thorn attach t1-sick" && ok "thorn status says where to look" || fail "broken status: $(thorn status)"
+# thorn doctor: the same, as a list of what to fix (and status 1), and a
+# report for someone who helps.
+d=$(thorn doctor 2>&1) && fail "doctor finds nothing wrong with a failed space: $d"
+echo "$d" | grep -q "the firewall is loaded" && echo "$d" | grep -A1 "FAIL  claude of space t1-sick failed" | grep -q -- "-> sudo thorn attach t1-sick --agent claude shows why" && ok "thorn doctor names what is wrong and what to do" || fail "doctor: $d"
+echo "$d" | grep -q "is \(inactive\|failed\|unknown\)$" && fail "doctor: a unit of the hub does not run: $d" || ok "and finds the hub's own services running"
+d=$(thorn doctor --report 2>&1 || true)
+echo "$d" | grep -q "^unit blackthorn-api.service: active" && echo "$d" | grep -q "^space t1-sick: claude failed" && echo "$d" | grep -q "the hub's log, its last lines:" && ok "thorn doctor --report adds the units, the spaces and the log" || fail "doctor report: $d"
 thorn agent ls t1-sick | grep -q "^claude .*failed" && ok "thorn agent ls agrees" || fail "broken agent ls: $(thorn agent ls t1-sick)"
 sleep 6
 thorn ls | grep "^t1-sick " | grep -q "failed" && ok "also between two tries" || fail "broken, later: $(thorn ls)"

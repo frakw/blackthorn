@@ -307,6 +307,7 @@ restores the old settings at any time.
 | `thorn init [--claude-from PATH] [--no-web]` | Set up the hub (the installer runs it); `--claude-from` copies a Claude Code binary in |
 | `thorn claude status` / `install` | Claude Code on the hub: its version; install or update it (Anthropic's installer) |
 | `thorn status [--json]` | The map: machines, the spaces on them, hub health |
+| `thorn doctor [--report]` | Checks what the hub needs to work, each finding with what to do; `--report` adds what someone helping you needs to see |
 | `thorn ls` | Spaces: machines, agents, logins, state, what they can reach |
 | `thorn new HOST [--agent A[,B]] [--name N] [--access user\|read-only] [--root 8h\|forever\|no] [--single] [--local] [--arg A]...` | Create a space on a machine, with one agent or several (`--agent claude,codex`) |
 | `thorn agent ls SPACE` / `agent add SPACE AGENT` / `agent rm SPACE AGENT [--purge]` | A space's agents: list, add one, take one away (its sign-in and chats are archived unless `--purge`) |

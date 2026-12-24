@@ -16,6 +16,7 @@ mod codex_bridge;
 mod config;
 mod config_cmd;
 mod ctx;
+mod doctor;
 mod export;
 mod firewall;
 mod harden;
@@ -80,6 +81,16 @@ enum Cmd {
         /// `thorn web enable`).
         #[arg(long)]
         no_web: bool,
+    },
+    /// Check what the hub needs to work, one thing at a time, each
+    /// finding with what to do about it.
+    Doctor {
+        /// Add what someone helping you needs to see: the system, the
+        /// units' states and the last lines of the hub's own log, with
+        /// e-mail addresses and long keys cut short. Read it before you
+        /// pass it on.
+        #[arg(long)]
+        report: bool,
     },
     /// The hub at a glance: machines and the spaces on them.
     Status {
@@ -1446,6 +1457,7 @@ fn run(cli: Cli) -> Result<()> {
             no_web,
         }),
         Cmd::Status { json } => view_cmd::status(json),
+        Cmd::Doctor { report } => doctor::run(report),
         Cmd::Ls => s::ls(),
         Cmd::New {
             host,

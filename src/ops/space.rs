@@ -1113,8 +1113,12 @@ pub fn space_screen(name: &str, agent: Option<&str>) -> Result<String> {
 }
 
 /// `text` with each e-mail address down to its first letter and its
-/// domain ("j…@example.com").
+/// domain ("j…@example.com"). A systemd unit of a template
+/// ("blackthorn-space@web.service") is none.
 pub fn hide_emails(text: &str) -> String {
+    const UNITS: [&str; 7] = [
+        "service", "timer", "socket", "target", "mount", "scope", "slice",
+    ];
     let b = text.as_bytes();
     let local = |c: u8| c.is_ascii_alphanumeric() || b"._%+-".contains(&c);
     let domain = |c: u8| c.is_ascii_alphanumeric() || b".-".contains(&c);
@@ -1138,6 +1142,7 @@ pub fn hide_emails(text: &str) -> String {
             || !host.contains('.')
             || tld.len() < 2
             || !tld.bytes().all(|c| c.is_ascii_alphabetic())
+            || UNITS.contains(&tld)
         {
             continue;
         }

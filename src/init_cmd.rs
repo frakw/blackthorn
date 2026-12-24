@@ -9,7 +9,7 @@ use std::io::IsTerminal;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 
-const NEEDED: &[(&str, &str)] = &[
+pub const NEEDED: &[(&str, &str)] = &[
     ("tmux", "tmux"),
     ("ssh", "openssh-client"),
     ("ssh-agent", "openssh-client"),

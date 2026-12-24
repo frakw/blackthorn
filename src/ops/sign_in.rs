@@ -698,6 +698,7 @@ mod tests {
             "user@host",
             "@mention and 5 @ 3",
             "ssh t1 uptime",
+            "blackthorn-space@web-claude.service: Main process exited",
             "",
             "名前@例え",
         ] {
