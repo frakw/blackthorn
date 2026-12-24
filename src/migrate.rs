@@ -47,12 +47,12 @@ impl Moved {
     /// Its page on the web.
     pub fn page(&self) -> String {
         format!(
-            "/space/{}/{}/{}",
+            "/space/{}/{}/chat/{}",
             crate::webauth::url_encode(&self.space),
             if self.bridged {
                 crate::webauth::url_encode(&self.agent)
             } else {
-                "chat".into()
+                crate::agents::CLAUDE.into()
             },
             self.id
         )

@@ -103,7 +103,7 @@ pub(super) fn archived_chats(c: &Ctx, s: &SpaceView, agent: &str, shown: bool) -
                     let back = if can_manage {
                         button(
                             c,
-                            &format!("/space/{n}/{a}/{}/unarchive", url_encode(&ch.id)),
+                            &format!("/space/{n}/{a}/chat/{}/unarchive", url_encode(&ch.id)),
                             t("Bring back"),
                             "",
                             "",
@@ -174,7 +174,7 @@ pub(super) fn bridged_chats_card(c: &Ctx, s: &SpaceView, agent: &str, archived: 
                         _ => format!("<span class=\"badge ok\">{state}</span>"),
                     };
                     format!(
-                        "<li class=\"chat\"><div class=\"chat-main\"><a class=\"chat-title\" href=\"/space/{n}/{a}/{id}\">{}</a>\
+                        "<li class=\"chat\"><div class=\"chat-main\"><a class=\"chat-title\" href=\"/space/{n}/{a}/chat/{id}\">{}</a>\
                          <span class=\"item-meta\">{} · <code>{}</code></span></div><div class=\"chat-actions\">{badge}</div></li>",
                         esc(if ch.title.is_empty() { t("(no message yet)") } else { ch.title.as_str() }),
                         ago(now.saturating_sub(ch.updated)),
@@ -659,7 +659,7 @@ pub(super) fn bridged_state_html(c: &Ctx, n: &str, id: &str, feed: &crate::bridg
     } else {
         feed.who.as_str()
     };
-    let here = format!("/space/{n}/{}/{}", url_encode(&feed.agent), esc(id));
+    let here = format!("/space/{n}/{}/chat/{}", url_encode(&feed.agent), esc(id));
     let action = format!("{here}/answer");
     let mut out = String::new();
     for a in &feed.asks {
@@ -888,11 +888,11 @@ pub(super) fn bridged_page(
             .get("turns")
             .map_or(String::new(), |_| format!("?turns={turns}"));
         return Reply::Redirect(
-            format!("/space/{n}/{}/{id}{q}", url_encode(&feed.agent)),
+            format!("/space/{n}/{}/chat/{id}{q}", url_encode(&feed.agent)),
             None,
         );
     }
-    let here = format!("/space/{n}/{agent}/{}", esc(id));
+    let here = format!("/space/{n}/{agent}/chat/{}", esc(id));
     let may = may_use_level(feed.level);
     let who = if feed.who.is_empty() {
         "Codex"
@@ -1138,7 +1138,7 @@ pub(super) fn bridged_post(
         return Reply::Json(404, "{\"error\":\"no such chat\"}".into());
     }
     let n = url_encode(name);
-    let here = format!("/space/{n}/{agent}/{id}");
+    let here = format!("/space/{n}/{agent}/chat/{id}");
     let js = f(form, "js") == "1";
     let answer = |r: std::result::Result<serde_json::Value, String>, ok: &str, to: &str| -> Reply {
         if js {
@@ -1480,7 +1480,7 @@ pub(super) fn bridged_new(c: &Ctx, name: &str, form: &HashMap<String, String>) -
         },
     ) {
         Ok(id) if crate::bridge::id_ok(&id) => {
-            Reply::Redirect(format!("/space/{n}/{agent}/{id}"), None)
+            Reply::Redirect(format!("/space/{n}/{agent}/chat/{id}"), None)
         }
         Ok(_) => back(
             &format!("/space/{n}#{agent}-chats"),

@@ -40,7 +40,11 @@ pub(super) fn chats_page(c: &Ctx, flash: &Flash) -> Reply {
             Ok(v) => rows.extend(v.into_iter().map(|ch| {
                 (
                     *s,
-                    format!("/space/{}/chat/{}", url_encode(&s.name), url_encode(&ch.id)),
+                    format!(
+                        "/space/{}/claude/chat/{}",
+                        url_encode(&s.name),
+                        url_encode(&ch.id)
+                    ),
                     if ch.title.is_empty() {
                         t("(no name yet)").to_string()
                     } else {
@@ -87,7 +91,7 @@ pub(super) fn chats_page(c: &Ctx, flash: &Flash) -> Reply {
                 (
                     *s,
                     format!(
-                        "/space/{}/{}/{}",
+                        "/space/{}/{}/chat/{}",
                         url_encode(&s.name),
                         url_encode(agent),
                         url_encode(&ch.id)

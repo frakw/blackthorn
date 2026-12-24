@@ -496,7 +496,7 @@ pub(super) fn space_post(
                                 text: text.into(),
                             },
                         );
-                        let to = format!("{here}/chat/{}", url_encode(&o.id));
+                        let to = format!("{here}/claude/chat/{}", url_encode(&o.id));
                         return back(
                             &to,
                             match sent {
@@ -518,7 +518,7 @@ pub(super) fn space_post(
                         (false, false, false) => t("back in that chat; it runs when the space starts"),
                     };
                     back(
-                        &format!("{here}/chat/{}", url_encode(&o.id)),
+                        &format!("{here}/claude/chat/{}", url_encode(&o.id)),
                         Ok(m.to_string()),
                     )
                 }

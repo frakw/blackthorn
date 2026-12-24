@@ -621,18 +621,65 @@ fn route(
             }
         }
         ("POST", ["space", _, action]) => space_post(&c, &name, action, form),
-        ("GET", ["space", _, "chat", id]) => chat_page(&c, &name, id, &flash),
+        // A chat, whichever agent's: /space/NAME/AGENT/chat/ID.
+        ("GET", ["space", _, agent, "chat", id]) if chat_agent_ok(agent) => {
+            if *agent == crate::agents::CLAUDE {
+                chat_page(&c, &name, id, &flash)
+            } else {
+                bridged_page(&c, &name, agent, id, query, &flash)
+            }
+        }
+        ("GET", ["space", _, agent, "chat", id, "feed"]) if chat_agent_ok(agent) => {
+            if *agent == crate::agents::CLAUDE {
+                chat_feed(&c, &name, id, query)
+            } else {
+                bridged_feed(&c, &name, agent, id, query)
+            }
+        }
+        ("GET", ["space", _, agent, "chat", id, "export"]) if chat_agent_ok(agent) => {
+            if *agent == crate::agents::CLAUDE {
+                chat_export(&c, &name, id, None, query)
+            } else {
+                chat_export(&c, &name, id, Some(agent), query)
+            }
+        }
+        ("POST", ["space", _, agent, "chat", id, action]) if chat_agent_ok(agent) => {
+            if *agent == crate::agents::CLAUDE {
+                chat_post(&c, &name, id, action, form)
+            } else {
+                bridged_post(&c, &name, agent, id, action, form)
+            }
+        }
+        // Addresses from before v0.38 (/space/NAME/chat/ID for Claude's,
+        // /space/NAME/AGENT/ID for the others): a chat's page goes to its
+        // address of now; what a page still open asks for and sends is
+        // answered as it was.
+        ("GET", ["space", _, "chat", id]) => Reply::Redirect(
+            with_query(
+                format!("/space/{}/claude/chat/{}", url_encode(&name), url_encode(id)),
+                query,
+            ),
+            None,
+        ),
         ("GET", ["space", _, "chat", id, "feed"]) => chat_feed(&c, &name, id, query),
         ("GET", ["space", _, "chat", id, "export"]) => chat_export(&c, &name, id, None, query),
         ("POST", ["space", _, "chat", id, action]) => chat_post(&c, &name, id, action, form),
         ("GET", ["space", _, "picture", agent, file]) => chat_picture(&c, &name, agent, file),
-        // A chat of an agent behind a bridge: /space/NAME/antigravity/ID.
         ("GET", ["space", _, agent, id, "export"]) if agent_ok(agent) => {
             chat_export(&c, &name, id, Some(agent), query)
         }
-        ("GET", ["space", _, agent, id]) if agent_ok(agent) => {
-            bridged_page(&c, &name, agent, id, query, &flash)
-        }
+        ("GET", ["space", _, agent, id]) if agent_ok(agent) => Reply::Redirect(
+            with_query(
+                format!(
+                    "/space/{}/{}/chat/{}",
+                    url_encode(&name),
+                    url_encode(agent),
+                    url_encode(id)
+                ),
+                query,
+            ),
+            None,
+        ),
         ("GET", ["space", _, agent, id, "feed"]) if agent_ok(agent) => {
             bridged_feed(&c, &name, agent, id, query)
         }
@@ -825,6 +872,25 @@ fn route(
 }
 
 /// An agent's name as it may stand in a path.
+/// An agent's name in a chat's address: not a word that stands there for
+/// something else.
+fn chat_agent_ok(agent: &str) -> bool {
+    agent_ok(agent) && !matches!(agent, "chat" | "picture" | "screen")
+}
+
+/// `path` with the request's query again.
+fn with_query(path: String, query: &HashMap<String, String>) -> String {
+    let mut q: Vec<String> = query
+        .iter()
+        .map(|(k, v)| format!("{}={}", url_encode(k), url_encode(v)))
+        .collect();
+    if q.is_empty() {
+        return path;
+    }
+    q.sort();
+    format!("{path}?{}", q.join("&"))
+}
+
 fn agent_ok(agent: &str) -> bool {
     (1..=32).contains(&agent.len())
         && agent
@@ -1196,6 +1262,10 @@ fn next_page(next: &str) -> String {
 fn page_of(method: &str, path: &str, query: &HashMap<String, String>) -> String {
     let seg: Vec<&str> = path.trim_matches('/').split('/').collect();
     match seg.as_slice() {
+        ["space", n, agent, "chat", id, _] => return format!("/space/{n}/{agent}/chat/{id}"),
+        // A chat's page itself.
+        ["space", _, _, "chat", _] => {}
+        // (Addresses from before v0.38: /space/N/chat/ID, /space/N/AGENT/ID.)
         ["space", n, agent, id, _] if *agent != "picture" => {
             return format!("/space/{n}/{agent}/{id}")
         }
@@ -1283,6 +1353,18 @@ mod tests {
         assert_eq!(
             page_of("POST", "/space/a/chat/i/send", &none),
             "/space/a/chat/i"
+        );
+        assert_eq!(
+            page_of("POST", "/space/a/claude/chat/i/send", &none),
+            "/space/a/claude/chat/i"
+        );
+        assert_eq!(
+            page_of("GET", "/space/a/codex/chat/i/feed", &none),
+            "/space/a/codex/chat/i"
+        );
+        assert_eq!(
+            page_of("GET", "/space/a/codex/chat/i", &none),
+            "/space/a/codex/chat/i"
         );
         assert_eq!(page_of("POST", "/space/a/start", &none), "/space/a");
         assert_eq!(page_of("POST", "/logout", &none), "/");

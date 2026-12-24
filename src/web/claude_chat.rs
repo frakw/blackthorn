@@ -148,7 +148,7 @@ pub(super) fn chat_state_html(c: &Ctx, n: &str, id: &str, feed: &crate::chat::Fe
     let may = c.chat && may_use(feed);
     let key = |k: &str, label: &str, class: &str| {
         format!(
-            "<form method=\"post\" action=\"/space/{n}/chat/{id}/key\" class=\"inline chat-key\">{}\
+            "<form method=\"post\" action=\"/space/{n}/claude/chat/{id}/key\" class=\"inline chat-key\">{}\
              <input type=\"hidden\" name=\"key\" value=\"{}\"><button class=\"{class}\">{}</button></form>",
             csrf(c),
             esc(k),
@@ -156,7 +156,7 @@ pub(super) fn chat_state_html(c: &Ctx, n: &str, id: &str, feed: &crate::chat::Fe
         )
     };
     let sc = &feed.screen;
-    let back_to = format!("/space/{n}/chat/{id}");
+    let back_to = format!("/space/{n}/claude/chat/{id}");
     let asks: String = feed.asks.iter().map(|a| ask_card(c, a, &back_to)).collect();
     let state = match sc.state.as_str() {
         "busy" => format!(
@@ -432,7 +432,7 @@ pub(super) fn chat_page(c: &Ctx, name: &str, id: &str, flash: &Flash) -> Reply {
         String::new()
     } else if !c.chat {
         format!(
-            "<form method=\"post\" action=\"/space/{n}/chat/{id}/unlock\" class=\"card stack chat-unlock\">{}\
+            "<form method=\"post\" action=\"/space/{n}/claude/chat/{id}/unlock\" class=\"card stack chat-unlock\">{}\
              <h2>{}</h2><p class=\"hint\">{}</p>\
              <label>{} <input name=\"password\" type=\"password\" autocomplete=\"current-password\" required></label>\
              {}<div><button class=\"primary\">{}</button></div></form>",
@@ -447,7 +447,7 @@ pub(super) fn chat_page(c: &Ctx, name: &str, id: &str, flash: &Flash) -> Reply {
         )
     } else {
         format!(
-            "<form method=\"post\" action=\"/space/{n}/chat/{id}/send\" id=\"composer\" class=\"composer\">{}\
+            "<form method=\"post\" action=\"/space/{n}/claude/chat/{id}/send\" id=\"composer\" class=\"composer\">{}\
              <div id=\"attached\" class=\"attached\"></div>\
              <div class=\"composer-row\">\
              <div class=\"plus-wrap\"><button type=\"button\" class=\"plus\" id=\"plus\" aria-label=\"{add}\" hidden>+</button>\
@@ -476,7 +476,7 @@ pub(super) fn chat_page(c: &Ctx, name: &str, id: &str, flash: &Flash) -> Reply {
         )
     };
     let body = format!(
-        "<div class=\"chat-page\" data-feed=\"/space/{n}/chat/{id}/feed\" data-offset=\"{}\" data-csrf=\"{}\">\
+        "<div class=\"chat-page\" data-feed=\"/space/{n}/claude/chat/{id}/feed\" data-offset=\"{}\" data-csrf=\"{}\">\
          <div class=\"page-head\"><div><p class=\"crumbs\"><a href=\"/space/{n}#chats\">← {}</a></p>\
          <h1 class=\"chat-h\">{}</h1></div><div class=\"buttons\">{}<code class=\"hint\">{}</code></div></div>\
          <div class=\"chat-log\" id=\"chat-log\" aria-live=\"polite\" translate=\"no\">{}{}</div>\
@@ -486,10 +486,10 @@ pub(super) fn chat_page(c: &Ctx, name: &str, id: &str, flash: &Flash) -> Reply {
         esc(name),
         esc(if feed.title.is_empty() { t("Chat") } else { feed.title.as_str() }),
         (if feed.level >= Some(crate::state::Level::Manage) {
-            move_pop(c, name, &format!("/space/{n}/chat/{id}"), true)
+            move_pop(c, name, &format!("/space/{n}/claude/chat/{id}"), true)
         } else {
             String::new()
-        }) + &export_pop(&format!("/space/{n}/chat/{id}")),
+        }) + &export_pop(&format!("/space/{n}/claude/chat/{id}")),
         esc(&id[..8.min(id.len())]),
         if feed.cut {
             format!(
@@ -729,7 +729,7 @@ pub(super) fn chat_post(
     if !chat_id_ok(id) {
         return Reply::Json(404, "{\"error\":\"no such chat\"}".into());
     }
-    let here = format!("/space/{}/chat/{id}", url_encode(name));
+    let here = format!("/space/{}/claude/chat/{id}", url_encode(name));
     let js = f(form, "js") == "1";
     let answer = |r: std::result::Result<serde_json::Value, String>, ok: &str| -> Reply {
         if js {

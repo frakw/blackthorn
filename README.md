@@ -464,8 +464,9 @@ Gemini API key from Google AI Studio goes to the space's
 Antigravity reads its instructions from `AGENTS.md`, asks before what it is
 unsure of (the chat shows what and waits for your answer, as for Codex),
 and `thorn chat` works on its chats as on Codex's.
-Its chats are at `/space/SPACE/antigravity/ID` (older links that say
-`codex` lead there).
+Every chat is at `/space/SPACE/AGENT/chat/ID` (`claude`, `codex`,
+`antigravity`, or an agent of your own); addresses from before v0.38 lead
+there.
 
 Each chat has its own model and thinking level, picked under the message
 box or with `--model` and `--effort`, from what Antigravity offers the

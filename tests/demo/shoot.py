@@ -106,7 +106,7 @@ def webkit(p):
     ctx = wk.new_context(viewport={"width": 1280, "height": 800},
                          device_scale_factor=2, color_scheme="light")
     page = ctx.new_page()
-    chat = f"/space/web-claude/chat/{web_chat}"
+    chat = f"/space/web-claude/claude/chat/{web_chat}"
 
     def model_menu(pg):
         btn = pg.locator("#model-btn")
@@ -156,9 +156,9 @@ def webkit(p):
                                    before=new_space)),
     ]
     if codex_chat != "none":
-        steps.append(("codex", lambda: shot(page, f"/space/ci-codex/codex/{codex_chat}",
+        steps.append(("codex", lambda: shot(page, f"/space/ci-codex/codex/chat/{codex_chat}",
                                             "webkit-codex", settle=2500)))
-        steps.append(("new view", lambda: shot(page, f"/space/ci-codex/codex/{codex_chat}",
+        steps.append(("new view", lambda: shot(page, f"/space/ci-codex/codex/chat/{codex_chat}",
                                                "webkit-codex-new-view", settle=2500,
                                                before=lambda p: p.locator('button[name="view"]').click())))
     for name, step in steps:
@@ -232,10 +232,10 @@ def films(browser, state):
     scene("/", "The map: your machines, and the spaces that may reach them", 4500)
     scene("/spaces", "A space: one agent, the machines you give it, and how far it may go", 4000, scroll(500))
     scene("/space/web-claude", "Its page: chats, a live terminal, its machines and logins", 4000, scroll(700))
-    scene(f"/space/web-claude/chat/{web_chat}", "Chat from any browser: answers, tools and edits as they come",
+    scene(f"/space/web-claude/claude/chat/{web_chat}", "Chat from any browser: answers, tools and edits as they come",
           2500, type_message)
     scene("/approvals", "Root on approval: each command waits for you to press Approve", 3500)
-    scene(f"/space/ci-codex/codex/{codex_chat}", "Codex and Antigravity too, behind the hub's bridge", 3500)
+    scene(f"/space/ci-codex/codex/chat/{codex_chat}", "Codex and Antigravity too, behind the hub's bridge", 3500)
     scene("/host/web-01", "Every machine: the logins it has for each space, and its keys", 3500, scroll(500))
     scene("/", "blackthorn · open source · blackthorn.frakw.work", 3000)
     video = page.video
@@ -252,10 +252,10 @@ with sync_playwright() as p:
                                device_scale_factor=2, color_scheme="light")
     page = desk.new_page()
     sign_in(page)
-    unlock(page, f"/space/web-claude/chat/{web_chat}")
+    unlock(page, f"/space/web-claude/claude/chat/{web_chat}")
     shot(page, "/", "map", element="section.graph-card", before=fit)
     shot(page, "/spaces", "spaces")
-    shot(page, f"/space/web-claude/chat/{web_chat}", "chat", settle=2500)
+    shot(page, f"/space/web-claude/claude/chat/{web_chat}", "chat", settle=2500)
     shot(page, "/approvals", "approvals")
     shot(page, "/host/web-01", "machine", element='section.card:has(h2:text-is("Logins"))')
     shot(page, "/chats", "chats")
@@ -279,7 +279,7 @@ with sync_playwright() as p:
                                 device_scale_factor=3, is_mobile=True, has_touch=True,
                                 color_scheme="light", storage_state=desk.storage_state())
     page = phone.new_page()
-    shot(page, f"/space/nas-claude/chat/{nas_chat}", "phone-approve", settle=2500)
+    shot(page, f"/space/nas-claude/claude/chat/{nas_chat}", "phone-approve", settle=2500)
     shot(page, "/spaces", "phone-spaces")
     too_wide += widths(page, "phone", True)
     shot(page, "/", "phone-map", full=True)
@@ -297,7 +297,7 @@ with sync_playwright() as p:
         shot(page, "/", f"lang-{lang}-map", full=True, before=fit)
         shot(page, "/spaces", f"lang-{lang}-spaces", full=True)
         shot(page, "/space/web-claude", f"lang-{lang}-space", full=True)
-        shot(page, f"/space/nas-claude/chat/{nas_chat}", f"lang-{lang}-chat", settle=2500)
+        shot(page, f"/space/nas-claude/claude/chat/{nas_chat}", f"lang-{lang}-chat", settle=2500)
         shot(page, "/settings", f"lang-{lang}-settings", full=True)
         shot(page, "/account", f"lang-{lang}-account", full=True)
 

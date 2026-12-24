@@ -1126,7 +1126,7 @@ pub(super) fn chats_card(c: &Ctx, s: &SpaceView) -> String {
             )
         };
         rows.push_str(&format!(
-            "<li class=\"chat\"><div class=\"chat-main\"><a class=\"chat-title\" href=\"/space/{n}/chat/{id}\">{}</a>\
+            "<li class=\"chat\"><div class=\"chat-main\"><a class=\"chat-title\" href=\"/space/{n}/claude/chat/{id}\">{}</a>\
              <span class=\"item-meta\">{} · {} · <code>{}</code></span></div>\
              <div class=\"chat-actions\">{side}</div></li>",
             esc(&ch.title),

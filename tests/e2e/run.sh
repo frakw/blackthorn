@@ -295,9 +295,9 @@ echo "$md" | grep -q "^# check the disks" && echo "$md" | grep -q "^## Claude" &
 oa=$(thorn chat export t1-claude 4a1f -f openai 2>&1)
 echo "$oa" | grep -q '"content": "Disks are \*\*fine\*\*"' && echo "$oa" | grep -q '"model": "claude-fable-5-2"' && ok "and the chat messages in OpenAI's format" || fail "chat export openai: $oa"
 thorn chat export t1-claude 4a1f -f json -o /tmp/chat.json | grep -q "wrote /tmp/chat.json" && hub grep -q '"format": "blackthorn.chat/1"' /tmp/chat.json && ok "and all of it as JSON, to a file" || fail "chat export json"
-h=$(admin curl -s -D - -b /tmp/jar "http://$HUB:7180/space/t1-claude/chat/$cid/export?format=html")
+h=$(admin curl -s -D - -b /tmp/jar "http://$HUB:7180/space/t1-claude/claude/chat/$cid/export?format=html")
 echo "$h" | grep -qi 'content-disposition: attachment; filename="t1-claude-check-the-disks-4a1f0c2e.html"' && echo "$h" | grep -q "<strong>fine</strong>" && ok "the web gives an HTML file to save" || fail "web chat export: $(echo "$h" | head -c 600)"
-web_get "/space/t1-claude/chat/$cid" | grep -q "Export this chat" && ok "from the chat page's Export button" || fail "export button"
+web_get "/space/t1-claude/claude/chat/$cid" | grep -q "Export this chat" && ok "from the chat page's Export button" || fail "export button"
 thorn chat rm t1-claude 5b2e1d3f 2>&1 | grep -q "no chat" && ok "and will not delete through one" || fail "rm through a link"
 thorn chat rm t1-claude 4a1f 2>&1 | grep -q "running" && ok "a chat in use is not deleted" || fail "chat rm while in use"
 hub touch -h -d '2 hours ago' "$dir/$cid.jsonl"
@@ -343,21 +343,21 @@ hub test -e "$dir/$wid.jsonl" && fail "the window chat's transcript is still the
 
 say "a chat on the web: read along, unlock, type, answer, files"
 r=$(web_post /space/t1-claude/chat-new --data-urlencode "csrf=$C" --data-urlencode "title=web chat")
-case "$r" in *"/space/t1-claude/chat/"*"?ok=new%20chat"*) ok "a new chat opens its own page";; *) fail "chat-new redirect: $r";; esac
+case "$r" in *"/space/t1-claude/claude/chat/"*"?ok=new%20chat"*) ok "a new chat opens its own page";; *) fail "chat-new redirect: $r";; esac
 nid=$(echo "$r" | sed 's#.*/chat/\([0-9a-f-]*\).*#\1#')
 sleep 2
-web_get "/space/t1-claude/chat/$nid" | grep -q "Type into chats from this browser" && ok "typing needs an unlock first" || fail "no unlock form: $(web_get "/space/t1-claude/chat/$nid" | head -c 800)"
-chat_post() { local a=$1; shift; admin curl -s -b /tmp/jar -c /tmp/jar --data-urlencode "csrf=$C" --data-urlencode "js=1" "$@" "http://$HUB:7180/space/t1-claude/chat/$nid/$a"; }
+web_get "/space/t1-claude/claude/chat/$nid" | grep -q "Type into chats from this browser" && ok "typing needs an unlock first" || fail "no unlock form: $(web_get "/space/t1-claude/claude/chat/$nid" | head -c 800)"
+chat_post() { local a=$1; shift; admin curl -s -b /tmp/jar -c /tmp/jar --data-urlencode "csrf=$C" --data-urlencode "js=1" "$@" "http://$HUB:7180/space/t1-claude/claude/chat/$nid/$a"; }
 chat_post send --data-urlencode "text=hi" | grep -q "may not type" && ok "a message is refused before the unlock" || fail "send without unlock"
-r=$(web_post "/space/t1-claude/chat/$nid/unlock" --data-urlencode "csrf=$C" --data-urlencode "password=$PASSWORD" --data-urlencode "code=000000")
+r=$(web_post "/space/t1-claude/claude/chat/$nid/unlock" --data-urlencode "csrf=$C" --data-urlencode "password=$PASSWORD" --data-urlencode "code=000000")
 case "$r" in *"err="*) ok "a wrong code does not unlock";; *) fail "unlock with a wrong code: $r";; esac
-r=$(web_post "/space/t1-claude/chat/$nid/unlock" --data-urlencode "csrf=$C" --data-urlencode "password=$PASSWORD" --data-urlencode "code=$(fresh_code $WEB_SECRET)")
+r=$(web_post "/space/t1-claude/claude/chat/$nid/unlock" --data-urlencode "csrf=$C" --data-urlencode "password=$PASSWORD" --data-urlencode "code=$(fresh_code $WEB_SECRET)")
 case "$r" in *"ok=unlocked"*) ok "password and code unlock this browser";; *) fail "unlock: $r";; esac
 admin grep -q bt_chat /tmp/jar && ok "kept in a cookie of its own" || fail "no chat cookie"
-web_get "/space/t1-claude/chat/$nid" | grep -q 'id="composer"' && ok "then the page offers a message box" || fail "no composer"
+web_get "/space/t1-claude/claude/chat/$nid" | grep -q 'id="composer"' && ok "then the page offers a message box" || fail "no composer"
 chat_post send --data-urlencode "text=check the \"disks\" & more" | grep -q '"ok":"sent"' && ok "a message sent from the web" || fail "send: $(chat_post send --data-urlencode 'text=x')"
 sleep 2
-feed=$(web_get "/space/t1-claude/chat/$nid/feed")
+feed=$(web_get "/space/t1-claude/claude/chat/$nid/feed")
 echo "$feed" | grep -q 'check the &quot;disks&quot; &amp; more' && ok "it reached the chat, as typed" || fail "feed: $feed"
 echo "$feed" | grep -q '<strong>heard</strong>' && ok "and Claude's answer reads as Markdown" || fail "answer in feed: $feed"
 thorn chat send t1-claude "${nid%%-*}" ask | grep -q sent && ok "thorn chat send" || fail "thorn chat send"
@@ -366,12 +366,12 @@ r=$(web_post /space/t1-claude/chat-new --data-urlencode "csrf=$C" --data-urlenco
 case "$r" in *"/chat/"*"started%20with%20your%20message"*) ok "a new chat can start with a first message";; *) fail "chat-new with text: $r";; esac
 fid=$(echo "$r" | sed 's#.*/chat/\([0-9a-f-]*\).*#\1#')
 sleep 2
-web_get "/space/t1-claude/chat/$fid/feed" | grep -q "first words here" && ok "which reaches the chat" || fail "first message: $(web_get "/space/t1-claude/chat/$fid/feed")"
+web_get "/space/t1-claude/claude/chat/$fid/feed" | grep -q "first words here" && ok "which reaches the chat" || fail "first message: $(web_get "/space/t1-claude/claude/chat/$fid/feed")"
 thorn chat ls t1-claude | grep -q "  named web\|first words here" && ok "listed by its name, without its id's start" || fail "named chat in ls: $(thorn chat ls t1-claude)"
 thorn chat new t1-claude --name "cli named" --message "cli words" | grep -q "sent the first message" && ok "thorn chat new --message" || fail "chat new --message"
 web_get /chats | grep -q 'name="text"' && ok "the Chats page asks for a first message for Claude too" || fail "chats page message field"
 sleep 2
-feed=$(web_get "/space/t1-claude/chat/$nid/feed")
+feed=$(web_get "/space/t1-claude/claude/chat/$nid/feed")
 echo "$feed" | grep -q '"state":"asking"' && ok "a question is seen" || fail "asking: $feed"
 echo "$feed" | grep -q 'Do you want to proceed?' && ok "with its text" || fail "question text: $feed"
 chat_post send --data-urlencode "text=yes" | grep -q "answer it first" && ok "nothing is typed while Claude asks" || fail "send while asking"
@@ -379,28 +379,28 @@ chat_post key --data-urlencode "key=7" | grep -q "not asking that" && ok "a choi
 chat_post key --data-urlencode "key=C-c" | grep -q "does not press" && ok "and so is any other key" || fail "key C-c"
 chat_post key --data-urlencode "key=1" | grep -q '"ok":"pressed"' && ok "a choice pressed from the web" || fail "key 1"
 sleep 2
-web_get "/space/t1-claude/chat/$nid/feed" | grep -q '"state":"idle"' && ok "and the question is gone" || fail "after the answer: $(web_get "/space/t1-claude/chat/$nid/feed")"
-web_get "/space/t1-claude/chat/$nid/feed" | grep -q 'answered 1' && ok "Claude got that answer" || fail "answer not given"
+web_get "/space/t1-claude/claude/chat/$nid/feed" | grep -q '"state":"idle"' && ok "and the question is gone" || fail "after the answer: $(web_get "/space/t1-claude/claude/chat/$nid/feed")"
+web_get "/space/t1-claude/claude/chat/$nid/feed" | grep -q 'answered 1' && ok "Claude got that answer" || fail "answer not given"
 r=$(chat_post chat-upload --data-urlencode "filename=../../evil name.txt" --data-urlencode "data=$(printf 'hello file' | base64)")
 up=$(echo "$r" | sed -n 's/.*"data":"\([^"]*\)".*/\1/p')
 case "$up" in .uploads/*-evil-name.txt) ok "a file saved for the chat, its name made safe";; *) fail "upload: $r";; esac
 w="/var/lib/blackthorn/spaces/$k1/t1-claude"
 [ "$(hub cat "$w/$up")" = "hello file" ] && ok "in the chat's folder" || fail "uploaded file: $(hub ls -la "$w/.uploads")"
 [ "$(hub stat -c '%U %a' "$w/$up")" = "bt-$k1 600" ] && ok "owned by the space, private" || fail "upload owner: $(hub stat -c '%U %a' "$w/$up")"
-web_get "/space/t1-claude/chat/$nid" | grep -q 'data-cmd="/compact"' && ok "slash commands offered" || fail "no slash commands"
-web_get "/space/t1-claude/chat/$nid" | grep -q 'data-send="/effort xhigh"' && ok "and model and effort choices" || fail "no model menu"
-chat_post send --data-urlencode "text=/model sonnet" | grep -q '"ok":"sent"' && sleep 1 && web_get "/space/t1-claude/chat/$nid/feed?from=0" | grep -q '/model sonnet' && ok "a model chosen is sent as /model" || fail "/model not sent"
+web_get "/space/t1-claude/claude/chat/$nid" | grep -q 'data-cmd="/compact"' && ok "slash commands offered" || fail "no slash commands"
+web_get "/space/t1-claude/claude/chat/$nid" | grep -q 'data-send="/effort xhigh"' && ok "and model and effort choices" || fail "no model menu"
+chat_post send --data-urlencode "text=/model sonnet" | grep -q '"ok":"sent"' && sleep 1 && web_get "/space/t1-claude/claude/chat/$nid/feed?from=0" | grep -q '/model sonnet' && ok "a model chosen is sent as /model" || fail "/model not sent"
 web_get /account | grep -q "may type into chats" && ok "the unlock is listed with the logins" || fail "unlock not on the account page"
-web_get "/space/t1-claude/chat/0000aaaa/feed" | grep -q '"error"' && ok "an unknown chat is an error" || fail "unknown chat feed"
+web_get "/space/t1-claude/claude/chat/0000aaaa/feed" | grep -q '"error"' && ok "an unknown chat is an error" || fail "unknown chat feed"
 # A dialog of Claude Code's own stands over its input line.
 thorn chat send t1-claude "${nid%%-*}" dialog >/dev/null; sleep 1
-feed=$(web_get "/space/t1-claude/chat/$nid/feed")
+feed=$(web_get "/space/t1-claude/claude/chat/$nid/feed")
 echo "$feed" | grep -q '"state":"asking"' && echo "$feed" | grep -q 'Teach auto mode' && ok "a dialog over the input line is a question too" || fail "dialog: $feed"
 chat_post send --data-urlencode "text=lost words" | grep -q "answer it first" && ok "and nothing is typed under it" || fail "send under a dialog"
 web_get "/space/t1-claude" | grep -q 'class="badge warn">waiting for you' && ok "the space's page says the chat waits for you" || fail "no waiting badge: $(web_get /space/t1-claude | grep -o '<li class="chat">.\{0,600\}' | head -c 1500)"
 chat_post key --data-urlencode "key=2" | grep -q '"ok":"pressed"' && ok "its choice is pressed from the web" || fail "dialog key"
 sleep 1
-web_get "/space/t1-claude/chat/$nid/feed" | grep -q 'dialog answered 2' && ok "and reaches Claude" || fail "dialog answer: $(web_get "/space/t1-claude/chat/$nid/feed")"
+web_get "/space/t1-claude/claude/chat/$nid/feed" | grep -q 'dialog answered 2' && ok "and reaches Claude" || fail "dialog answer: $(web_get "/space/t1-claude/claude/chat/$nid/feed")"
 # Claude Code that does not take a message: said so, not recorded as sent.
 thorn chat send t1-claude "${nid%%-*}" deaf >/dev/null; sleep 1
 r=$(chat_post send --data-urlencode "text=unheard words")
@@ -435,7 +435,7 @@ hub test -e "$w/.uploads/1-old.txt" && fail "an old upload stayed" || ok "and so
 hub test -e "$w/.uploads/2-new.txt" && hub test -e "$w/$up" && ok "newer ones stay" || fail "new uploads went: $(hub ls -la "$w/.uploads")"
 hub rm -rf /var/lib/blackthorn/archive/new-space-0000
 thorn config set keep.archive_days 0 >/dev/null; thorn config set keep.upload_days 0 >/dev/null
-web_get "/space/t1-claude/chat/$nid/feed?from=0" | grep -qF 'class=\"by\">frakw<' && ok "a message from the web shows who sent it" || fail "no sender: $(web_get "/space/t1-claude/chat/$nid/feed?from=0" | head -c 400)"
+web_get "/space/t1-claude/claude/chat/$nid/feed?from=0" | grep -qF 'class=\"by\">frakw<' && ok "a message from the web shows who sent it" || fail "no sender: $(web_get "/space/t1-claude/claude/chat/$nid/feed?from=0" | head -c 400)"
 thorn log t1-claude | grep -q "frakw sent: check the" && ok "and the space's log records it" || fail "log: $(thorn log t1-claude | tail -5)"
 thorn log t1-claude | grep -q 'frakw: answered' && ok "with the answers pressed" || fail "answer not logged"
 
@@ -457,8 +457,8 @@ pat_get /settings | grep -q "only a hub admin" && ok "settings are for hub admin
 pat_get / | grep -q 'href="/hosts"' && fail "the menu offers Machines" || ok "and the menu leaves them out"
 thorn share t1-claude pat view | grep -q "shared with pat: view" && ok "thorn share ... view" || fail "share view"
 pat_get /spaces | grep -q "t1-claude" && ok "now it sees that space" || fail "shared space not listed"
-pat_get "/space/t1-claude/chat/$nid/feed?from=0" | grep -q 'check the' && ok "and reads its chats" || fail "view chat"
-pat_get "/space/t1-claude/chat/$nid" | grep -q 'needs <b>use</b>' && ok "without a message box" || fail "composer for a viewer"
+pat_get "/space/t1-claude/claude/chat/$nid/feed?from=0" | grep -q 'check the' && ok "and reads its chats" || fail "view chat"
+pat_get "/space/t1-claude/claude/chat/$nid" | grep -q 'needs <b>use</b>' && ok "without a message box" || fail "composer for a viewer"
 r=$(pat_post /space/t1-claude/restart --data-urlencode "csrf=$PC")
 case "$r" in *"that%20needs%20use"*) ok "it may not restart the space";; *) fail "viewer restart: $r";; esac
 thorn share t1-claude pat use >/dev/null
@@ -466,8 +466,8 @@ r=$(pat_post /space/t1-claude/chat-new --data-urlencode "csrf=$PC" --data-urlenc
 case "$r" in *"/chat/"*) ok "with use, it starts a chat";; *) fail "pat chat-new: $r";; esac
 pid=$(echo "$r" | sed 's#.*/chat/\([0-9a-f-]*\).*#\1#')
 sleep 2
-pat_post "/space/t1-claude/chat/$pid/unlock" --data-urlencode "csrf=$PC" --data-urlencode "password=$PASSWORD" --data-urlencode "code=$(fresh_code $PAT_SECRET)" >/dev/null
-admin curl -s -b /tmp/jar3 -c /tmp/jar3 --data-urlencode "csrf=$PC" --data-urlencode "js=1" --data-urlencode "text=hello from pat" "http://$HUB:7180/space/t1-claude/chat/$pid/send" | grep -q '"ok":"sent"' && ok "and types into it" || fail "pat send"
+pat_post "/space/t1-claude/claude/chat/$pid/unlock" --data-urlencode "csrf=$PC" --data-urlencode "password=$PASSWORD" --data-urlencode "code=$(fresh_code $PAT_SECRET)" >/dev/null
+admin curl -s -b /tmp/jar3 -c /tmp/jar3 --data-urlencode "csrf=$PC" --data-urlencode "js=1" --data-urlencode "text=hello from pat" "http://$HUB:7180/space/t1-claude/claude/chat/$pid/send" | grep -q '"ok":"sent"' && ok "and types into it" || fail "pat send"
 sleep 2
 thorn log t1-claude | grep -q "pat sent: hello from pat" && ok "recorded as sent by pat" || fail "pat's message not recorded: $(thorn log t1-claude | tail -3)"
 r=$(pat_post /space/t1-claude/rm --data-urlencode "csrf=$PC" --data-urlencode "code=$(fresh_code $PAT_SECRET)")
@@ -483,11 +483,11 @@ thorn web user rm pat >/dev/null
 hub grep -q '"pat"\|pat = \|owner = "pat"' /var/lib/blackthorn/state.toml && fail "the removed account still has shares" || ok "a removed account keeps no shares"
 big=6b1e0c2e-1111-4222-8333-444455556666
 hub runuser -u "bt-$k1" -- sh -c "echo '{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"first of many\"}}' > '$dir/$big.jsonl'; yes '{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"$(printf '%01000d' 0)\"}]}}' | head -n 6000 >> '$dir/$big.jsonl'"
-page=$(web_get "/space/t1-claude/chat/$big")
+page=$(web_get "/space/t1-claude/claude/chat/$big")
 echo "$page" | grep -q 'id="chat-older"' && ok "a long chat offers its earlier messages" || fail "no Load earlier: $(echo "$page" | head -c 600)"
 echo "$page" | grep -q "first of many" && fail "the whole long chat was sent" || ok "without sending them all at once"
 st=$(echo "$page" | sed -n 's/.*id="chat-older" data-start="\([0-9]*\)".*/\1/p')
-more=$(web_get "/space/t1-claude/chat/$big/feed?before=$st")
+more=$(web_get "/space/t1-claude/claude/chat/$big/feed?before=$st")
 echo "$more" | grep -q "first of many" && echo "$more" | grep -q '"cut":false' && ok "and loads them when asked" || fail "earlier: $(echo "$more" | head -c 300)"
 hub rm -f "$dir/$big.jsonl"
 sleep 3
@@ -940,7 +940,7 @@ say "a new chat with a name"
 thorn chat new t2-claude --name "disk check" >/dev/null
 sleep 3
 hub tail -1 "/var/lib/blackthorn/spaces/$k2/fake-claude.args" | grep -Eq -- "--name [0-9a-f]{8} disk check" && ok "the new chat starts with the id's start and its name" || fail "chat name: $(hub tail -1 "/var/lib/blackthorn/spaces/$k2/fake-claude.args")"
-web_get /chats | grep -q 'href="/space/t2-claude/chat/' && ok "the Chats page lists chats, with their space" || fail "chats page: $(web_get /chats | head -c 600)"
+web_get /chats | grep -q 'href="/space/t2-claude/claude/chat/' && ok "the Chats page lists chats, with their space" || fail "chats page: $(web_get /chats | head -c 600)"
 web_get /chats | grep -q 'action="/chats"' && ok "and starts new ones" || fail "no new chat form"
 r=$(admin curl -s -o /dev/null -w '%{redirect_url}' -b /tmp/jar "http://$HUB:7180/bridges")
 case "$r" in *"/spaces") ok "the old bridges page goes to Spaces";; *) fail "bridges redirect: $r";; esac
@@ -1000,23 +1000,23 @@ thorn chat rename t1-claude 00000000 x 2>&1 | grep -q "not renamed from the comm
 thorn chat --help | grep -q "answer" && ! thorn codex --help | grep -q "^  chats " && ok "thorn chat lists every verb; thorn codex keeps the old ones out of sight" || fail "help: $(thorn codex --help)"
 md=$(thorn codex export t1-codex "${cid%%-*}" 2>&1)
 echo "$md" | grep -q "^## Codex" && echo "$md" | grep -q "You said: \*\*hello codex\*\*" && ok "thorn codex export writes the chat as Markdown" || fail "codex export: $md"
-admin curl -s -b /tmp/jar "http://$HUB:7180/space/t1-codex/codex/$cid/export?format=openai" | grep -q '"role": "assistant"' && ok "and the web as chat messages" || fail "codex web export: $(admin curl -s -b /tmp/jar "http://$HUB:7180/space/t1-codex/codex/$cid/export?format=openai" | head -c 500)"
-web_get /space/t1-codex | grep -q "/space/t1-codex/codex/$cid" && ok "the space page lists the chat" || fail "codex chats card: $(web_get /space/t1-codex | grep -o 'id="chats".\{0,800\}')"
-web_get "/space/t1-codex/codex/$cid" | grep -q "<strong>hello codex</strong>" && ok "the chat page shows Codex's answer as Markdown" || fail "codex page: $(web_get "/space/t1-codex/codex/$cid" | head -c 1500)"
-web_get "/space/t1-codex/codex/$cid/feed?turns=30&since=0" | grep -q '"version"' && ok "and its feed" || fail "codex feed: $(web_get "/space/t1-codex/codex/$cid/feed?turns=30&since=0")"
+admin curl -s -b /tmp/jar "http://$HUB:7180/space/t1-codex/codex/chat/$cid/export?format=openai" | grep -q '"role": "assistant"' && ok "and the web as chat messages" || fail "codex web export: $(admin curl -s -b /tmp/jar "http://$HUB:7180/space/t1-codex/codex/chat/$cid/export?format=openai" | head -c 500)"
+web_get /space/t1-codex | grep -q "/space/t1-codex/codex/chat/$cid" && ok "the space page lists the chat" || fail "codex chats card: $(web_get /space/t1-codex | grep -o 'id="chats".\{0,800\}')"
+web_get "/space/t1-codex/codex/chat/$cid" | grep -q "<strong>hello codex</strong>" && ok "the chat page shows Codex's answer as Markdown" || fail "codex page: $(web_get "/space/t1-codex/codex/chat/$cid" | head -c 1500)"
+web_get "/space/t1-codex/codex/chat/$cid/feed?turns=30&since=0" | grep -q '"version"' && ok "and its feed" || fail "codex feed: $(web_get "/space/t1-codex/codex/chat/$cid/feed?turns=30&since=0")"
 C=$(csrf)
 r=$(web_post /space/t1-codex/codex-unlock --data-urlencode "csrf=$C" --data-urlencode "password=$PASSWORD" --data-urlencode "code=$(fresh_code $WEB_SECRET)")
 case "$r" in *"ok=unlocked"*) ok "the space page unlocks this browser for Codex";; *) fail "codex unlock: $r";; esac
 r=$(web_post /space/t1-codex/codex-new --data-urlencode "csrf=$C" --data-urlencode "text=run uptime on t1")
 cid2=${r##*/codex/}
-case "$r" in */space/t1-codex/codex/*) ok "a chat started on the web opens its page";; *) fail "codex web new: $r";; esac
-for _ in $(seq 10); do web_get "/space/t1-codex/codex/$cid2" | grep -q "Codex asks to run" && break; sleep 1; done
-page=$(web_get "/space/t1-codex/codex/$cid2")
+case "$r" in */space/t1-codex/codex/chat/*) ok "a chat started on the web opens its page";; *) fail "codex web new: $r";; esac
+for _ in $(seq 10); do web_get "/space/t1-codex/codex/chat/$cid2" | grep -q "Codex asks to run" && break; sleep 1; done
+page=$(web_get "/space/t1-codex/codex/chat/$cid2")
 echo "$page" | grep -q "Codex asks to run" && echo "$page" | grep -q "ssh t1 uptime" && ok "what Codex asks to run shows" || fail "codex ask: $(echo "$page" | grep -o 'id="chat-state".\{0,1500\}')"
 echo "$page" | grep -q "Allow once" && ok "with buttons to answer" || fail "codex ask buttons"
 thorn codex chats t1-codex | grep -q "(waiting for you)" && ok "the list says it waits" || fail "codex waiting: $(thorn codex chats t1-codex)"
 ask=$(echo "$page" | grep -o 'name="ask" value="[0-9]*"' | head -1 | cut -d'"' -f4)
-r=$(web_post "/space/t1-codex/codex/$cid2/answer" --data-urlencode "csrf=$C" --data-urlencode "ask=$ask" --data-urlencode "decision=accept")
+r=$(web_post "/space/t1-codex/codex/chat/$cid2/answer" --data-urlencode "csrf=$C" --data-urlencode "ask=$ask" --data-urlencode "decision=accept")
 case "$r" in *"ok=answered"*) ok "allowing it on the web";; *) fail "codex answer: $r";; esac
 for _ in $(seq 10); do thorn codex show t1-codex "$cid2" | grep -q "t1 is up" && break; sleep 1; done
 thorn codex show t1-codex "$cid2" | grep -q "\$ ssh t1 uptime (exit 0)" && ok "runs it" || fail "codex ran: $(thorn codex show t1-codex "$cid2" 2>&1)"
@@ -1027,45 +1027,45 @@ web_json() { local path=$1; shift; admin curl -s -b /tmp/jar -c /tmp/jar --data-
 models=$(thorn codex models t1-codex)
 echo "$models" | grep -q "^gpt-fake (default)" && echo "$models" | grep -q "^gpt-fake-mini .*(no pictures)" && ok "thorn codex models lists what Codex offers" || fail "codex models: $models"
 echo "$models" | grep -q "gpt-hidden" && fail "a hidden model is listed" || ok "but not its hidden models"
-page=$(web_get "/space/t1-codex/codex/$cid2")
+page=$(web_get "/space/t1-codex/codex/chat/$cid2")
 echo "$page" | grep -q 'data-efforts="minimal|low"' && ok "the chat page offers the models and their efforts" || fail "codex model picker: $(echo "$page" | grep -o 'class="codex-model".\{0,600\}')"
 echo "$page" | grep -q 'id="chat-file"' && ok "and adding files" || fail "codex file input"
 # A 1x1 PNG.
 png=iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==
-r=$(web_json "/space/t1-codex/codex/$cid2/upload" --data-urlencode "filename=dot.png" --data-urlencode "data=$png")
+r=$(web_json "/space/t1-codex/codex/chat/$cid2/upload" --data-urlencode "filename=dot.png" --data-urlencode "data=$png")
 up=$(echo "$r" | grep -o '"data":"[^"]*"' | cut -d'"' -f4)
 case "$up" in .uploads/*-dot.png) ok "a picture is saved in the space";; *) fail "codex upload: $r";; esac
 hub test -f "/var/lib/blackthorn/spaces/$kc/t1-codex/$up" && [ "$(hub stat -c %U "/var/lib/blackthorn/spaces/$kc/t1-codex/$up")" = "$(hub stat -c %U "/var/lib/blackthorn/spaces/$kc/t1-codex")" ] && ok "as the space's user, in its folder" || fail "codex upload owner"
 # A bigger file than an ordinary form may carry (64 KB).
 admin sh -c 'head -c 300000 /dev/urandom | base64 -w0 > /tmp/big.b64'
-r=$(web_json "/space/t1-codex/codex/$cid2/upload" --data-urlencode "filename=big.bin" --data-urlencode "data@/tmp/big.b64")
+r=$(web_json "/space/t1-codex/codex/chat/$cid2/upload" --data-urlencode "filename=big.bin" --data-urlencode "data@/tmp/big.b64")
 big=$(echo "$r" | grep -o '"data":"[^"]*"' | cut -d'"' -f4)
 [ -n "$big" ] && [ "$(hub stat -c %s "/var/lib/blackthorn/spaces/$kc/t1-codex/$big")" = 300000 ] && ok "a 300 KB file is saved whole" || fail "codex big upload: $r"
 r=$(thorn _tick 2>&1); echo "$r" | grep -q "codex: restarted" && fail "a current bridge is restarted: $r" || ok "a bridge on this thorn is left running"
-r=$(web_json "/space/t1-codex/codex/$cid2/send" --data-urlencode "text=look at this" --data-urlencode "files=$up" --data-urlencode "model=gpt-fake-mini" --data-urlencode "effort=low")
+r=$(web_json "/space/t1-codex/codex/chat/$cid2/send" --data-urlencode "text=look at this" --data-urlencode "files=$up" --data-urlencode "model=gpt-fake-mini" --data-urlencode "effort=low")
 echo "$r" | grep -q '"ok":"sent"' && ok "a message goes with the picture and another model" || fail "codex send with: $r"
 for _ in $(seq 10); do hub grep -q "turn/start model=gpt-fake-mini effort=low" "/var/lib/blackthorn/spaces/$kc/fake-codex.args" && break; sleep 1; done
 hub grep -q "turn/start model=gpt-fake-mini effort=low" "/var/lib/blackthorn/spaces/$kc/fake-codex.args" && ok "Codex gets the model and effort" || fail "codex model: $(hub cat "/var/lib/blackthorn/spaces/$kc/fake-codex.args")"
 hub grep -q "image /var/lib/blackthorn/spaces/$kc/t1-codex/$up exists=True" "/var/lib/blackthorn/spaces/$kc/fake-codex.args" && ok "and the picture, to show the model" || fail "codex image: $(hub cat "/var/lib/blackthorn/spaces/$kc/fake-codex.args")"
-r=$(web_json "/space/t1-codex/codex/$cid2/send" --data-urlencode "text=x" --data-urlencode "files=../../etc/passwd")
+r=$(web_json "/space/t1-codex/codex/chat/$cid2/send" --data-urlencode "text=x" --data-urlencode "files=../../etc/passwd")
 echo "$r" | grep -q '"error"' && ok "a path out of .uploads is refused" || fail "codex bad file: $r"
 hub sh -c 'echo "some notes" > /tmp/notes.txt'
 thorn codex send t1-codex "$cid2" "read the notes" --file /tmp/notes.txt | grep -q "^added .uploads/.*-notes.txt" && ok "thorn codex send --file adds a file" || fail "codex send --file"
 for _ in $(seq 10); do thorn codex show t1-codex "$cid2" | grep -q "notes.txt" && break; sleep 1; done
 show=$(thorn codex show t1-codex "$cid2")
 echo "$show" | grep -q "files: dot.png" && echo "$show" | grep -q "files: notes.txt" && ok "the chat shows the files sent" || fail "codex files shown: $show"
-web_get "/space/t1-codex/codex/$cid2" | grep -q "<img src=\"/space/t1-codex/picture/codex/${up#.uploads/}\" alt=\"dot.png\">" && ok "and its page shows the picture" || fail "codex files on page"
+web_get "/space/t1-codex/codex/chat/$cid2" | grep -q "<img src=\"/space/t1-codex/picture/codex/${up#.uploads/}\" alt=\"dot.png\">" && ok "and its page shows the picture" || fail "codex files on page"
 [ "$(admin sh -c "curl -s -b /tmp/jar http://$HUB:7180/space/t1-codex/picture/codex/${up#.uploads/} | base64 -w0")" = "$png" ] && ok "as it was sent" || fail "codex picture"
 admin curl -si -b /tmp/jar "http://$HUB:7180/space/t1-codex/picture/codex/${up#.uploads/}" | grep -qi '^content-type: image/png' && ok "as a picture" || fail "codex picture type"
 hub sh -c "ln -s /etc/shadow /var/lib/blackthorn/spaces/$kc/t1-codex/.uploads/20260101-000000-l.png"
 admin curl -si -b /tmp/jar "http://$HUB:7180/space/t1-codex/picture/codex/20260101-000000-l.png" | head -1 | grep -q 404 && ok "a link the space put there leads nowhere" || fail "codex picture link"
 admin curl -si "http://$HUB:7180/space/t1-codex/picture/codex/${up#.uploads/}" | grep -qi '^location: /login' && ok "nor does it show without a login" || fail "picture without login"
 hub tail -1 "/var/lib/blackthorn/spaces/$kc/fake-codex.args" | grep -q "turn/start model=gpt-fake-mini effort=low" && ok "the chat keeps its model" || fail "codex model kept: $(hub tail -3 "/var/lib/blackthorn/spaces/$kc/fake-codex.args")"
-web_get "/space/t1-codex/codex/$cid2" | grep -q '<option value="gpt-fake-mini" data-efforts="minimal|low" data-effort="low" selected>' && ok "and its page shows the model it uses" || fail "codex model shown: $(web_get "/space/t1-codex/codex/$cid2" | grep -o 'class="codex-model".\{0,600\}')"
+web_get "/space/t1-codex/codex/chat/$cid2" | grep -q '<option value="gpt-fake-mini" data-efforts="minimal|low" data-effort="low" selected>' && ok "and its page shows the model it uses" || fail "codex model shown: $(web_get "/space/t1-codex/codex/chat/$cid2" | grep -o 'class="codex-model".\{0,600\}')"
 thorn codex send t1-codex "$cid" "slow work please" >/dev/null
 for _ in $(seq 10); do thorn codex chats t1-codex | grep -q "(working)" && break; sleep 1; done
 thorn codex chats t1-codex | grep "${cid}" | grep -q "(working)" && ok "a chat at work says so" || fail "codex working: $(thorn codex chats t1-codex)"
-web_get "/space/t1-codex/codex/$cid" | grep -q "Codex is working" && ok "and its page offers Stop" || fail "codex working page"
+web_get "/space/t1-codex/codex/chat/$cid" | grep -q "Codex is working" && ok "and its page offers Stop" || fail "codex working page"
 thorn codex stop t1-codex "$cid" >/dev/null && ok "thorn codex stop stops it" || fail "codex stop"
 for _ in $(seq 10); do thorn codex show t1-codex "$cid" | grep -q "\[note\] stopped" && break; sleep 1; done
 thorn codex show t1-codex "$cid" | grep -q "\[note\] stopped" && ok "and the chat says it stopped" || fail "codex stopped: $(thorn codex show t1-codex "$cid" 2>&1)"
@@ -1075,7 +1075,7 @@ out=$(thorn codex new t1-codex "say hello" --name "named at start" 2>&1)
 nc=$(echo "$out" | sed -n 's/^started chat //p')
 thorn codex chats t1-codex | grep "$nc" | grep -q "named at start" && ok "a Codex chat can be named as it starts" || fail "codex new --name: $out / $(thorn codex chats t1-codex)"
 web_get /chats | grep -o 'New Codex chat</summary>.\{0,700\}' | grep -q 'name="title"' && ok "and the Chats page asks Codex chats for a name too" || fail "chats page codex name field"
-web_get /chats | grep -q "/space/t1-codex/codex/$cid2" && ok "the Chats page lists Codex chats" || fail "codex on chats page"
+web_get /chats | grep -q "/space/t1-codex/codex/chat/$cid2" && ok "the Chats page lists Codex chats" || fail "codex on chats page"
 thorn codex archive t1-codex "$cid" >/dev/null
 thorn codex chats t1-codex | grep -q "$cid" && fail "an archived chat is still listed" || ok "an archived chat leaves the list"
 thorn codex chats t1-codex --archived | grep -q "$cid" && ok "and is listed among the archived" || fail "codex chats --archived: $(thorn codex chats t1-codex --archived 2>&1)"
@@ -1087,7 +1087,7 @@ thorn codex chats t1-codex | grep -q "$cid" && ok "into the list" || fail "an un
 thorn codex archive t1-codex "$cid" >/dev/null
 out=$(thorn codex new t1-codex "say bye" --name "to delete" 2>&1)
 dc=$(echo "$out" | sed -n 's/^started chat //p')
-web_get "/space/t1-codex/codex/$dc" | grep -q "codex/$dc/delete" && ok "a Codex chat's page offers Delete" || fail "codex delete button"
+web_get "/space/t1-codex/codex/chat/$dc" | grep -q "codex/$dc/delete" && ok "a Codex chat's page offers Delete" || fail "codex delete button"
 thorn codex rm t1-codex "$dc" | grep -q "^deleted chat ${dc:0:8}" && ok "thorn codex rm deletes a chat" || fail "codex rm: $(thorn codex rm t1-codex "$dc" 2>&1)"
 thorn codex chats t1-codex | grep -q "$dc" && fail "a deleted chat is still listed" || ok "and it leaves the list"
 thorn log t1-codex | grep -q "deleted Codex chat ${dc:0:8}" && ok "deleting is in the space's log" || fail "codex rm log"
@@ -1142,8 +1142,8 @@ for _ in $(seq 30); do thorn codex chats t1-two >/dev/null 2>&1 && thorn antigra
 two1=$(thorn codex new t1-two "hello one" | grep -o '[0-9a-f-]\{36\}' | head -1)
 two2=$(thorn antigravity new t1-two "hello two" | grep -o '[0-9a-f-]\{36\}' | head -1)
 thorn codex chats t1-two | grep -q "$two1" && ! thorn codex chats t1-two | grep -q "$two2" && thorn antigravity chats t1-two | grep -q "$two2" && ok "thorn codex and thorn antigravity each have their own chats" || fail "two agents' chats: $(thorn codex chats t1-two 2>&1) / $(thorn antigravity chats t1-two 2>&1)"
-web_get "/space/t1-two/codex/$two1" | grep -q "hello one" && web_get "/space/t1-two/antigravity/$two2" | grep -q "hello two" && ok "each at an address of its own" || fail "two agents' pages"
-web_get /chats | grep -q "/space/t1-two/codex/$two1" && web_get /chats | grep -q "/space/t1-two/antigravity/$two2" && ok "and the Chats page lists both" || fail "two agents on the chats page"
+web_get "/space/t1-two/codex/chat/$two1" | grep -q "hello one" && web_get "/space/t1-two/antigravity/chat/$two2" | grep -q "hello two" && ok "each at an address of its own" || fail "two agents' pages"
+web_get /chats | grep -q "/space/t1-two/codex/chat/$two1" && web_get /chats | grep -q "/space/t1-two/antigravity/chat/$two2" && ok "and the Chats page lists both" || fail "two agents on the chats page"
 thorn rm t1-two --purge >/dev/null
 thorn new t1 --agent antigravity --root no | grep -q "created space t1-antigravity" && ok "thorn new t1 --agent antigravity creates t1-antigravity" || fail "antigravity space"
 kg=$(key_of t1-antigravity)
@@ -1171,35 +1171,35 @@ for _ in $(seq 10); do thorn antigravity show t1-antigravity "$gid" | grep -q "Y
 thorn antigravity show t1-antigravity "${gid%%-*}" | grep -q 'You said: \*\*hello gemini\*\*' && ok "and shows Antigravity's answer (by the start of its id too)" || fail "antigravity show: $(thorn antigravity show t1-antigravity "$gid" 2>&1)"
 thorn antigravity show t1-antigravity "$gid" | grep -q -- '- \[~\] answer it' && ok "with its plan" || fail "antigravity plan: $(thorn antigravity show t1-antigravity "$gid" 2>&1)"
 thorn antigravity show t1-antigravity "$gid" | grep -q "sent by hub:" && ok "and who sent the message" || fail "antigravity sender: $(thorn antigravity show t1-antigravity "$gid" 2>&1)"
-web_get /space/t1-antigravity | grep -q "/space/t1-antigravity/antigravity/$gid" && ok "the space page lists the chat" || fail "antigravity chats card"
-web_get "/space/t1-antigravity/antigravity/$gid" | grep -q "<strong>hello gemini</strong>" && ok "the chat page shows the answer as Markdown" || fail "antigravity page: $(web_get "/space/t1-antigravity/antigravity/$gid" | head -c 1500)"
+web_get /space/t1-antigravity | grep -q "/space/t1-antigravity/antigravity/chat/$gid" && ok "the space page lists the chat" || fail "antigravity chats card"
+web_get "/space/t1-antigravity/antigravity/chat/$gid" | grep -q "<strong>hello gemini</strong>" && ok "the chat page shows the answer as Markdown" || fail "antigravity page: $(web_get "/space/t1-antigravity/antigravity/chat/$gid" | head -c 1500)"
 # The new view of a chat (web/test.mjs tries it in browsers): chosen for a
 # browser, and back.
 VC=$(csrf)
-web_get "/space/t1-antigravity/antigravity/$gid" | grep -q 'class="codex-page"' && ok "a chat opens in the classic view" || fail "classic view"
-r=$(web_post "/space/t1-antigravity/antigravity/$gid/view" --data-urlencode "csrf=$VC" --data-urlencode "view=new")
-page=$(web_get "/space/t1-antigravity/antigravity/$gid")
-case "$r" in */space/t1-antigravity/antigravity/$gid) grep -q 'class="aui-page"' <<<"$page" && grep -q '/static/chat.js?v=' <<<"$page" && ok "the new view can be chosen";; *) false;; esac || fail "new view: $r"
-feed=$(web_get "/space/t1-antigravity/antigravity/$gid/feed?view=new&turns=30&since=0")
+web_get "/space/t1-antigravity/antigravity/chat/$gid" | grep -q 'class="codex-page"' && ok "a chat opens in the classic view" || fail "classic view"
+r=$(web_post "/space/t1-antigravity/antigravity/chat/$gid/view" --data-urlencode "csrf=$VC" --data-urlencode "view=new")
+page=$(web_get "/space/t1-antigravity/antigravity/chat/$gid")
+case "$r" in */space/t1-antigravity/antigravity/chat/$gid) grep -q 'class="aui-page"' <<<"$page" && grep -q '/static/chat.js?v=' <<<"$page" && ok "the new view can be chosen";; *) false;; esac || fail "new view: $r"
+feed=$(web_get "/space/t1-antigravity/antigravity/chat/$gid/feed?view=new&turns=30&since=0")
 python3 -I -c '
 import json,sys
 j=json.load(sys.stdin)
 kinds=[i["kind"] for i in j["items"]]
 assert "user" in kinds and "agent" in kinds and "html" not in j and "state_html" in j and j["more"] is False' <<<"$feed" && ok "and reads the chat's messages as data" || fail "new view feed: $feed"
 web_get "/static/chat-licenses.txt" | grep -q "@assistant-ui/react" && ok "the licenses of what it uses are there" || fail "chat licenses"
-web_post "/space/t1-antigravity/antigravity/$gid/view" --data-urlencode "csrf=$VC" --data-urlencode "view=classic" >/dev/null
-web_get "/space/t1-antigravity/antigravity/$gid" | grep -q 'class="codex-page"' && ok "and the classic view again" || fail "back to the classic view"
-web_get /chats | grep -q "/space/t1-antigravity/antigravity/$gid" && web_get /chats | grep -q "Antigravity · ready" && ok "the Chats page lists Antigravity chats" || fail "antigravity on chats page"
+web_post "/space/t1-antigravity/antigravity/chat/$gid/view" --data-urlencode "csrf=$VC" --data-urlencode "view=classic" >/dev/null
+web_get "/space/t1-antigravity/antigravity/chat/$gid" | grep -q 'class="codex-page"' && ok "and the classic view again" || fail "back to the classic view"
+web_get /chats | grep -q "/space/t1-antigravity/antigravity/chat/$gid" && web_get /chats | grep -q "Antigravity · ready" && ok "the Chats page lists Antigravity chats" || fail "antigravity on chats page"
 C=$(csrf)
 r=$(web_post /space/t1-antigravity/codex-new --data-urlencode "csrf=$C" --data-urlencode "agent=antigravity" --data-urlencode "text=run uptime on t1")
 gid2=${r##*/antigravity/}
-case "$r" in */space/t1-antigravity/antigravity/*) ok "an Antigravity chat started on the web opens its page";; *) fail "antigravity web new: $r";; esac
-for _ in $(seq 10); do web_get "/space/t1-antigravity/antigravity/$gid2" | grep -q "Antigravity asks to run" && break; sleep 1; done
-page=$(web_get "/space/t1-antigravity/antigravity/$gid2")
+case "$r" in */space/t1-antigravity/antigravity/chat/*) ok "an Antigravity chat started on the web opens its page";; *) fail "antigravity web new: $r";; esac
+for _ in $(seq 10); do web_get "/space/t1-antigravity/antigravity/chat/$gid2" | grep -q "Antigravity asks to run" && break; sleep 1; done
+page=$(web_get "/space/t1-antigravity/antigravity/chat/$gid2")
 echo "$page" | grep -q "Antigravity asks to run" && echo "$page" | grep -q "ssh t1 uptime" && ok "what Antigravity asks permission for shows" || fail "antigravity ask: $(echo "$page" | grep -o 'id="chat-state".\{0,1500\}')"
 thorn antigravity chats t1-antigravity | grep -q "(waiting for you)" && ok "the list says it waits" || fail "antigravity waiting: $(thorn antigravity chats t1-antigravity)"
 ask=$(echo "$page" | grep -o 'name="ask" value="[0-9]*"' | head -1 | cut -d'"' -f4)
-r=$(web_post "/space/t1-antigravity/antigravity/$gid2/answer" --data-urlencode "csrf=$C" --data-urlencode "ask=$ask" --data-urlencode "decision=accept")
+r=$(web_post "/space/t1-antigravity/antigravity/chat/$gid2/answer" --data-urlencode "csrf=$C" --data-urlencode "ask=$ask" --data-urlencode "decision=accept")
 case "$r" in *"ok=answered"*) ok "allowing it on the web";; *) fail "antigravity answer: $r";; esac
 for _ in $(seq 10); do thorn antigravity show t1-antigravity "$gid2" | grep -q "t1 is up" && break; sleep 1; done
 thorn antigravity show t1-antigravity "$gid2" | grep -q '\$ ssh t1 uptime (exit 0)' && ok "the command it ran shows" || fail "antigravity ran: $(thorn antigravity show t1-antigravity "$gid2" 2>&1)"
@@ -1251,7 +1251,7 @@ hub pgrep -u "bt-$kg" -f "fake-remote-control-serve" >/dev/null && fail "serve s
 out=$(thorn antigravity new t1-antigravity "slow work")
 gid4=$(echo "$out" | awk '/started chat/{print $3}')
 for _ in $(seq 10); do thorn antigravity chats t1-antigravity | grep "$gid4" | grep -q "working" && break; sleep 1; done
-web_get "/space/t1-antigravity/antigravity/$gid4" | grep -q "Antigravity is working" && ok "a chat's page says Antigravity is working" || fail "antigravity working page"
+web_get "/space/t1-antigravity/antigravity/chat/$gid4" | grep -q "Antigravity is working" && ok "a chat's page says Antigravity is working" || fail "antigravity working page"
 thorn antigravity stop t1-antigravity "$gid4" >/dev/null && ok "thorn antigravity stop stops it" || fail "antigravity stop"
 for _ in $(seq 10); do thorn antigravity show t1-antigravity "$gid4" | grep -q "\[note\] stopped" && break; sleep 1; done
 thorn antigravity show t1-antigravity "$gid4" | grep -q "\[note\] stopped" && hub grep -q "session/cancel" "$GH/fake-acp.args" && ok "and the chat says it stopped" || fail "antigravity stopped: $(thorn antigravity show t1-antigravity "$gid4" 2>&1)"
@@ -1277,15 +1277,21 @@ thorn antigravity send t1-antigravity "$gid" "again" >/dev/null
 for _ in $(seq 10); do thorn antigravity show t1-antigravity "$gid" | grep -q 'You said: \*\*again\*\*' && break; sleep 1; done
 thorn antigravity show t1-antigravity "$gid" | grep -q 'You said: \*\*again\*\*' && hub grep -q "session/load" "$GH/fake-acp.args" && ok "and go on (Antigravity loads them again)" || fail "antigravity load: $(thorn antigravity show t1-antigravity "$gid" 2>&1)"
 [ "$(thorn antigravity show t1-antigravity "$gid" | grep -c 'You said: \*\*hello gemini\*\*')" = 1 ] && ok "without their history twice" || fail "antigravity history doubled: $(thorn antigravity show t1-antigravity "$gid" 2>&1)"
-r=$(admin curl -s -o /dev/null -w '%{redirect_url}' -b /tmp/jar "http://$HUB:7180/space/t1-antigravity/codex/$gid?turns=9")
-case "$r" in */space/t1-antigravity/antigravity/"$gid"\?turns=9) ok "an old link to the chat leads to its address";; *) fail "old antigravity link: $r";; esac
+r=$(admin curl -s -o /dev/null -w '%{redirect_url}' -b /tmp/jar "http://$HUB:7180/space/t1-antigravity/codex/chat/$gid?turns=9")
+case "$r" in */space/t1-antigravity/antigravity/chat/"$gid"\?turns=9) ok "an old link to the chat leads to its address";; *) fail "old antigravity link: $r";; esac
+# Addresses from before v0.38 lead to those of now.
+r=$(admin curl -s -o /dev/null -w '%{redirect_url}' -b /tmp/jar "http://$HUB:7180/space/t1-antigravity/antigravity/$gid?turns=9")
+case "$r" in */space/t1-antigravity/antigravity/chat/"$gid"\?turns=9) ok "a chat's address from before v0.38 leads to the one of now";; *) fail "old chat address: $r";; esac
+r=$(admin curl -s -o /dev/null -w '%{redirect_url}' -b /tmp/jar "http://$HUB:7180/space/t1-claude/chat/$nid")
+case "$r" in */space/t1-claude/claude/chat/"$nid") ok "and so does a Claude chat's";; *) fail "old Claude chat address: $r";; esac
+admin curl -s -b /tmp/jar "http://$HUB:7180/space/t1-antigravity/antigravity/$gid/feed?turns=5&since=0" | grep -q '"state"' && ok "what a page still open asks at the old address is answered" || fail "old feed address"
 
 say "antigravity: models, messages that wait, pictures"
 thorn antigravity models t1-antigravity | grep -q "fake-flash" && ok "thorn antigravity models lists what it offers" || fail "antigravity models: $(thorn antigravity models t1-antigravity 2>&1)"
-page=$(web_get "/space/t1-antigravity/antigravity/$gid")
+page=$(web_get "/space/t1-antigravity/antigravity/chat/$gid")
 echo "$page" | grep -q '<option value="fake-pro" data-efforts="low|high" data-effort="high" selected>Fake Pro' && ok "the chat page offers the models and their thinking levels" || fail "antigravity picker: $(echo "$page" | grep -o 'class="codex-model".\{0,700\}')"
 web_get /space/t1-antigravity | grep -q '<option value="fake-flash"' && ok "and so does a new chat" || fail "antigravity new chat picker"
-agy="/space/t1-antigravity/antigravity/$gid"
+agy="/space/t1-antigravity/antigravity/chat/$gid"
 r=$(web_json "$agy/send" --data-urlencode "text=with another model" --data-urlencode "model=fake-flash" --data-urlencode "effort=high")
 echo "$r" | grep -q '"ok":"sent"' && ok "a message goes with another model" || fail "antigravity send with: $r"
 for _ in $(seq 10); do hub grep -q "model=fake-flash thought=low text=with another model" "$GH/fake-acp.args" && break; sleep 1; done
@@ -1402,7 +1408,7 @@ hub touch -d '2 hours ago' "$f"
 thorn chat move t1-both "${mid%%-*}" t1-main | grep -q "in t1-main now: chat $mid" && ok "thorn chat move moves a Claude chat to another space" || fail "chat move: $(thorn chat move t1-both "$mid" t1-main 2>&1)"
 hub test -e "$f" && fail "it is still in the old space" || ok "and it leaves the old one"
 thorn chat ls t1-main | grep -q "plan the backups" && ok "the other space lists it" || fail "moved chat ls: $(thorn chat ls t1-main)"
-web_get "/space/t1-main/chat/$mid" | grep -q "Nightly, to the NAS." && ok "and shows it" || fail "moved chat page"
+web_get "/space/t1-main/claude/chat/$mid" | grep -q "Nightly, to the NAS." && ok "and shows it" || fail "moved chat page"
 out=$(thorn codex move t1-codex "$cid2" t1-both 2>&1)
 nid=$(echo "$out" | awk '/carried over/{print $NF}' | tr -d '()' )
 echo "$out" | grep -q "carried over into a new chat in t1-both" && ok "a Codex chat is carried over to another space" || fail "codex move: $out"
@@ -1416,10 +1422,10 @@ thorn codex chats t1-both | grep -q "tidy the logs (continued)" && ok "named aft
 hub sh -c "echo nonsense > /tmp/bad.json"
 thorn chat import t1-both /tmp/bad.json 2>&1 | grep -q "not a chat this hub knows" && ok "a file that is no chat is refused" || fail "bad import"
 web_get /space/t1-both | grep -q 'data-import' && ok "the space page offers to import" || fail "import card"
-web_get "/space/t1-codex/codex/$cid2" | grep -q "Move to another space" && ok "and a chat's page to move it" || fail "move button"
+web_get "/space/t1-codex/codex/chat/$cid2" | grep -q "Move to another space" && ok "and a chat's page to move it" || fail "move button"
 b64=$(printf '%s' '{"messages":[{"role":"user","content":"hello from elsewhere"},{"role":"assistant","content":"hi"}]}' | base64 -w0)
 r=$(web_json /space/t1-both/chat-import --data-urlencode "filename=chat.json" --data-urlencode "data=$b64")
-case "$r" in *'"data":"/space/t1-both/codex/'*) ok "the web imports OpenAI messages, opening the new chat";; *) fail "web import: $r";; esac
+case "$r" in *'"data":"/space/t1-both/codex/chat/'*) ok "the web imports OpenAI messages, opening the new chat";; *) fail "web import: $r";; esac
 
 say "the web in other languages"
 page=$(admin curl -s -b /tmp/jar -H "Accept-Language: zh-TW,zh;q=0.9,en;q=0.8" "http://$HUB:7180/spaces")
@@ -1432,8 +1438,8 @@ r=$(web_post /account/language --data-urlencode "csrf=$C" --data-urlencode "lang
 case "$r" in *"/account?ok=langue"*) ok "an account chooses French, told so in French";; *) fail "lang set: $r";; esac
 page=$(admin curl -s -b /tmp/jar -H "Accept-Language: zh-TW" "http://$HUB:7180/spaces")
 echo "$page" | grep -q '<html lang="fr">' && echo "$page" | grep -q '>Espaces</a>' && ok "the account's choice wins over the browser's" || fail "fr page: $(echo "$page" | head -c 600)"
-web_get "/space/t1-main/chat/$mid" | grep -q 'Nightly, to the NAS.' && ok "what a chat says is left as it is" || fail "chat in fr"
-web_get "/space/t1-codex/codex/$cid2/feed" | grep -q '"state_html"' && web_get "/space/t1-codex/codex/$cid2" | grep -q 'Discussion\|Renommer' && ok "and a chat page is in French" || fail "codex page in fr"
+web_get "/space/t1-main/claude/chat/$mid" | grep -q 'Nightly, to the NAS.' && ok "what a chat says is left as it is" || fail "chat in fr"
+web_get "/space/t1-codex/codex/chat/$cid2/feed" | grep -q '"state_html"' && web_get "/space/t1-codex/codex/chat/$cid2" | grep -q 'Discussion\|Renommer' && ok "and a chat page is in French" || fail "codex page in fr"
 web_post /account/language --data-urlencode "csrf=$C" --data-urlencode "lang=xx" | grep -q "err=" && ok "a language the hub does not have is refused" || fail "unknown language"
 thorn config set web.language de >/dev/null
 web_post /account/language --data-urlencode "csrf=$C" --data-urlencode "lang=auto" >/dev/null
