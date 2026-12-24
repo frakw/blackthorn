@@ -208,9 +208,9 @@ pub(super) fn settings_page(c: &Ctx, flash: &Flash) -> Reply {
         )
     };
     let ts = get::<ops::TailscaleView>(c, Op::TailscaleShow).unwrap_or_default();
-    let codex = get::<ops::CodexView>(c, Op::CodexShow).unwrap_or_default();
-    let claude = get::<ops::CodexView>(c, Op::ClaudeShow).unwrap_or_default();
-    let agy = get::<ops::CodexView>(c, Op::AntigravityShow).unwrap_or_default();
+    let codex = get::<ops::ProgramView>(c, Op::CodexShow).unwrap_or_default();
+    let claude = get::<ops::ProgramView>(c, Op::ClaudeShow).unwrap_or_default();
+    let agy = get::<ops::ProgramView>(c, Op::AntigravityShow).unwrap_or_default();
     let ca = ca_card(c);
     let secrets = all_secrets_card(c);
     let b = format!(
@@ -410,7 +410,7 @@ pub(super) fn ca_card(c: &Ctx) -> String {
 /// and the button to install or update it.
 pub(super) fn install_state(
     c: &Ctx,
-    v: &ops::CodexView,
+    v: &ops::ProgramView,
     what: &str,
     action: &str,
     unit: &str,
@@ -458,7 +458,7 @@ pub(super) fn install_state(
 
 /// Anthropic's Claude Code on the hub: installed, which version; install
 /// or update.
-pub(super) fn claude_card(c: &Ctx, v: &ops::CodexView) -> String {
+pub(super) fn claude_card(c: &Ctx, v: &ops::ProgramView) -> String {
     let state = install_state(
         c,
         v,
@@ -478,7 +478,7 @@ pub(super) fn claude_card(c: &Ctx, v: &ops::CodexView) -> String {
 
 /// Google's Antigravity CLI on the hub: installed, which version; install
 /// or update.
-pub(super) fn antigravity_card(c: &Ctx, v: &ops::CodexView) -> String {
+pub(super) fn antigravity_card(c: &Ctx, v: &ops::ProgramView) -> String {
     let state = install_state(
         c,
         v,
@@ -499,7 +499,7 @@ pub(super) fn antigravity_card(c: &Ctx, v: &ops::CodexView) -> String {
 }
 
 /// OpenAI's Codex on the hub: installed, which version; install or update.
-pub(super) fn codex_card(c: &Ctx, v: &ops::CodexView) -> String {
+pub(super) fn codex_card(c: &Ctx, v: &ops::ProgramView) -> String {
     let state = install_state(
         c,
         v,

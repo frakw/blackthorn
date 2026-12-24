@@ -8,9 +8,10 @@ pub(super) const CODEX_INSTALLER: &str = "https://chatgpt.com/codex/install.sh";
 /// run it but cannot change it.
 pub(super) const CODEX_DIR: &str = "/opt/codex";
 
-/// Codex on the hub, for the Settings page.
+/// One of the agents' programs on the hub (Claude Code, Codex, Antigravity),
+/// for the Settings page.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-pub struct CodexView {
+pub struct ProgramView {
     /// `codex --version`, when installed.
     pub version: Option<String>,
     /// An install or update is running.
@@ -19,10 +20,10 @@ pub struct CodexView {
     pub failed: bool,
 }
 
-pub fn codex_view() -> Result<CodexView> {
+pub fn codex_view() -> Result<ProgramView> {
     let (cfg, _) = ctx::read_only()?;
     let st = sys::unit_state(CODEX_UNIT);
-    Ok(CodexView {
+    Ok(ProgramView {
         version: codex_version(&cfg),
         running: matches!(st.as_str(), "active" | "activating"),
         failed: st == "failed",
@@ -108,10 +109,10 @@ pub fn antigravity_version(cfg: &Config) -> Option<String> {
 }
 
 /// The Antigravity CLI on the hub, for the Settings page: as for Codex.
-pub fn antigravity_view() -> Result<CodexView> {
+pub fn antigravity_view() -> Result<ProgramView> {
     let (cfg, _) = ctx::read_only()?;
     let st = sys::unit_state(ANTIGRAVITY_UNIT);
-    Ok(CodexView {
+    Ok(ProgramView {
         version: antigravity_version(&cfg),
         running: matches!(st.as_str(), "active" | "activating"),
         failed: st == "failed",
@@ -171,10 +172,10 @@ pub const CLAUDE_UNIT: &str = "blackthorn-claude-install.service";
 pub(super) const CLAUDE_INSTALLER: &str = "https://claude.ai/install.sh";
 
 /// Claude Code on the hub, for the Settings page: as for Codex.
-pub fn claude_view() -> Result<CodexView> {
+pub fn claude_view() -> Result<ProgramView> {
     let (cfg, _) = ctx::read_only()?;
     let st = sys::unit_state(CLAUDE_UNIT);
-    Ok(CodexView {
+    Ok(ProgramView {
         version: claude_version(&cfg),
         running: matches!(st.as_str(), "active" | "activating"),
         failed: st == "failed",
