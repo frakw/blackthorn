@@ -91,12 +91,16 @@ from those only.
 - `tmux`, `openssh-client`, `nftables` (`thorn init` tells you what is
   missing). For SSH two-factor: `openssh-server`,
   `libpam-google-authenticator`.
-- A Claude plan with Remote Control (Pro, Max, Team or Enterprise). Each
-  space signs in once; tokens from `claude setup-token` cannot be used,
+- An account for each agent you use; a hub needs only those. For Claude
+  spaces: a Claude plan with Remote Control (Pro, Max, Team or Enterprise).
+  Each space signs in once; tokens from `claude setup-token` cannot be used,
   because they cannot start Remote Control.
 - For Codex spaces: a ChatGPT plan with Codex (device code sign-in allowed
   for your account or workspace), or an OpenAI API key.
 - For Antigravity spaces: a Google account, or a Gemini API key.
+- For OpenCode spaces: an account or API key of a provider OpenCode works
+  with (its own sign-in asks which). For Grok spaces: an xAI account, or an
+  xAI API key.
 - Machines to manage (Linux, macOS or Windows with OpenSSH Server),
   reachable from the hub at a fixed IP address. A Tailscale or Headscale
   tailnet works well. Logins of each space's own are for Linux machines;
@@ -104,7 +108,8 @@ from those only.
 
 ## Install
 
-On the hub (Debian, Ubuntu, Fedora or Arch, with systemd):
+On the hub (Debian 13 is what every release is tested on; the installer
+also knows the package managers of Ubuntu, Fedora and Arch):
 
 ```sh
 curl -fsSL https://blackthorn.frakw.work/install.sh | sh
