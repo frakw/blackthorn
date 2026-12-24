@@ -3670,6 +3670,119 @@ pub fn screen_trouble(screen: &str) -> Option<&'static str> {
         .then_some("waiting for you")
 }
 
+/// A Claude chat's window in which no word was said for `hours`, and
+/// which rests (not at work, not asking), is closed: Claude Code in it
+/// takes some hundred MB for as long as it is open. One a call.
+fn close_idle_chat(name: &str, s: &Space, r: &Run, hours: u32) {
+    let windows = chat_windows(&r.key);
+    if windows.is_empty() {
+        return;
+    }
+    let files = chat_files(&r.key);
+    let t = crate::state::now();
+    for w in windows {
+        let Some((id, path)) = files.iter().find(|(id, _)| id.starts_with(w.as_str())) else {
+            continue;
+        };
+        let Some(written) = std::fs::symlink_metadata(path)
+            .ok()
+            .and_then(|m| m.modified().ok())
+            .and_then(|m| m.duration_since(UNIX_EPOCH).ok())
+        else {
+            continue;
+        };
+        if t.saturating_sub(written.as_secs()) < u64::from(hours) * 3600
+            || !crate::chat::window_rests(r, &w)
+        {
+            continue;
+        }
+        match close_window(&r.key, id) {
+            Ok(true) => {
+                println!(
+                    "space {name}: closed the chat {w} after {hours} hours without a word; Continue opens it again"
+                );
+                let what = format!("closed its window after {hours} hours without a word");
+                let _ = crate::activity::record(&s.key, id, "the hub", "", &what);
+            }
+            Ok(false) => {}
+            Err(e) => eprintln!("space {name}: closing the chat {w}: {e:#}"),
+        }
+        return;
+    }
+}
+
+/// Run every minute, and at work once a day: what deleted spaces left
+/// and files sent to chats go after the days set under `keep`.
+pub fn keep_tick(cfg: &Config, state: &State) {
+    let k = &cfg.keep;
+    if k.archive_days == 0 && k.upload_days == 0 {
+        return;
+    }
+    let stamp = Path::new(paths::STATE_DIR).join("cleared.stamp");
+    let lately = std::fs::metadata(&stamp)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|m| m.elapsed().ok())
+        .is_some_and(|e| e < Duration::from_secs(24 * 3600));
+    if lately {
+        return;
+    }
+    let _ = std::fs::write(&stamp, "");
+    if k.archive_days > 0 {
+        let limit = Duration::from_secs(u64::from(k.archive_days) * 86400);
+        for e in std::fs::read_dir(paths::ARCHIVE_DIR)
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            // Root's own folders (see `retire_run`); a link is not followed.
+            let old = std::fs::symlink_metadata(e.path()).is_ok_and(|m| {
+                m.is_dir()
+                    && m.modified()
+                        .ok()
+                        .and_then(|t| t.elapsed().ok())
+                        .is_some_and(|a| a > limit)
+            });
+            if old {
+                match std::fs::remove_dir_all(e.path()) {
+                    Ok(()) => println!(
+                        "deleted {}: kept {} days (keep.archive_days)",
+                        e.path().display(),
+                        k.archive_days
+                    ),
+                    Err(err) => eprintln!("deleting {}: {err}", e.path().display()),
+                }
+            }
+        }
+    }
+    if k.upload_days > 0 {
+        let days = format!("+{}", k.upload_days.saturating_sub(1));
+        for (_, _, r) in state.runs() {
+            let dir = r.workdir().join(".uploads");
+            if !dir.is_dir() {
+                continue;
+            }
+            // As the space's user: the folder is its own, and may be
+            // anything it made of it.
+            let Some(dir) = dir.to_str() else { continue };
+            let _ = sys::output_as(
+                &paths::unix_user(&r.key),
+                "find",
+                &[
+                    dir,
+                    "-maxdepth",
+                    "1",
+                    "-type",
+                    "f",
+                    "-mtime",
+                    &days,
+                    "-delete",
+                ],
+            );
+        }
+    }
+}
+
 /// Run every minute: what the hub does for its agents by itself.
 pub fn agents_tick(cfg: &Config, state: &State) {
     for (name, s) in &state.spaces {
@@ -3677,6 +3790,9 @@ pub fn agents_tick(cfg: &Config, state: &State) {
             let unit = paths::space_unit(&r.key);
             if sys::unit_state(&unit) != "active" {
                 continue;
+            }
+            if r.agent == CLAUDE && cfg.keep.chat_idle_hours > 0 {
+                close_idle_chat(name, s, r, cfg.keep.chat_idle_hours);
             }
             // An agent that is no longer one (taken out of config.toml, or
             // of blackthorn): `thorn _run` would start /bin/false for ever,
@@ -4387,6 +4503,25 @@ pub const SETTINGS: &[(&str, &str)] = &[
         ),
     ),
     (
+        "keep.chat_idle_hours",
+        crate::i18n::nt(
+            "Close a Claude chat's window on the hub after this many hours without a word in it \
+             (0: never). It stays in the lists; Continue opens it again.",
+        ),
+    ),
+    (
+        "keep.archive_days",
+        crate::i18n::nt(
+            "Delete what a deleted space left on the hub after this many days (0: never).",
+        ),
+    ),
+    (
+        "keep.upload_days",
+        crate::i18n::nt(
+            "Delete files sent to chats after this many days (0: never).",
+        ),
+    ),
+    (
         "ssh_from",
         crate::i18n::nt(
             "The hub's own addresses for from=\"...\" in key lines. Empty: found for each machine.",
@@ -4444,6 +4579,9 @@ fn setting_value(cfg: &Config, key: &str) -> String {
         "web.idle_logout" => cfg.web.idle_logout.to_string(),
         "web.idle_minutes" => cfg.web.idle_minutes.to_string(),
         "web.language" => cfg.web.language.clone(),
+        "keep.chat_idle_hours" => cfg.keep.chat_idle_hours.to_string(),
+        "keep.archive_days" => cfg.keep.archive_days.to_string(),
+        "keep.upload_days" => cfg.keep.upload_days.to_string(),
         "ssh_from" => list(&cfg.ssh_from),
         "egress.https_anywhere" => cfg.egress.https_anywhere.to_string(),
         _ => String::new(),
@@ -4553,6 +4691,34 @@ pub fn config_set(
                     .filter(|h| (1..=720).contains(h))
                     .with_context(|| format!("{key} is a number of hours, 1 to 720"))?;
                 doc["web"]["session_hours"] = toml_edit::value(i64::from(cfg.web.session_hours));
+            }
+            "keep.chat_idle_hours" | "keep.archive_days" | "keep.upload_days" => {
+                let n: u32 = value
+                    .parse()
+                    .ok()
+                    .filter(|n| *n <= 3650)
+                    .with_context(|| format!("{key} is a number, 0 (never) to 3650"))?;
+                let field = key.trim_start_matches("keep.");
+                match field {
+                    "chat_idle_hours" => cfg.keep.chat_idle_hours = n,
+                    "archive_days" => cfg.keep.archive_days = n,
+                    _ => cfg.keep.upload_days = n,
+                }
+                // Back at 0 it leaves the file, as one never set.
+                if n == 0 {
+                    if let Some(t) = doc.get_mut("keep").and_then(|k| k.as_table_like_mut()) {
+                        t.remove(field);
+                    }
+                    if doc
+                        .get("keep")
+                        .and_then(|k| k.as_table_like())
+                        .is_some_and(|t| t.is_empty())
+                    {
+                        doc.remove("keep");
+                    }
+                } else {
+                    doc["keep"][field] = toml_edit::value(i64::from(n));
+                }
             }
             "ssh_from" => {
                 cfg.ssh_from = parse_list(key, value)?;

@@ -943,6 +943,9 @@ address, set it again with `thorn config set`.
 | `claude_bin` | `/usr/local/bin/claude` | Claude Code binary spaces run |
 | `claude_args` | `[]` | Arguments added to every Claude space |
 | `capacity` | `8` | Most chats one space runs at once |
+| `keep.chat_idle_hours` | `0` | Close a Claude chat's window on the hub after this many hours without a word in it (each takes some hundred MB while open); `0`: never. The chat stays in the lists, and Continue opens it again |
+| `keep.archive_days` | `0` | Delete what a deleted space left in `/var/lib/blackthorn/archive` after this many days; `0`: never |
+| `keep.upload_days` | `0` | Delete files sent to chats (`.uploads` in a space's folder) after this many days; `0`: never |
 | `ssh_from` | `[]` | The hub's addresses as machines see them, for `from="..."` in key lines. Empty: the hub's source address on the route to each machine |
 | `never_manage` | `[]` | Addresses blackthorn refuses to manage and always drops (your tailnet control server, password manager...) |
 | `egress.https_anywhere` | `true` | Allow HTTPS to any address on the internet (Claude Code needs Anthropic, whose addresses change); never to private, tailnet or link-local ones. See the threat model |

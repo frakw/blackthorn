@@ -597,6 +597,13 @@ pub fn window_asks(r: &Run, w: &str) -> bool {
         .is_ok_and(|text| read_screen(&text).state == "asking")
 }
 
+/// Whether the chat window named after `w` rests: Claude Code neither
+/// at work in it nor asking.
+pub fn window_rests(r: &Run, w: &str) -> bool {
+    tmux(r, &["capture-pane", "-p", "-J", "-t", &format!("chat-{w}")])
+        .is_ok_and(|text| read_screen(&text).state == "idle")
+}
+
 /// What Claude Code's terminal shows: a question with numbered choices
 /// near its end, working ("esc to interrupt"), or waiting.
 pub fn read_screen(text: &str) -> Screen {

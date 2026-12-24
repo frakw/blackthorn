@@ -407,6 +407,31 @@ r=$(chat_post send --data-urlencode "text=unheard words")
 echo "$r" | grep -q "did not take the message" && ok "a message Claude did not take is reported" || fail "unheard: $r"
 thorn log t1-claude | grep -q "unheard words" && fail "it was logged as sent" || ok "and is not logged as sent"
 thorn chat stop t1-claude "${nid%%-*}" >/dev/null
+# A chat's window no word was said in for long is closed, when the hub is set to.
+has_window() { hub runuser -u "bt-$k1" -- tmux -S "/run/blackthorn/$k1/tmux.sock" list-windows -F '#{window_name}' | grep -q "^chat-${fid%%-*}"; }
+has_window || fail "the chat $fid has no window to begin with"
+thorn config set keep.chat_idle_hours 2 >/dev/null
+hub grep -q "chat_idle_hours = 2" /etc/blackthorn/config.toml && ok "thorn config set keep.chat_idle_hours" || fail "keep in config: $(hub cat /etc/blackthorn/config.toml)"
+thorn _tick >/dev/null 2>&1
+has_window && ok "a chat used lately keeps its window" || fail "a fresh chat was closed"
+hub sh -c "touch -d '3 hours ago' /var/lib/blackthorn/spaces/$k1/.claude/projects/*/$fid.jsonl"
+out=$(thorn _tick 2>&1)
+echo "$out" | grep -q "closed the chat ${fid%%-*} after 2 hours" && ! has_window && ok "one idle for longer is closed by the tick" || fail "idle chat: $out"
+thorn chat ls t1-claude | grep -q "named web\|first words here" && ok "and stays in the list" || fail "closed chat left the list: $(thorn chat ls t1-claude)"
+thorn log t1-claude | grep -q "the hub.*closed its window after 2 hours" && ok "and the space's log says so" || fail "idle close not logged: $(thorn log t1-claude | tail -4)"
+thorn config set keep.chat_idle_hours 0 >/dev/null
+hub grep -q "chat_idle_hours" /etc/blackthorn/config.toml && fail "0 stayed in the config file" || ok "set back to never, it leaves the config file"
+# What deleted spaces left, and files sent to chats, go after the days set.
+hub sh -c "mkdir -p -m 700 /var/lib/blackthorn/archive/old-space-0000 /var/lib/blackthorn/archive/new-space-0000 && touch -d '9 days ago' /var/lib/blackthorn/archive/old-space-0000"
+hub runuser -u "bt-$k1" -- sh -c "cd '$w/.uploads' && touch -d '9 days ago' 1-old.txt && touch 2-new.txt"
+thorn config set keep.archive_days 7 >/dev/null; thorn config set keep.upload_days 7 >/dev/null
+out=$(thorn _tick 2>&1)
+hub test -e /var/lib/blackthorn/archive/old-space-0000 && fail "an old archive stayed: $out" || ok "what a deleted space left goes after its days"
+hub test -d /var/lib/blackthorn/archive/new-space-0000 && ok "a newer one stays" || fail "a new archive went"
+hub test -e "$w/.uploads/1-old.txt" && fail "an old upload stayed" || ok "and so do files sent to chats"
+hub test -e "$w/.uploads/2-new.txt" && hub test -e "$w/$up" && ok "newer ones stay" || fail "new uploads went: $(hub ls -la "$w/.uploads")"
+hub rm -rf /var/lib/blackthorn/archive/new-space-0000
+thorn config set keep.archive_days 0 >/dev/null; thorn config set keep.upload_days 0 >/dev/null
 web_get "/space/t1-claude/chat/$nid/feed?from=0" | grep -qF 'class=\"by\">frakw<' && ok "a message from the web shows who sent it" || fail "no sender: $(web_get "/space/t1-claude/chat/$nid/feed?from=0" | head -c 400)"
 thorn log t1-claude | grep -q "frakw sent: check the" && ok "and the space's log records it" || fail "log: $(thorn log t1-claude | tail -5)"
 thorn log t1-claude | grep -q 'frakw: answered' && ok "with the answers pressed" || fail "answer not logged"

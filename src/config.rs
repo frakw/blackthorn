@@ -34,6 +34,8 @@ pub struct Config {
     pub egress: Egress,
     pub inbound: Inbound,
     pub web: Web,
+    #[serde(skip_serializing_if = "Keep::none")]
+    pub keep: Keep,
     /// Agents of your own: run in a terminal ([agents.aider] bin =
     /// "/usr/local/bin/aider"), or, with `acp = true`, behind the hub's ACP
     /// bridge, their chats on the web page like Codex's.
@@ -99,6 +101,26 @@ pub struct Web {
     pub language: String,
 }
 
+/// What the hub clears away by itself, each after so long; 0: never.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct Keep {
+    /// Hours without a word after which a Claude chat's window on the hub
+    /// is closed (Claude Code in it takes some hundred MB). The chat
+    /// stays in the lists, and Continue opens it again.
+    pub chat_idle_hours: u32,
+    /// Days a deleted space's files stay in /var/lib/blackthorn/archive.
+    pub archive_days: u32,
+    /// Days a file sent to a chat stays in its space (.uploads).
+    pub upload_days: u32,
+}
+
+impl Keep {
+    fn none(&self) -> bool {
+        *self == Keep::default()
+    }
+}
+
 fn is_auto(s: &str) -> bool {
     s == crate::i18n::AUTO
 }
@@ -159,6 +181,7 @@ impl Default for Config {
             egress: Egress::default(),
             inbound: Inbound::default(),
             web: Web::default(),
+            keep: Keep::default(),
             agents: BTreeMap::new(),
         }
     }
