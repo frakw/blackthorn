@@ -300,7 +300,12 @@ const RELEASE_EVERY: u64 = 6 * 3600;
 /// Run every minute by `thorn _tick`: report what changed. `lifted`: the
 /// blocks that tick just let go; `root_ended`: (space, machine) whose root
 /// time ran out.
-pub fn tick(state: &State, lifted: &[String], root_ended: &[(String, String)]) {
+pub fn tick(
+    cfg: &crate::config::Config,
+    state: &State,
+    lifted: &[String],
+    root_ended: &[(String, String)],
+) {
     let n = Notify::load();
     let attempts = take_connect_back_attempts();
     if !n.on() {
@@ -331,13 +336,10 @@ pub fn tick(state: &State, lifted: &[String], root_ended: &[(String, String)]) {
     for (name, s) in &state.spaces {
         // Its first agent that needs you.
         let bad = s.agents.iter().find_map(|r| {
-            let b = if !ops::logged_in(r) {
-                "needs login"
-            } else if sys::unit_state(&paths::space_unit(&r.key)) == "failed" {
-                "failed"
-            } else {
+            let b = ops::agent_state(cfg, r);
+            if !matches!(b.as_str(), "needs login" | "failed" | "waiting for you") {
                 return None;
-            };
+            }
             Some(if s.agents.len() > 1 {
                 format!("{b} ({})", r.agent)
             } else {
@@ -348,7 +350,9 @@ pub fn tick(state: &State, lifted: &[String], root_ended: &[(String, String)]) {
             Some(b) if seen.spaces.get(name).map(String::as_str) != Some(b) => {
                 seen.spaces.insert(name.clone(), b.into());
                 let body = if b.starts_with("failed") {
-                    "It stopped with an error; see its page in the web UI or `thorn logs`."
+                    "It stopped with an error, or keeps stopping; see its terminal on its page in the web UI, or `thorn screen`."
+                } else if b.starts_with("waiting") {
+                    "Its terminal asks something and waits for the answer; see its page in the web UI, or `thorn attach`."
                 } else {
                     "Sign it in from its page in the web UI, or with `thorn login`."
                 };

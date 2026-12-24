@@ -48,6 +48,25 @@ case "$1 $*" in
         stty icanon 2>/dev/null
         clear
         echo "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"answered $a\"}}" >> "$f"
+      elif [ "$line" = dialog ]; then
+        # A dialog of Claude Code's own: it stands over the input line.
+        printf '\n  Teach auto mode about your environment?\n  \342\235\257 1. Yes\n    2. Not now\n    3. Do not show again\n  Enter to confirm \302\267 Esc to cancel\n> '
+        stty -icanon min 1 2>/dev/null
+        a=$(dd bs=1 count=1 2>/dev/null)
+        stty icanon 2>/dev/null
+        clear
+        echo "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"dialog answered $a\"}}" >> "$f"
+      elif [ "$line" = deaf ]; then
+        # It takes no message until a "!": what is typed stays where it is.
+        stty -icanon min 1 2>/dev/null
+        printf '> '
+        while :; do
+          c=$(dd bs=1 count=1 2>/dev/null | od -An -tx1 | tr -d ' \n')
+          [ -n "$c" ] || exit 0
+          [ "$c" != 21 ] || break
+        done
+        stty icanon 2>/dev/null
+        clear
       else
         echo "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"$e\"}}" >> "$f"
         echo "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"**heard** $e\"}]}}" >> "$f"
@@ -56,4 +75,22 @@ case "$1 $*" in
     done
     exit 0 ;;
 esac
+# What hubs have seen of the real one: it ends at once (signed out, or an
+# error), or asks before it serves.
+if [ -e "$HOME/fake-claude.signed-out" ]; then
+  echo "Error: You must be logged in to use Remote Control."
+  echo
+  echo "Remote Control is only available with claude.ai subscriptions. Run \`claude auth login\` to sign in."
+  exit 1
+fi
+if [ -e "$HOME/fake-claude.broken" ]; then
+  echo "Error: something broke"
+  exit 3
+fi
+if [ -e "$HOME/fake-claude.asks" ]; then
+  rm -f "$HOME/fake-claude.asks"
+  printf 'Enable Remote Control? (y/n) '
+  read -r a
+  echo "$a" > "$HOME/fake-claude.answer"
+fi
 reach

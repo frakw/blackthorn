@@ -317,6 +317,8 @@ form.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px,
 form.inline { display: inline; }
 label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--dim); }
 label.check { flex-direction: row; align-items: center; gap: 8px; color: var(--ink); }
+label.check > input { flex: none; }
+label.check > span { min-width: 0; overflow-wrap: anywhere; }
 input, select {
   font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line);
   border-radius: 8px; padding: 7px 10px; min-width: 0;

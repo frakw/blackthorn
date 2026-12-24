@@ -611,11 +611,32 @@ function btLogin() {
   // leaving the page.
   var screens = Array.prototype.slice.call(document.querySelectorAll("pre.screen[data-src]"));
   if (screens.length) {
+    // A screen is read when it is in view (and once at first, to have
+    // something to show); one that cannot be read (its space is stopped)
+    // is tried again only every half minute.
+    var inView = function (el) {
+      var r = el.getBoundingClientRect();
+      return r.bottom > 0 && r.top < window.innerHeight;
+    };
     var refreshOne = function (screen) {
+      var now = Date.now();
+      if (screen.btWait && now < screen.btWait) return;
+      if (screen.btRead && !inView(screen)) return;
       fetch(screen.getAttribute("data-src"), { credentials: "same-origin" })
-        .then(function (r) { return r.ok && !loggedOut(r) ? r.text() : null; })
+        .then(function (r) {
+          if (loggedOut(r)) return null;
+          if (!r.ok) {
+            screen.btFails = (screen.btFails || 0) + 1;
+            if (screen.btFails >= 2) screen.btWait = Date.now() + 30000;
+            return null;
+          }
+          screen.btFails = 0;
+          screen.btWait = 0;
+          return r.text();
+        })
         .then(function (t) {
           if (t === null) return;
+          screen.btRead = true;
           var atBottom = screen.scrollHeight - screen.scrollTop - screen.clientHeight < 30;
           screen.textContent = t.replace(/\s+$/, "");
           if (atBottom) screen.scrollTop = screen.scrollHeight;

@@ -387,6 +387,20 @@ web_get "/space/t1-claude/chat/$nid" | grep -q 'data-send="/effort xhigh"' && ok
 chat_post send --data-urlencode "text=/model sonnet" | grep -q '"ok":"sent"' && sleep 1 && web_get "/space/t1-claude/chat/$nid/feed?from=0" | grep -q '/model sonnet' && ok "a model chosen is sent as /model" || fail "/model not sent"
 web_get /account | grep -q "may type into chats" && ok "the unlock is listed with the logins" || fail "unlock not on the account page"
 web_get "/space/t1-claude/chat/0000aaaa/feed" | grep -q '"error"' && ok "an unknown chat is an error" || fail "unknown chat feed"
+# A dialog of Claude Code's own stands over its input line.
+thorn chat send t1-claude "${nid%%-*}" dialog >/dev/null; sleep 1
+feed=$(web_get "/space/t1-claude/chat/$nid/feed")
+echo "$feed" | grep -q '"state":"asking"' && echo "$feed" | grep -q 'Teach auto mode' && ok "a dialog over the input line is a question too" || fail "dialog: $feed"
+chat_post send --data-urlencode "text=lost words" | grep -q "answer it first" && ok "and nothing is typed under it" || fail "send under a dialog"
+web_get "/space/t1-claude" | grep -q 'class="badge warn">waiting for you' && ok "the space's page says the chat waits for you" || fail "no waiting badge: $(web_get /space/t1-claude | grep -o '<li class="chat">.\{0,600\}' | head -c 1500)"
+chat_post key --data-urlencode "key=2" | grep -q '"ok":"pressed"' && ok "its choice is pressed from the web" || fail "dialog key"
+sleep 1
+web_get "/space/t1-claude/chat/$nid/feed" | grep -q 'dialog answered 2' && ok "and reaches Claude" || fail "dialog answer: $(web_get "/space/t1-claude/chat/$nid/feed")"
+# Claude Code that does not take a message: said so, not recorded as sent.
+thorn chat send t1-claude "${nid%%-*}" deaf >/dev/null; sleep 1
+r=$(chat_post send --data-urlencode "text=unheard words")
+echo "$r" | grep -q "did not take the message" && ok "a message Claude did not take is reported" || fail "unheard: $r"
+thorn log t1-claude | grep -q "unheard words" && fail "it was logged as sent" || ok "and is not logged as sent"
 thorn chat stop t1-claude "${nid%%-*}" >/dev/null
 web_get "/space/t1-claude/chat/$nid/feed?from=0" | grep -qF 'class=\"by\">frakw<' && ok "a message from the web shows who sent it" || fail "no sender: $(web_get "/space/t1-claude/chat/$nid/feed?from=0" | head -c 400)"
 thorn log t1-claude | grep -q "frakw sent: check the" && ok "and the space's log records it" || fail "log: $(thorn log t1-claude | tail -5)"
@@ -763,6 +777,35 @@ for _ in $(seq 20); do hub test -s /tmp/ask3.rc && break; sleep 1; done
 hub grep -q from-a-script /tmp/ask3.out && ok "and runs as it was shown" || fail "ask 3: $(hub cat /tmp/ask3.out 2>&1)"
 thorn log t1-ask | grep -q "asked for root" && thorn log t1-ask | grep -q "refused root" && ok "the space's log has the asks and who decided" || fail "ask log: $(thorn log t1-ask)"
 thorn rm t1-ask --purge >/dev/null
+
+say "an agent's terminal tells how it stands"
+thorn new t1 --name t1-sick >/dev/null
+ks=$(key_of t1-sick)
+echo good-code | thorni login t1-sick >/dev/null
+sleep 2
+thorn ls | grep "^t1-sick " | grep -q "running" && ok "a space that serves is running" || fail "t1-sick: $(thorn ls)"
+# How its Claude starts next: "broken", "signed-out", "asks", or well.
+sick() {
+  hub runuser -u "bt-$ks" -- sh -c "cd && rm -f fake-claude.broken fake-claude.signed-out fake-claude.asks && { [ -z '$1' ] || touch 'fake-claude.$1'; }"
+  thorn restart t1-sick >/dev/null
+  sleep 3
+}
+sick broken
+[ "$(hub systemctl is-active "blackthorn-space@$ks")" = active ] && ok "an agent that keeps ending leaves its unit active" || fail "unit of t1-sick"
+thorn ls | grep "^t1-sick " | grep -q "failed" && ok "and is failed all the same" || fail "broken: $(thorn ls)"
+thorn status | grep "t1-sick" | grep -q "failed.*thorn attach t1-sick" && ok "thorn status says where to look" || fail "broken status: $(thorn status)"
+thorn agent ls t1-sick | grep -q "^claude .*failed" && ok "thorn agent ls agrees" || fail "broken agent ls: $(thorn agent ls t1-sick)"
+sleep 6
+thorn ls | grep "^t1-sick " | grep -q "failed" && ok "also between two tries" || fail "broken, later: $(thorn ls)"
+sick signed-out
+thorn ls | grep "^t1-sick " | grep -q "needs login" && ok "a Claude that says it is signed out needs login" || fail "signed out: $(thorn ls)"
+sick asks
+thorn ls | grep "^t1-sick " | grep -q "waiting for you" && ok "one that asks before it serves is waiting" || fail "asks: $(thorn ls)"
+thorn _tick 2>&1 | grep -q "t1-sick: answering" && ok "the tick answers Claude Code's Remote Control question" || fail "no answer from the tick"
+sleep 1
+[ "$(hub cat "/var/lib/blackthorn/spaces/$ks/fake-claude.answer" 2>&1)" = y ] && ok "with yes" || fail "answer: $(hub cat "/var/lib/blackthorn/spaces/$ks/fake-claude.answer" 2>&1)"
+thorn ls | grep "^t1-sick " | grep -q "running" && ok "and the space is running again" || fail "after the answer: $(thorn ls)"
+thorn rm t1-sick --purge >/dev/null
 
 # The web: going up takes a code, going down does not.
 web_post /login --data-urlencode "user=frakw" --data-urlencode "password=$PASSWORD" --data-urlencode "code=$(fresh_code $WEB_SECRET)" >/dev/null

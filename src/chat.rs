@@ -590,6 +590,13 @@ fn screen(s: &Space, r: &Run, id: &str, path: &Path) -> Screen {
     }
 }
 
+/// Whether Claude Code asks something in the chat window named after `w`
+/// (the start of the chat's id).
+pub fn window_asks(r: &Run, w: &str) -> bool {
+    tmux(r, &["capture-pane", "-p", "-J", "-t", &format!("chat-{w}")])
+        .is_ok_and(|text| read_screen(&text).state == "asking")
+}
+
 /// What Claude Code's terminal shows: a question with numbered choices
 /// near its end, working ("esc to interrupt"), or waiting.
 pub fn read_screen(text: &str) -> Screen {
@@ -633,7 +640,14 @@ pub fn read_screen(text: &str) -> Screen {
                 .trim_start()
                 .starts_with(|c: char| c.is_ascii_digit())
     });
-    if choices.len() >= 2 && !input_after {
+    // A dialog of Claude Code's own ("Enter to confirm · Esc to cancel")
+    // stands above the input line, which stays on the screen: a question
+    // all the same, and what is typed meanwhile is not sent.
+    let dialog = tail.iter().skip(last + 1).any(|l| {
+        let l = l.to_ascii_lowercase();
+        l.contains("enter to confirm") || l.contains("esc to cancel")
+    });
+    if choices.len() >= 2 && (!input_after || dialog) {
         let at = first.unwrap_or(0);
         let question = tail[..at]
             .iter()
@@ -757,8 +771,66 @@ pub fn send(name: &str, id: &str, text: &str, by: &str) -> Result<()> {
     tmux(&r, &["paste-buffer", "-p", "-d", "-b", &buffer, "-t", &t])?;
     std::thread::sleep(std::time::Duration::from_millis(300));
     tmux(&r, &["send-keys", "-t", &t, "Enter"])?;
+    // Claude Code takes it at once. Text still in its input line a few
+    // seconds on was not sent: something of Claude Code's own took the keys.
+    let mut left = true;
+    for _ in 0..12 {
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        let typed = tmux(&r, &["capture-pane", "-p", "-J", "-t", &t])
+            .is_ok_and(|screen| still_typed(&screen, text));
+        if !typed {
+            left = false;
+            break;
+        }
+    }
+    if left {
+        bail!(
+            "Claude did not take the message: it is still in Claude's input line. \
+             Claude may be showing something of its own; look at its terminal"
+        );
+    }
     crate::activity::record(&s.key, id_of(&path), by, text, "")?;
     Ok(())
+}
+
+/// Whether a message just typed is still in Claude Code's input line,
+/// rather than sent. The input line is the lowest line that starts with
+/// the prompt and is closed by a rule (or is the last thing on the
+/// screen): a message above, sent already, is followed by its answer.
+pub fn still_typed(screen: &str, text: &str) -> bool {
+    let first: String = text
+        .lines()
+        .next()
+        .unwrap_or("")
+        .trim()
+        .chars()
+        .take(12)
+        .collect();
+    let prompt = |l: &str| -> Option<String> {
+        let t = l.trim_start().trim_start_matches(['│', '|']).trim_start();
+        let typed = t.strip_prefix('❯').or_else(|| t.strip_prefix('>'))?;
+        Some(typed.trim().trim_end_matches(['│', '|']).trim().to_string())
+    };
+    let lines: Vec<&str> = screen.lines().collect();
+    let Some(at) = lines.iter().rposition(|l| prompt(l).is_some()) else {
+        return false;
+    };
+    let mut rest = lines[at + 1..].iter();
+    let input = lines[at].trim_start().starts_with(['│', '|'])
+        || loop {
+            match rest.next() {
+                None => break true,
+                Some(l) if l.trim_start().starts_with(['─', '━', '╰']) => break true,
+                Some(l) if l.trim().is_empty() => break rest.all(|l| l.trim().is_empty()),
+                // More lines of the same message.
+                Some(l) if l.starts_with(' ') => {}
+                Some(_) => break false,
+            }
+        };
+    let typed = prompt(lines[at]).unwrap_or_default();
+    input
+        && !typed.is_empty()
+        && (typed.starts_with("[Pasted text") || (!first.is_empty() && typed.starts_with(&first)))
 }
 
 fn id_of(path: &Path) -> &str {
@@ -784,8 +856,32 @@ pub fn key(name: &str, id: &str, key: &str, by: &str) -> Result<()> {
         _ => bail!("the chat page does not press {key:?}"),
     };
     tmux(&r, &["send-keys", "-t", &t, key])?;
+    // Some of Claude Code's dialogs only move to the choice, and take it
+    // on Enter ("Enter to confirm"): if this one still stands, confirm it.
+    if key != "Escape" {
+        std::thread::sleep(std::time::Duration::from_millis(600));
+        let stands = tmux(&r, &["capture-pane", "-p", "-J", "-t", &t]).is_ok_and(|text| {
+            let now = read_screen(&text);
+            now.state == "asking"
+                && text.to_ascii_lowercase().contains("enter to confirm")
+                && chosen(&text).as_deref() == Some(key)
+        });
+        if stands {
+            tmux(&r, &["send-keys", "-t", &t, "Enter"])?;
+        }
+    }
     crate::activity::record(&s.key, id_of(&path), by, "", &what)?;
     Ok(())
+}
+
+/// The number of the choice a question's cursor is on ("❯ 2. Not now").
+fn chosen(screen: &str) -> Option<String> {
+    screen.lines().rev().find_map(|l| {
+        let t = l.trim_start().strip_prefix('❯')?.trim_start();
+        let (n, rest) = t.split_once('.')?;
+        (n.len() == 1 && n.chars().all(|c| c.is_ascii_digit()) && rest.starts_with(' '))
+            .then(|| n.to_string())
+    })
 }
 
 /// A file for the chat: saved, as the space's user, in .uploads in the
@@ -1067,6 +1163,74 @@ mod tests {
         assert_eq!(items[3].id.as_deref(), Some("t1"));
         assert_eq!(items[4].text, "- x\n+ y\n");
         assert_eq!(items[5].text, "/compact");
+    }
+
+    #[test]
+    fn a_dialog_over_the_input_line_is_a_question() {
+        // As Claude Code 2.1 showed it on a hub: the message typed
+        // meanwhile sits in the input line below, unsent.
+        let screen = "  - 之後匯入的新照片如果符合，頁面會提示。\n\
+            ────────────────────────────\n\
+            \x20 Teach auto mode about your environment?\n\
+            \x20 Auto mode works better when it knows your environment. Takes about a minute.\n\
+            \x20 ❯ 1. Yes\n\
+            \x20   2. Not now\n\
+            \x20   3. Don't show again\n\
+            \x20 Enter to confirm · Esc to cancel\n\
+            ────────────────────────────\n\
+            ❯ 可以\n\
+            ────────────────────────────\n\
+            \x20 ⏵⏵ auto mode on (shift+tab to cycle)\n";
+        let s = read_screen(screen);
+        assert_eq!(s.state, "asking");
+        assert_eq!(s.choices.len(), 3);
+        assert_eq!(s.choices[1], ("2".to_string(), "Not now".to_string()));
+        assert!(s
+            .question
+            .starts_with("Teach auto mode about your environment?"));
+        assert!(still_typed(screen, "可以"));
+        assert_eq!(chosen(screen).as_deref(), Some("1"));
+        assert_eq!(
+            chosen(
+                &screen
+                    .replace("  ❯ 1. Yes", "    1. Yes")
+                    .replace("    2. Not", "  ❯ 2. Not")
+            )
+            .as_deref(),
+            Some("2")
+        );
+        // Sent: the input line is empty again, the message above it.
+        let sent = "❯ 可以\n\n● 好。\n────\n❯ \n────\n  ⏵⏵ auto mode on\n";
+        assert!(!still_typed(sent, "可以"));
+        assert_eq!(read_screen(sent).state, "idle");
+        // A long paste shows as a mark, not as its text.
+        assert!(still_typed(
+            "────\n❯ [Pasted text #1 +12 lines]\n────\n",
+            "a\nb"
+        ));
+        // Another message than the one typed (a hint Claude Code shows).
+        assert!(!still_typed(
+            "────\n❯ Try \"fix the tests\"\n────\n",
+            "hello"
+        ));
+        assert!(!still_typed("no prompt here", "hello"));
+        // Sent, and Claude Code shows no input line for a moment: the
+        // message above is no input line.
+        assert!(!still_typed(
+            "❯ 可以\n\n● 好。\n  ⎿ done\n✻ Thinking…\n",
+            "可以"
+        ));
+        // Two lines typed, and the older box.
+        assert!(still_typed(
+            "────\n❯ first line\n  second\n────\n",
+            "first line\nsecond"
+        ));
+        assert!(still_typed(
+            "╭────╮\n│ > hello there │\n╰────╯\n",
+            "hello there"
+        ));
+        // A terminal with nothing else under what was typed.
+        assert!(still_typed("> hi\n> unheard words\n\n\n", "unheard words"));
     }
 
     #[test]

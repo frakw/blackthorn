@@ -211,6 +211,7 @@ fn handle(req: http::Request) -> http::Response {
     META.with(|m| *m.borrow_mut() = (agent, cookie(&req, CHAT_COOKIE)));
     NEW_VIEW.with(|v| v.set(raw_cookie(&req, VIEW_COOKIE).as_deref() == Some("new")));
     ACCEPT.with(|a| *a.borrow_mut() = req.header("Accept-Language").next().map(String::from));
+    UNLOCK_SHOWN.with(|u| u.set(false));
     use_lang(None);
     let form = if method == "POST" {
         parse_form(&req.body)
@@ -1582,6 +1583,16 @@ fn level_text(l: crate::state::Level) -> &'static str {
     }
 }
 
+/// A size in KB as people read it: "7 KB", "1.7 MB", "474 MB", "1.2 GB".
+fn size_word(kb: u64) -> String {
+    match kb {
+        0..=1023 => format!("{kb} KB"),
+        1024..=10_239 => format!("{:.1} MB", kb as f64 / 1024.0),
+        10_240..=1_048_575 => format!("{} MB", kb / 1024),
+        _ => format!("{:.1} GB", kb as f64 / 1_048_576.0),
+    }
+}
+
 /// A space's or agent's state ("running", "needs login"…) in the page's
 /// language; one it does not know stays as it is.
 fn state_word(s: &str) -> String {
@@ -1590,6 +1601,8 @@ fn state_word(s: &str) -> String {
         "stopped" => t("stopped"),
         "failed" => t("failed"),
         "needs login" => t("needs login"),
+        "waiting for you" => t("waiting for you"),
+        "unsupported" => t("no longer supported"),
         "activating" => t("starting"),
         "deactivating" => t("stopping"),
         "no agent" => t("no agent"),
@@ -1633,7 +1646,9 @@ fn space_controls(c: &Ctx, s: &SpaceView) -> String {
             t("Sign in")
         );
     }
-    if s.state == "running" {
+    // "failed" and "waiting for you" are also said of an agent whose unit
+    // runs: starting it again is a restart.
+    if matches!(s.state.as_str(), "running" | "failed" | "waiting for you") {
         format!(
             "{}{}{revoke}",
             button(c, &format!("/space/{n}/restart"), t("Restart"), "", ""),
@@ -1790,7 +1805,7 @@ fn agents_card(c: &Ctx, s: &SpaceView, available: &[String]) -> String {
                     "<a class=\"btn\" href=\"/space/{n}#login\">{}</a>",
                     t("Sign in")
                 ),
-                "running" => format!(
+                "running" | "failed" | "waiting for you" => format!(
                     "{}{}",
                     button(c, &format!("/space/{n}/restart"), t("Restart"), "", &hidden),
                     button(c, &format!("/space/{n}/stop"), t("Stop"), "", &hidden)
@@ -2281,13 +2296,25 @@ fn space_page(c: &Ctx, name: &str, archived: bool, flash: &Flash) -> Reply {
         } else {
             t("Terminal").to_string()
         };
+        // Nothing to read or type into while it is stopped.
+        if matches!(a.state.as_str(), "stopped" | "unsupported") {
+            b.push_str(&format!(
+                "<section class=\"card\"><h2>{title}</h2><pre class=\"screen\">({})</pre></section>",
+                esc(&state_word(&a.state))
+            ));
+            continue;
+        }
         b.push_str(&format!(
             "<section class=\"card\"><h2>{title}</h2><p class=\"hint\">{} {where_chats}</p>\
              <pre class=\"screen\" data-src=\"/space/{n}/screen{q}\">…</pre>{}{}</section>",
             t("What its terminal shows, refreshed every few seconds."),
-            // Signing in again is always at hand: an agent can lose its
-            // sign-in without the hub seeing it.
-            if can_manage && a.state != "needs login" {
+            // Signing Claude in again is always at hand: a chat of its can
+            // lose its sign-in without the hub seeing it. The others, when
+            // something is wrong with them.
+            if can_manage
+                && a.state != "needs login"
+                && (a.agent == crate::config::CLAUDE || a.state != "running")
+            {
                 button(c, &format!("/space/{n}/login"), t("Sign in again"), "link", &format!(
                     "<input type=\"hidden\" name=\"agent\" value=\"{}\">",
                     esc(&a.agent)
@@ -2296,7 +2323,7 @@ fn space_page(c: &Ctx, name: &str, archived: bool, flash: &Flash) -> Reply {
                 String::new()
             },
             if can_use && !is_codex && !c.chat {
-                unlock_form(c, &format!("/space/{n}/codex-unlock"), &crate::config::agent_title(&a.agent))
+                unlock_once(c, &format!("/space/{n}/codex-unlock"), &crate::config::agent_title(&a.agent))
             } else if can_use && !is_codex {
                 format!(
                     "<form method=\"post\" action=\"/space/{n}/send\" class=\"send typing\">{}{hidden}<input name=\"text\" \
@@ -2415,7 +2442,7 @@ fn space_page(c: &Ctx, name: &str, archived: bool, flash: &Flash) -> Reply {
                 String::new()
             } else {
                 format!(
-                    "<label class=\"check\"><input type=\"checkbox\" name=\"purge_data\"> {}</label>",
+                    "<label class=\"check\"><input type=\"checkbox\" name=\"purge_data\"> <span>{}</span></label>",
                     tr!(
                         "Also delete its folders, {folders} (kept otherwise)",
                         html folders = folders.join(", ")
@@ -2587,10 +2614,15 @@ fn chats_card(c: &Ctx, s: &SpaceView) -> String {
         } else if ch.window {
             // Started from the hub: stopped from here too.
             format!(
-                "<span class=\"badge\">{}</span><form method=\"post\" action=\"/space/{n}/chat-stop\" \
+                "<span class=\"badge{}\">{}</span><form method=\"post\" action=\"/space/{n}/chat-stop\" \
                  class=\"inline\" data-confirm=\"{}\">\
                  {}{hidden}<button class=\"link\">{}</button></form>{delete}",
-                t("running now"),
+                if ch.waiting { " warn" } else { "" },
+                if ch.waiting {
+                    t("waiting for you")
+                } else {
+                    t("running now")
+                },
                 t("Stop this chat? It leaves the Claude app; Continue brings it back."),
                 csrf(c),
                 t("Stop"),
@@ -2620,11 +2652,11 @@ fn chats_card(c: &Ctx, s: &SpaceView) -> String {
         };
         rows.push_str(&format!(
             "<li class=\"chat\"><div class=\"chat-main\"><a class=\"chat-title\" href=\"/space/{n}/chat/{id}\">{}</a>\
-             <span class=\"item-meta\">{} · {} KB · <code>{}</code></span></div>\
+             <span class=\"item-meta\">{} · {} · <code>{}</code></span></div>\
              <div class=\"chat-actions\">{side}</div></li>",
             esc(&ch.title),
             ago(now.saturating_sub(ch.modified)),
-            ch.kb,
+            size_word(ch.kb),
             esc(&ch.id[..8.min(ch.id.len())]),
         ));
     }
@@ -6718,10 +6750,18 @@ fn chats_page(c: &Ctx, flash: &Flash) -> Reply {
                         ch.title
                     },
                     ch.modified,
-                    if ch.running { "ok" } else { "idle" },
+                    if ch.waiting {
+                        "warn"
+                    } else if ch.running {
+                        "ok"
+                    } else {
+                        "idle"
+                    },
                     format!(
                         "Claude · {}",
-                        if ch.running {
+                        if ch.waiting {
+                            t("waiting for you")
+                        } else if ch.running {
                             t("running")
                         } else {
                             t("not running")
@@ -6897,9 +6937,26 @@ fn login_host_note(url: &str) -> String {
     }
 }
 
+thread_local! {
+    /// This request's page has the unlock form already: see `unlock_once`.
+    static UNLOCK_SHOWN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The unlock form where a page first needs it; where it would need it
+/// again (a space of several agents), a line that points to that one.
+fn unlock_once(c: &Ctx, to: &str, agent: &str) -> String {
+    if UNLOCK_SHOWN.with(|u| u.replace(true)) {
+        return format!(
+            "<p class=\"hint\"><a href=\"#unlock\">{}</a></p>",
+            t("Unlock this browser first (the form above) to type here.")
+        );
+    }
+    unlock_form(c, to, agent)
+}
+
 fn unlock_form(c: &Ctx, to: &str, agent: &str) -> String {
     format!(
-        "<form method=\"post\" action=\"{}\" class=\"card stack chat-unlock\">{}\
+        "<form method=\"post\" action=\"{}\" id=\"unlock\" class=\"card stack chat-unlock\">{}\
          <h2>{}</h2><p class=\"hint\">{}</p>\
          <label>{} <input name=\"password\" type=\"password\" autocomplete=\"current-password\" required></label>\
          {}<div><button class=\"primary\">{}</button></div></form>",
@@ -6936,7 +6993,7 @@ fn archived_chats(c: &Ctx, s: &SpaceView, agent: &str, shown: bool) -> String {
     let a = url_encode(agent);
     let toggle = format!(
         "<form method=\"get\" action=\"/space/{n}#{a}-chats\" class=\"archived-toggle\" data-auto>\
-         <label><input type=\"checkbox\" name=\"archived\" value=\"1\"{}> {}</label>\
+         <label class=\"check\"><input type=\"checkbox\" name=\"archived\" value=\"1\"{}> <span>{}</span></label>\
          <noscript><button class=\"link\">{}</button></noscript></form>",
         if shown { " checked" } else { "" },
         t("Show archived chats"),
@@ -7051,7 +7108,7 @@ fn codex_chats_card(c: &Ctx, s: &SpaceView, agent: &str, archived: bool) -> Stri
     let start = if !can_use || !running {
         String::new()
     } else if !c.chat {
-        unlock_form(c, &format!("/space/{n}/codex-unlock"), &who)
+        unlock_once(c, &format!("/space/{n}/codex-unlock"), &who)
     } else {
         let models = get::<Vec<crate::codex::Model>>(
             c,

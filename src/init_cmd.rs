@@ -479,10 +479,11 @@ pub fn tick() -> Result<()> {
     crate::clock::tick(&state);
     crate::secrets::tick();
     crate::codex::tick(&state);
+    crate::ops::agents_tick(&cfg, &state);
     crate::tls::tick(&cfg);
     crate::activity::tick(&state);
     crate::reach::tick(&state);
-    crate::notify::tick(&state, &lifted, &root_ended);
+    crate::notify::tick(&cfg, &state, &lifted, &root_ended);
     Ok(())
 }
 

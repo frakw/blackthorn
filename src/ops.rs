@@ -294,15 +294,7 @@ pub fn overview(with_version: bool) -> Result<Overview> {
                     let unit = paths::space_unit(&r.key);
                     AgentView {
                         agent: r.agent.clone(),
-                        state: if !logged_in(r) {
-                            "needs login".to_string()
-                        } else {
-                            match sys::unit_state(&unit).as_str() {
-                                "active" => "running".to_string(),
-                                "inactive" => "stopped".to_string(),
-                                other => other.to_string(),
-                            }
-                        },
+                        state: agent_state(&cfg, r),
                         memory_mb: sys::unit_memory(&unit).map(|b| b / 1_048_576),
                         chats_24h: (r.agent == CLAUDE).then(|| recent_chats(&r.key, t)),
                         model: (r.agent == CLAUDE)
@@ -2105,6 +2097,9 @@ pub struct Chat {
     /// `chat_running`).
     #[serde(default)]
     pub running: bool,
+    /// Claude Code asks something in its window and waits for the answer.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub waiting: bool,
 }
 
 /// Transcripts: ~/.claude/projects/<dir>/<uuid>.jsonl, real files and
@@ -2283,7 +2278,9 @@ pub fn chat_list(name: &str) -> Result<Vec<Chat>> {
                 .as_secs();
             let text = head_and_tail(&p, meta.len(), uid);
             let main = main == Some(id.as_str());
-            let window = windows.iter().any(|w| id.starts_with(w.as_str()));
+            let own = windows.iter().find(|w| id.starts_with(w.as_str()));
+            let window = own.is_some();
+            let waiting = own.is_some_and(|w| crate::chat::window_asks(r, w));
             let running = active
                 && (main
                     || window
@@ -2298,6 +2295,7 @@ pub fn chat_list(name: &str) -> Result<Vec<Chat>> {
                 main,
                 window,
                 running,
+                waiting,
                 id,
                 modified,
                 kb: meta.len().div_ceil(1024),
@@ -3588,6 +3586,120 @@ pub fn login_host_known(host: &str) -> bool {
         .any(|k| host == *k || host.ends_with(&format!(".{k}")))
 }
 
+/// How an agent of a space stands: "running", "stopped", "needs login",
+/// "failed" (it keeps exiting), "waiting for you" (its terminal asks
+/// something), "unsupported" (no such agent any more), or systemd's word.
+pub fn agent_state(cfg: &Config, r: &Run) -> String {
+    if !cfg.agent_exists(&r.agent) {
+        return "unsupported".into();
+    }
+    if !logged_in(r) {
+        return "needs login".into();
+    }
+    match sys::unit_state(&paths::space_unit(&r.key)).as_str() {
+        // The unit stays active while `thorn _run` starts the agent again
+        // and again inside it, and while the agent waits at a question of
+        // its own: only its terminal tells.
+        "active" => capture(&r.key, &paths::tmux_socket(&r.key))
+            .ok()
+            .and_then(|screen| screen_trouble(&screen))
+            .unwrap_or("running")
+            .to_string(),
+        "inactive" => "stopped".into(),
+        other => other.to_string(),
+    }
+}
+
+/// What an agent's terminal shows is wrong with it, if anything: "needs
+/// login", "failed" (its last start ended and `thorn _run` waits to try
+/// again), or "waiting for you" (a yes-or-no question of the agent's own).
+pub fn screen_trouble(screen: &str) -> Option<&'static str> {
+    let lines: Vec<&str> = screen
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    // Each start: "blackthorn: starting space NAME", then what the agent
+    // says, then (if it ends) "blackthorn: restarting in Ns".
+    let mut runs: Vec<&[&str]> = lines
+        .split(|l| l.starts_with("blackthorn: starting space"))
+        .collect();
+    let mut last = runs.pop()?;
+    if last.is_empty() {
+        // Just started again: as the start before it went, for now.
+        last = runs.pop()?;
+    }
+    if last
+        .iter()
+        .any(|l| l.starts_with("blackthorn: restarting in"))
+    {
+        return Some(if last.iter().any(|l| says_signed_out(l)) {
+            "needs login"
+        } else {
+            "failed"
+        });
+    }
+    let end = last.last()?.to_ascii_lowercase();
+    ["(y/n)", "[y/n]"]
+        .iter()
+        .any(|q| end.ends_with(q))
+        .then_some("waiting for you")
+}
+
+/// Run every minute: what the hub does for its agents by itself.
+pub fn agents_tick(cfg: &Config, state: &State) {
+    for (name, s) in &state.spaces {
+        for r in &s.agents {
+            let unit = paths::space_unit(&r.key);
+            if sys::unit_state(&unit) != "active" {
+                continue;
+            }
+            // An agent that is no longer one (taken out of config.toml, or
+            // of blackthorn): `thorn _run` would start /bin/false for ever,
+            // and what an older version started may still be running.
+            if !cfg.agent_exists(&r.agent) {
+                println!(
+                    "space {name}: {} is no agent any more; stopping it",
+                    r.agent
+                );
+                if let Err(e) = sys::systemctl(&["stop", &unit]) {
+                    eprintln!("stopping {unit}: {e:#}");
+                }
+                continue;
+            }
+            // Claude Code asks once whether to turn Remote Control on: the
+            // space was made with it on, so yes.
+            if r.agent == CLAUDE {
+                let sock = paths::tmux_socket(&r.key);
+                let asks = capture(&r.key, &sock).is_ok_and(|screen| asks_remote_control(&screen));
+                if asks {
+                    println!("space {name}: answering Claude Code's Remote Control question");
+                    let sent = sock.to_str().is_some_and(|sock| {
+                        sys::output_as(
+                            &paths::unix_user(&r.key),
+                            "tmux",
+                            &["-S", sock, "send-keys", "-t", "main", "y", "Enter"],
+                        )
+                        .is_ok()
+                    });
+                    if !sent {
+                        eprintln!("space {name}: could not answer it");
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Claude Code's first-time question before `claude remote-control` serves.
+pub fn asks_remote_control(screen: &str) -> bool {
+    screen
+        .lines()
+        .map(str::trim)
+        .rfind(|l| !l.is_empty())
+        .is_some_and(|l| l.starts_with("Enable Remote Control?") && l.ends_with("(y/n)"))
+}
+
 /// Claude's terminal says it lost its sign-in (revoked, or expired while
 /// the space was off): its file is still there, so nothing else tells.
 pub fn says_signed_out(screen: &str) -> bool {
@@ -4768,6 +4880,42 @@ mod tests {
             "Error: You must be logged in to use Remote Control.\n\nRemote Control is only available"
         ));
         assert!(!says_signed_out("blackthorn: starting space a"));
+    }
+
+    #[test]
+    fn a_terminal_tells_what_the_unit_does_not() {
+        // As three spaces of one hub stood, each with an active unit.
+        let signed_out = "blackthorn: starting space a\n\
+            Error: You must be logged in to use Remote Control.\n\n\
+            Remote Control is only available with claude.ai subscriptions. Run `claude auth login` to sign in.\n\
+            blackthorn: /usr/local/bin/claude exited with exit status: 1\n\
+            blackthorn: restarting in 300s\n";
+        assert_eq!(screen_trouble(signed_out), Some("needs login"));
+        // Between two tries it is no better.
+        let again = format!("{signed_out}blackthorn: starting space a\n");
+        assert_eq!(screen_trouble(&again), Some("needs login"));
+        let failing = "blackthorn: starting space a\n\
+            Error: This folder is already served by a terminal `claude remote-control` on this device.\n\
+            blackthorn: /usr/local/bin/claude exited with exit status: 69\n\
+            blackthorn: restarting in 30s\n";
+        assert_eq!(screen_trouble(failing), Some("failed"));
+        // It came up on a later try.
+        let ready =
+            format!("{failing}blackthorn: starting space a\n·✔︎· Ready · fig\n    Capacity: 0/8\n");
+        assert_eq!(screen_trouble(&ready), None);
+        let asks = "blackthorn: starting space a\n\
+            Take this session with you and pick up right where you left off on any device.\n\
+            control. Press Ctrl+C to stop.\n\nEnable Remote Control? (y/n) \n";
+        assert_eq!(screen_trouble(asks), Some("waiting for you"));
+        assert!(asks_remote_control(asks));
+        assert!(!asks_remote_control(&ready));
+        assert_eq!(screen_trouble("blackthorn: starting space a\n"), None);
+        assert_eq!(screen_trouble(""), None);
+        // A bridge's log, which never asks.
+        assert_eq!(
+            screen_trouble("blackthorn: starting space a\n2026-12-20T05:40:36Z Codex is ready\n"),
+            None
+        );
         assert_eq!(url_host("https://claude.com/cai/oauth"), "claude.com");
         assert_eq!(
             url_host("https://auth.openai.com:443/x?y"),

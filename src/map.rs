@@ -43,6 +43,7 @@ pub fn state_class(state: &str) -> &'static str {
     match state {
         "running" => "ok",
         "needs login" => "warn",
+        "waiting for you" | "unsupported" => "warn",
         "stopped" => "idle",
         "activating" | "deactivating" | "reloading" => "warn",
         _ => "bad",

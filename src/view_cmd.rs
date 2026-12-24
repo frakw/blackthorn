@@ -86,6 +86,12 @@ pub fn map(o: &Overview) -> String {
                     .join("+"),
                 s.state
             );
+            if s.agents
+                .iter()
+                .any(|a| matches!(a.state.as_str(), "failed" | "waiting for you"))
+            {
+                let _ = write!(line, " → sudo thorn attach {}", s.name);
+            }
             for a in s.agents.iter().filter(|a| a.state == "needs login") {
                 if s.agents.len() > 1 {
                     let _ = write!(line, " → sudo thorn login {} --agent {}", s.name, a.agent);
