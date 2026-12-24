@@ -890,3 +890,4 @@
 "Billed to the key's account. Give the space a key of its own, so it can be revoked alone." = "키의 계정으로 요금이 청구됩니다. 따로 취소할 수 있도록 스페이스 전용 키를 주세요."
 "Sign in to {agent}" = "{agent}에 로그인"
 "{agent} asks to be signed in. Start, and answer its own sign-in on the page that opens." = "{agent}이(가) 로그인을 요구합니다. 시작한 뒤 열리는 페이지에서 에이전트 자체의 로그인에 답하세요."
+"Agents not listed here (Codex, Antigravity, OpenCode, Grok) are installed on <a href=\"/settings\">Settings</a> first." = "여기에 없는 에이전트(Codex, Antigravity, OpenCode, Grok)는 먼저 <a href=\"/settings\">설정</a>에서 설치합니다."

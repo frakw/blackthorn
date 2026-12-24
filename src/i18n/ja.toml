@@ -890,3 +890,4 @@
 "Billed to the key's account. Give the space a key of its own, so it can be revoked alone." = "キーのアカウントに課金されます。スペース専用のキーを使えば、それだけを取り消せます。"
 "Sign in to {agent}" = "{agent} にサインイン"
 "{agent} asks to be signed in. Start, and answer its own sign-in on the page that opens." = "{agent} がサインインを求めています。開始して、開いたページでエージェント自身のサインインに答えてください。"
+"Agents not listed here (Codex, Antigravity, OpenCode, Grok) are installed on <a href=\"/settings\">Settings</a> first." = "ここに表示されていないエージェント（Codex、Antigravity、OpenCode、Grok）は、先に<a href=\"/settings\">設定</a>でインストールします。"

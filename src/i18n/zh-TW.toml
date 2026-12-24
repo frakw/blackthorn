@@ -890,3 +890,4 @@
 "Billed to the key's account. Give the space a key of its own, so it can be revoked alone." = "費用記在該金鑰的帳號上。請給這個空間一把專用的金鑰，日後可以單獨撤銷。"
 "Sign in to {agent}" = "登入 {agent}"
 "{agent} asks to be signed in. Start, and answer its own sign-in on the page that opens." = "{agent} 要求登入。按「開始登入」，然後在開啟的頁面上回答它自己的登入程序。"
+"Agents not listed here (Codex, Antigravity, OpenCode, Grok) are installed on <a href=\"/settings\">Settings</a> first." = "沒有列在這裡的 agent（Codex、Antigravity、OpenCode、Grok）要先在<a href=\"/settings\">設定</a>安裝。"

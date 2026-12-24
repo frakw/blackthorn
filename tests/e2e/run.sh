@@ -892,7 +892,7 @@ page=$(web_get /spaces)
 echo "$page" | grep -q 'name="name" required pattern=' && ok "a new space's name is asked for" || fail "name field: $(echo "$page" | grep -o '<input name="name"[^>]*>')"
 echo "$page" | grep -q 'data-taken="[^"]*t1-ro' && ok "with the names already taken" || fail "taken names"
 echo "$page" | grep -q 'value="t1" data-tiers="read-only user root" data-ask="1"' && ok "each machine says what it offers" || fail "machine offers: $(echo "$page" | grep -o '<option value="t1"[^>]*>')"
-echo "$page" | grep -q 'details class="more" data-agent="codex" hidden' && ok "Codex options show only while Codex is ticked" || fail "agent options"
+echo "$page" | grep -q 'name="agent-claude" checked' && ! echo "$page" | grep -q 'name="agent-codex"' && ok "an agent whose program is not installed is not offered" || fail "agents offered: $(echo "$page" | grep -o 'name="agent-[a-z]*"[^>]*>' | tr '\n' ' ')"
 C=$(csrf)
 r=$(web_post /spaces --data-urlencode "csrf=$C" --data-urlencode "name=t1-nocode" --data-urlencode "host=t1" --data-urlencode "agent-claude=on" --data-urlencode "login=user")
 case "$r" in *"err="*) ok "a space is not created without a fresh code";; *) fail "space without a code: $r";; esac
@@ -981,6 +981,8 @@ thorn agent status | grep -q "^Codex: installed: codex-cli 0.0.0" && ok "thorn a
 thorn agent status aider 2>&1 | grep -q "put in place by hand" && ok "and says which it does not install" || fail "agent status aider: $(thorn agent status aider 2>&1)"
 thorn codex status | grep -q "installed: codex-cli 0.0.0" && ok "thorn codex status (the old spelling) shows its version" || fail "codex status: $(thorn codex status)"
 web_get /settings | grep -q 'action="/codex/install"' && ok "Settings offers to update Codex" || fail "codex card"
+page=$(web_get /spaces)
+echo "$page" | grep -q 'name="agent-codex"' && echo "$page" | grep -q 'details class="more" data-agent="codex" hidden' && ok "once installed the new space form offers Codex, its options shown only while it is ticked" || fail "agent options: $(echo "$page" | grep -o 'name="agent-[a-z]*"[^>]*>' | tr '\n' ' ')"
 thorn new t1 --agent codex --root no | grep -q "created space t1-codex" && ok "thorn new t1 --agent codex creates t1-codex" || fail "codex space"
 kc=$(key_of t1-codex)
 hub grep -q 'trust_level = "trusted"' "/var/lib/blackthorn/spaces/$kc/.codex/config.toml" && ok "its Codex config trusts its work folder" || fail "codex config"
