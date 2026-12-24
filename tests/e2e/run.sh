@@ -1593,6 +1593,13 @@ thorn ls | grep -q "^t1-main " && ! thorn ls | grep -q "^t1-later " && ok "to th
 hub grep -q "t1-later" /var/lib/blackthorn/previous/state.toml.newer && ok "and today's state is kept beside" || fail "no state.toml.newer"
 for _ in $(seq 20); do hub systemctl is-active --quiet blackthorn-api && break; sleep 1; done
 thorn status >/dev/null && ok "and the hub runs" || fail "status after going back: $(thorn status 2>&1 | tail -5)"
+# The last step of an update: the hub answers, or the version before comes back.
+thorn _updated 2>&1 | grep -q "is in place and the hub answers" && ok "an update that works is left in place" || fail "_updated: $(thorn _updated 2>&1)"
+thorn new t1 --name t1-broken >/dev/null
+out=$(thorn _updated --failed 2>&1) && fail "a failed update was reported as fine: $out"
+echo "$out" | grep -q "the hub is back on the version before" && ok "one that failed is undone by itself" || fail "_updated --failed: $out"
+for _ in $(seq 20); do hub systemctl is-active --quiet blackthorn-api && break; sleep 1; done
+thorn ls | grep -q "^t1-main " && ! thorn ls | grep -q "^t1-broken " && ok "with the state from before it" || fail "spaces after an undone update: $(thorn ls)"
 
 pass_all=1
 printf '\nall %d checks passed\n' "$pass"

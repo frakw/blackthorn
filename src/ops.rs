@@ -2979,7 +2979,9 @@ pub fn update_start() -> Result<String> {
     let script = format!(
         "set -e; f=$(mktemp); trap 'rm -f \"$f\"' EXIT; \
          curl -fsSL --proto '=https' -o \"$f\" {RELEASES}/download/{tag}/install.sh; \
-         sh \"$f\" --version {tag} --no-claude </dev/null"
+         how=; sh \"$f\" --version {tag} --no-claude </dev/null || how=--failed; \
+         {} _updated $how",
+        paths::THORN_BIN
     );
     sys::run(
         "systemd-run",

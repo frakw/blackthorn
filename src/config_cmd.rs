@@ -75,9 +75,68 @@ pub fn rollback(yes: bool) -> Result<()> {
     if ops::update_running() {
         anyhow::bail!("an update is running; wait for it to end");
     }
+    rollback_now()
+}
+
+/// Whether the hub answers after an update: this version reads the state
+/// and the settings, and its API is up and takes connections.
+fn healthy() -> Result<()> {
+    crate::ctx::read_only()?;
+    let api = "blackthorn-api.service";
+    let state = crate::sys::unit_state(api);
+    if state != "active" {
+        anyhow::bail!("{api} is {state}");
+    }
+    std::os::unix::net::UnixStream::connect(crate::paths::API_SOCKET)
+        .map(|_| ())
+        .map_err(|e| anyhow::anyhow!("the API takes no connection: {e}"))
+}
+
+/// The last step of an update (`thorn _updated`, run by the new version):
+/// if the hub does not answer within a minute, the version before comes
+/// back, with the state and settings it wrote.
+pub fn updated(failed: bool) -> Result<()> {
+    crate::sys::require_root()?;
+    let mut why = "the installer ended in an error".to_string();
+    if !failed {
+        for i in 0..20 {
+            if i > 0 {
+                std::thread::sleep(std::time::Duration::from_secs(3));
+            }
+            match healthy() {
+                Ok(()) => {
+                    println!(
+                        "thorn {} is in place and the hub answers",
+                        env!("CARGO_PKG_VERSION")
+                    );
+                    return Ok(());
+                }
+                Err(e) => why = format!("{e:#}"),
+            }
+        }
+    }
+    eprintln!("the update did not work ({why}): going back to the version before");
+    rollback_now()?;
+    anyhow::bail!("the update did not work ({why}); the hub is back on the version before")
+}
+
+fn rollback_now() -> Result<()> {
+    use crate::{paths, sys};
+    use std::path::Path;
+    let dir = Path::new(paths::PREVIOUS_DIR);
+    let bin = dir.join("thorn");
+    if !bin.is_file() {
+        anyhow::bail!("there is no version to go back to");
+    }
+    let version = std::fs::read_to_string(dir.join("version"))
+        .map(|v| v.trim().to_string())
+        .ok()
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| "the version before".into());
     {
-        // Under the state's lock: nothing writes it meanwhile.
-        let _ctx = crate::ctx::Ctx::open()?;
+        // Under the state's lock, if this version can read the state at
+        // all: nothing writes it meanwhile.
+        let _ctx = crate::ctx::Ctx::open().ok();
         for (file, name) in [
             (paths::STATE_FILE, "state.toml"),
             (paths::CONFIG_FILE, "config.toml"),

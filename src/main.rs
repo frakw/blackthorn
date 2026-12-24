@@ -396,6 +396,14 @@ enum Cmd {
     LoadKeys { key: String },
     #[command(name = "_tick", hide = true)]
     Tick,
+    /// Run by an update when the installer has ended: goes back to the
+    /// version before if the hub does not answer.
+    #[command(name = "_updated", hide = true)]
+    Updated {
+        /// The installer ended in an error.
+        #[arg(long)]
+        failed: bool,
+    },
     #[command(name = "_certs", hide = true)]
     Certs,
     #[command(name = "_api", hide = true)]
@@ -1596,6 +1604,7 @@ fn run(cli: Cli) -> Result<()> {
         Cmd::AcpBridge { key } => acp_bridge::run(&key),
         Cmd::LoadKeys { key } => init_cmd::load_keys(&key),
         Cmd::Tick => init_cmd::tick(),
+        Cmd::Updated { failed } => config_cmd::updated(failed),
         Cmd::Certs => init_cmd::certs_tick(),
         Cmd::Api => api::serve(),
         Cmd::WebServe => web::serve(),
