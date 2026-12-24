@@ -56,6 +56,40 @@ def shot(page, path, name, full=False, settle=1500, element=None, before=None):
     print("saved", name)
 
 
+PAGES = ["/", "/spaces", "/chats", "/hosts", "/approvals", "/settings", "/account",
+         "/space/web-claude", "/space/nas-claude", "/space/ci-codex", "/host/web-01"]
+
+
+def wider(page, path):
+    # None, or how a page is wider than its window, and what sticks out.
+    page.goto(url + path)
+    page.wait_for_load_state("networkidle")
+    return page.evaluate("""() => {
+        const w = document.documentElement.clientWidth;
+        const full = document.documentElement.scrollWidth;
+        if (full <= w + 1) return null;
+        const out = [...document.querySelectorAll('body *')]
+            .map(e => [e.getBoundingClientRect().right, e])
+            .filter(([r, e]) => r > w + 1 && !e.closest('svg'))
+            .sort((a, b) => b[0] - a[0]).slice(0, 6)
+            .map(([r, e]) => `${e.tagName.toLowerCase()}${e.className && e.className.baseVal === undefined ? '.' + String(e.className).replace(/ /g, '.') : ''} to ${Math.round(r)}`);
+        return `${full} px in a window of ${w}: ${out.join('; ')}`;
+    }""")
+
+
+def widths(page, what, must):
+    # No page scrolls sideways. On a laptop that fails the run; on a phone
+    # it is reported, until the phone pages are done.
+    bad = 0
+    for path in PAGES:
+        w = wider(page, path)
+        if w:
+            bad += 1
+            print(f"::{'error' if must else 'warning'}::{what}: {path} is {w}")
+    print(f"{what}: {len(PAGES) - bad} of {len(PAGES)} pages fit their window")
+    return bad if must else 0
+
+
 def fit(page):
     # A taller map than a laptop screen gives it, for the whole picture.
     page.evaluate("document.querySelector('.graph-wrap').style.height = '1150px';"
@@ -225,6 +259,7 @@ with sync_playwright() as p:
     shot(page, "/approvals", "approvals")
     shot(page, "/host/web-01", "machine", element='section.card:has(h2:text-is("Logins"))')
     shot(page, "/chats", "chats")
+    too_wide = widths(page, "laptop", True)
 
     def new_space(pg):
         # The form open, both agents ticked and their options shown.
@@ -246,6 +281,11 @@ with sync_playwright() as p:
     page = phone.new_page()
     shot(page, f"/space/nas-claude/chat/{nas_chat}", "phone-approve", settle=2500)
     shot(page, "/spaces", "phone-spaces")
+    widths(page, "phone", False)
+    shot(page, "/", "phone-map", full=True)
+    shot(page, "/chats", "phone-chats", full=True)
+    shot(page, "/space/web-claude", "phone-space", full=True)
+    shot(page, "/settings", "phone-settings", full=True)
 
     # Other languages, as a browser asking for them gets the pages.
     for lang in ("zh-TW", "fr", "de"):
@@ -277,4 +317,7 @@ with sync_playwright() as p:
 
     if os.environ.get("SHOTS_WEBKIT") == "1":
         webkit(p)
+
+    if too_wide:
+        sys.exit(f"{too_wide} pages scroll sideways on a laptop")
 
