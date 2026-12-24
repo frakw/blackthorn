@@ -1160,7 +1160,7 @@ r=$(web_post /space/t1-antigravity/login-finish --data-urlencode "csrf=$C" --dat
 case "$r" in *"ok=signed"*) ok "and finishes with the code Google gives";; *) fail "antigravity sign-in: $r";; esac
 hub grep -q 'fake-4/fake-code' "$GH/.fake-agy-google" && hub test -f "$GH/.local/share/blackthorn-acp/google" && ok "Antigravity kept the sign-in, and the hub marked it" || fail "antigravity sign-in mark: $(hub ls -la "$GH/.local/share/blackthorn-acp" 2>&1)"
 for _ in $(seq 30); do thorn antigravity chats t1-antigravity >/dev/null 2>&1 && break; sleep 1; done
-thorn antigravity chats t1-antigravity | grep -q "no chats in t1-antigravity yet: thorn antigravity new" && ok "the space runs Antigravity behind the ACP bridge" || fail "acp bridge: $(thorn antigravity chats t1-antigravity 2>&1); $(thorn screen t1-antigravity 2>&1 | tail -5)"
+thorn antigravity chats t1-antigravity | grep -q "no chats in t1-antigravity yet: thorn chat new t1-antigravity --agent antigravity" && ok "the space runs Antigravity behind the ACP bridge" || fail "acp bridge: $(thorn antigravity chats t1-antigravity 2>&1); $(thorn screen t1-antigravity 2>&1 | tail -5)"
 hub grep -q 'initialize fs={"readTextFile": false, "writeTextFile": false} terminal=False' "$GH/fake-acp.args" && ok "the bridge offers Antigravity no files or terminals of its own" || fail "acp init: $(hub cat "$GH/fake-acp.args" 2>&1)"
 
 say "antigravity chats"
