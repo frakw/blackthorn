@@ -116,7 +116,7 @@ pub(super) fn run_op(
             name,
             agent,
             archived,
-        } => json(crate::codex::chats(
+        } => json(crate::bridge::chats(
             At::new(&name, agent.as_deref()),
             archived,
         )?),
@@ -127,7 +127,7 @@ pub(super) fn run_op(
             since,
             turns,
         } => {
-            let mut f = crate::codex::feed(
+            let mut f = crate::bridge::feed(
                 At::new(&name, agent.as_deref()),
                 &id,
                 since,
@@ -143,7 +143,7 @@ pub(super) fn run_op(
             text,
             with,
             title,
-        } => json(crate::codex::new(
+        } => json(crate::bridge::new(
             At::new(&name, agent.as_deref()),
             &text,
             &with,
@@ -156,7 +156,7 @@ pub(super) fn run_op(
             id,
             text,
             with,
-        } => json(crate::codex::send(
+        } => json(crate::bridge::send(
             At::new(&name, agent.as_deref()),
             &id,
             &text,
@@ -173,7 +173,7 @@ pub(super) fn run_op(
             let bytes = base64::engine::general_purpose::STANDARD
                 .decode(data.trim())
                 .context("the file did not arrive whole")?;
-            json(crate::codex::upload(
+            json(crate::bridge::upload(
                 At::new(&name, agent.as_deref()),
                 &filename,
                 &bytes,
@@ -181,14 +181,14 @@ pub(super) fn run_op(
             )?)
         }
         Op::CodexModels { name, agent } => {
-            json(crate::codex::models(At::new(&name, agent.as_deref()))?)
+            json(crate::bridge::models(At::new(&name, agent.as_deref()))?)
         }
-        Op::CodexStop { name, agent, id } => json(crate::codex::stop(
+        Op::CodexStop { name, agent, id } => json(crate::bridge::stop(
             At::new(&name, agent.as_deref()),
             &id,
             user,
         )?),
-        Op::CodexResume { name, agent, id } => json(crate::codex::resume(
+        Op::CodexResume { name, agent, id } => json(crate::bridge::resume(
             At::new(&name, agent.as_deref()),
             &id,
             user,
@@ -198,7 +198,7 @@ pub(super) fn run_op(
             agent,
             id,
             key,
-        } => json(crate::codex::unqueue(
+        } => json(crate::bridge::unqueue(
             At::new(&name, agent.as_deref()),
             &id,
             key,
@@ -211,7 +211,7 @@ pub(super) fn run_op(
             ask,
             decision,
             answers,
-        } => json(crate::codex::answer(
+        } => json(crate::bridge::answer(
             At::new(&name, agent.as_deref()),
             &id,
             ask,
@@ -224,20 +224,20 @@ pub(super) fn run_op(
             agent,
             id,
             title,
-        } => json(crate::codex::rename(
+        } => json(crate::bridge::rename(
             At::new(&name, agent.as_deref()),
             &id,
             &title,
         )?),
-        Op::CodexArchive { name, agent, id } => json(crate::codex::archive(
+        Op::CodexArchive { name, agent, id } => json(crate::bridge::archive(
             At::new(&name, agent.as_deref()),
             &id,
         )?),
-        Op::CodexUnarchive { name, agent, id } => json(crate::codex::unarchive(
+        Op::CodexUnarchive { name, agent, id } => json(crate::bridge::unarchive(
             At::new(&name, agent.as_deref()),
             &id,
         )?),
-        Op::CodexDelete { name, agent, id } => json(crate::codex::delete(
+        Op::CodexDelete { name, agent, id } => json(crate::bridge::delete(
             At::new(&name, agent.as_deref()),
             &id,
             user,

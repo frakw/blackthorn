@@ -2,7 +2,7 @@
 //! connect / disconnect: the CLI side of the space operations in `ops`.
 
 use crate::agents::SignIn;
-use crate::codex::At;
+use crate::bridge::At;
 use crate::ops::{self, Action, NewSpace};
 use crate::{ctx, paths, sys};
 use anyhow::{bail, Context, Result};
@@ -732,7 +732,7 @@ fn codex_chat(at: At, chat: &str) -> Result<String> {
         return Ok(chat.to_string());
     }
     let chat = chat.trim();
-    let ids: Vec<String> = crate::codex::chats(at, false)?
+    let ids: Vec<String> = crate::bridge::chats(at, false)?
         .into_iter()
         .map(|c| c.id)
         .collect();
@@ -837,7 +837,7 @@ pub fn chat_export(
 }
 
 pub fn codex_chats(at: At, archived: bool) -> Result<()> {
-    let chats = crate::codex::chats(at, archived)?;
+    let chats = crate::bridge::chats(at, archived)?;
     if chats.is_empty() && archived {
         println!("no archived chats in {}", at.space);
     } else if chats.is_empty() {
@@ -849,7 +849,7 @@ pub fn codex_chats(at: At, archived: bool) -> Result<()> {
     }
     let now = crate::state::now();
     for c in chats {
-        let state = crate::codex::state_label(&c.state);
+        let state = crate::bridge::state_label(&c.state);
         println!(
             "{}  {:>8} ago  {}{}",
             c.id,
@@ -867,7 +867,7 @@ pub fn codex_chats(at: At, archived: bool) -> Result<()> {
 
 pub fn codex_show(at: At, chat: &str, turns: u32) -> Result<()> {
     let id = codex_chat(at, chat)?;
-    let f = crate::codex::feed(at, &id, 0, turns)?;
+    let f = crate::bridge::feed(at, &id, 0, turns)?;
     // Codex and the space wrote all of it: printed once it is safe for the
     // terminal.
     use std::fmt::Write as _;
@@ -893,7 +893,7 @@ pub fn codex_show(at: At, chat: &str, turns: u32) -> Result<()> {
                         "\n  (files: {})",
                         it.files
                             .iter()
-                            .map(|f| crate::codex::shown_name(f))
+                            .map(|f| crate::bridge::shown_name(f))
                             .collect::<Vec<_>>()
                             .join(", ")
                     )
@@ -929,14 +929,14 @@ pub fn codex_show(at: At, chat: &str, turns: u32) -> Result<()> {
             "answer: sudo thorn {} answer {} {} {} accept|session|decline|cancel",
             f.agent,
             at.space,
-            crate::codex::short_id(&id),
+            crate::bridge::short_id(&id),
             a.key
         );
     }
     for q in &f.queued {
         p!("\n(queued, number {}) {}", q.key, q.text);
     }
-    let state = crate::codex::state_label(&f.state);
+    let state = crate::bridge::state_label(&f.state);
     if !state.is_empty() {
         p!("\n({state})");
     }
@@ -953,8 +953,8 @@ fn codex_with(
     files: &[std::path::PathBuf],
     model: Option<String>,
     effort: Option<String>,
-) -> Result<crate::codex::With> {
-    let mut with = crate::codex::With {
+) -> Result<crate::bridge::With> {
+    let mut with = crate::bridge::With {
         model: model.unwrap_or_default(),
         effort: effort.unwrap_or_default(),
         ..Default::default()
@@ -965,7 +965,7 @@ fn codex_with(
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
-        let at = crate::codex::upload(at, &name, &data, &by_cli())?;
+        let at = crate::bridge::upload(at, &name, &data, &by_cli())?;
         println!("added {at}");
         with.files.push(at);
     }
@@ -981,7 +981,7 @@ pub fn codex_new(
     effort: Option<String>,
 ) -> Result<()> {
     let with = codex_with(at, files, model, effort)?;
-    let id = crate::codex::new(at, text, &with, name.unwrap_or(""), &by_cli())?;
+    let id = crate::bridge::new(at, text, &with, name.unwrap_or(""), &by_cli())?;
     println!("started chat {id}");
     Ok(())
 }
@@ -996,7 +996,7 @@ pub fn codex_send(
 ) -> Result<()> {
     let id = codex_chat(at, chat)?;
     let with = codex_with(at, files, model, effort)?;
-    let queued = crate::codex::send(at, &id, text, &with, &by_cli())?;
+    let queued = crate::bridge::send(at, &id, text, &with, &by_cli())?;
     println!(
         "{}",
         if queued {
@@ -1009,7 +1009,7 @@ pub fn codex_send(
 }
 
 pub fn codex_models(at: At) -> Result<()> {
-    let list = crate::codex::models(at)?;
+    let list = crate::bridge::models(at)?;
     if list.is_empty() {
         println!(
             "{} offers no list of models here",
@@ -1032,21 +1032,21 @@ pub fn codex_models(at: At) -> Result<()> {
 /// Sends the messages held in a chat's queue on.
 pub fn codex_resume(at: At, chat: &str) -> Result<()> {
     let id = codex_chat(at, chat)?;
-    crate::codex::resume(at, &id, &by_cli())?;
+    crate::bridge::resume(at, &id, &by_cli())?;
     println!("sent on");
     Ok(())
 }
 
 pub fn codex_unqueue(at: At, chat: &str, key: u64) -> Result<()> {
     let id = codex_chat(at, chat)?;
-    crate::codex::unqueue(at, &id, key, &by_cli())?;
+    crate::bridge::unqueue(at, &id, key, &by_cli())?;
     println!("taken back");
     Ok(())
 }
 
 pub fn codex_stop(at: At, chat: &str) -> Result<()> {
     let id = codex_chat(at, chat)?;
-    crate::codex::stop(at, &id, &by_cli())?;
+    crate::bridge::stop(at, &id, &by_cli())?;
     println!("stopped");
     Ok(())
 }
@@ -1066,14 +1066,14 @@ pub fn codex_answer(
         };
         map.insert(k.to_string(), v.to_string());
     }
-    crate::codex::answer(at, &id, ask, decision, &map, &by_cli())?;
+    crate::bridge::answer(at, &id, ask, decision, &map, &by_cli())?;
     println!("answered");
     Ok(())
 }
 
 pub fn codex_rename(at: At, chat: &str, name: &str) -> Result<()> {
     let id = codex_chat(at, chat)?;
-    crate::codex::rename(at, &id, name)?;
+    crate::bridge::rename(at, &id, name)?;
     println!("renamed");
     Ok(())
 }
@@ -1248,15 +1248,15 @@ pub fn codex_unpair(space: &str, device: &str) -> Result<()> {
 
 pub fn codex_delete(at: At, chat: &str) -> Result<()> {
     let id = codex_chat(at, chat)?;
-    crate::codex::delete(at, &id, &hub_by())?;
-    println!("deleted chat {}", crate::codex::short_id(&id));
+    crate::bridge::delete(at, &id, &hub_by())?;
+    println!("deleted chat {}", crate::bridge::short_id(&id));
     Ok(())
 }
 
 pub fn codex_archive(at: At, chat: &str) -> Result<()> {
     let id = codex_chat(at, chat)?;
-    crate::codex::archive(at, &id)?;
-    println!("archived chat {}", crate::codex::short_id(&id));
+    crate::bridge::archive(at, &id)?;
+    println!("archived chat {}", crate::bridge::short_id(&id));
     Ok(())
 }
 
@@ -1264,7 +1264,7 @@ pub fn codex_archive(at: At, chat: &str) -> Result<()> {
 /// among the archived ones.
 pub fn codex_unarchive(at: At, chat: &str) -> Result<()> {
     let chat = chat.trim();
-    let found: Vec<String> = crate::codex::chats(at, true)?
+    let found: Vec<String> = crate::bridge::chats(at, true)?
         .into_iter()
         .map(|c| c.id)
         .filter(|id| !chat.is_empty() && id.starts_with(chat))
@@ -1274,7 +1274,7 @@ pub fn codex_unarchive(at: At, chat: &str) -> Result<()> {
         [] => anyhow::bail!("no archived chat in {} starts with {chat}", at.space),
         _ => anyhow::bail!("more than one archived chat starts with {chat}: give more of its id"),
     };
-    crate::codex::unarchive(at, &id)?;
-    println!("brought back chat {}", crate::codex::short_id(&id));
+    crate::bridge::unarchive(at, &id)?;
+    println!("brought back chat {}", crate::bridge::short_id(&id));
     Ok(())
 }

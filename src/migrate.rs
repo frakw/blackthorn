@@ -14,7 +14,7 @@
 //! OpenAI messages). A Claude transcript into a space with Claude comes in
 //! whole; the rest is carried over the same way.
 
-use crate::codex::At;
+use crate::bridge::At;
 use crate::config::CLAUDE;
 use crate::export::{Message, Transcript};
 use anyhow::{bail, Context, Result};
@@ -179,12 +179,12 @@ pub fn carry(t: &Transcript, to: &str, from: &str, by: &str) -> Result<Moved> {
     };
     if let Some(agent) = bridged {
         let at = At::new(to, Some(&agent));
-        let path = crate::codex::upload(at, &file, md.as_bytes(), by)?;
-        let with = crate::codex::With {
+        let path = crate::bridge::upload(at, &file, md.as_bytes(), by)?;
+        let with = crate::bridge::With {
             files: vec![path.clone()],
             ..Default::default()
         };
-        let id = crate::codex::new(at, &message(&path), &with, &title, by)?;
+        let id = crate::bridge::new(at, &message(&path), &with, &title, by)?;
         return Ok(Moved {
             space: to.into(),
             id,
@@ -473,7 +473,7 @@ fn codex_transcript(lines: &[Value]) -> Transcript {
                 let line = match cmd {
                     Value::Array(a) => {
                         let words: Vec<&str> = a.iter().filter_map(|w| w.as_str()).collect();
-                        crate::codex::unwrap_shell(&words.join(" "))
+                        crate::bridge::unwrap_shell(&words.join(" "))
                     }
                     Value::String(s) => s.clone(),
                     _ => String::new(),

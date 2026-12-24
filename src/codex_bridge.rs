@@ -11,7 +11,7 @@
 //! Codex runs without its own sandbox and asks before what it is unsure of
 //! (as the space's terminal Codex did): the space is the sandbox.
 
-use crate::codex::{self, Ask, Chat, Feed, Item, Question, With};
+use crate::bridge::{self, Ask, Chat, Feed, Item, Question, With};
 use crate::paths;
 use crate::render::Launch;
 use anyhow::{bail, Context, Result};
@@ -65,7 +65,7 @@ struct State {
     /// Threads Codex has loaded (it can take a message without a resume).
     loaded: HashSet<String>,
     /// The models Codex offers, as last read, and when.
-    models: Option<(std::time::Instant, Vec<codex::Model>)>,
+    models: Option<(std::time::Instant, Vec<bridge::Model>)>,
     /// Remote Control as Codex last said: its status, the name the Codex
     /// app shows, and the environment paired devices reach.
     remote: Value,
@@ -544,13 +544,13 @@ fn serve(b: &Bridge, conn: UnixStream) -> Result<()> {
 
 fn thread_id(req: &Value) -> Result<String> {
     let id = req["id"].as_str().unwrap_or("");
-    if !codex::id_ok(id) {
+    if !bridge::id_ok(id) {
         bail!("no such chat: {id}");
     }
     Ok(id.to_string())
 }
 
-/// What comes with a message (see codex::With).
+/// What comes with a message (see bridge::With).
 fn with_of(req: &Value) -> With {
     serde_json::from_value(req["with"].clone()).unwrap_or_default()
 }
@@ -559,7 +559,7 @@ fn with_of(req: &Value) -> With {
 /// model, any other file named for it to open.
 fn text_input(b: &Bridge, req: &Value, with: &With) -> Result<Value> {
     let text = req["text"].as_str().unwrap_or("");
-    if (text.trim().is_empty() && with.files.is_empty()) || text.len() > codex::MAX_MESSAGE {
+    if (text.trim().is_empty() && with.files.is_empty()) || text.len() > bridge::MAX_MESSAGE {
         bail!("nothing to send, or too much");
     }
     let mut input = Vec::new();
@@ -567,17 +567,17 @@ fn text_input(b: &Bridge, req: &Value, with: &With) -> Result<Value> {
         input.push(json!({"type": "text", "text": text, "text_elements": []}));
     }
     for f in &with.files {
-        if !codex::upload_ok(f) {
+        if !bridge::upload_ok(f) {
             bail!("not a file added here: {f}");
         }
         let path = std::path::Path::new(&b.workdir).join(f);
         if !path.is_file() {
             bail!("{f} is not there any more");
         }
-        if codex::is_picture(f) {
+        if bridge::is_picture(f) {
             input.push(json!({"type": "localImage", "path": path.display().to_string()}));
         } else {
-            input.push(json!({"type": "text", "text": codex::file_note(f), "text_elements": []}));
+            input.push(json!({"type": "text", "text": bridge::file_note(f), "text_elements": []}));
         }
     }
     Ok(Value::Array(input))
@@ -612,7 +612,7 @@ fn start_turn(b: &Bridge, id: &str, input: Value, with: &With) -> Result<Value> 
 }
 
 /// The models Codex offers, read again every ten minutes.
-fn models(b: &Bridge) -> Result<Vec<codex::Model>> {
+fn models(b: &Bridge) -> Result<Vec<bridge::Model>> {
     if let Some((at, list)) = &b.state.lock().expect("lock").models {
         if at.elapsed() < Duration::from_secs(600) {
             return Ok(list.clone());
@@ -634,7 +634,7 @@ fn models(b: &Bridge) -> Result<Vec<codex::Model>> {
             if id.is_empty() {
                 continue;
             }
-            list.push(codex::Model {
+            list.push(bridge::Model {
                 name: m["displayName"].as_str().unwrap_or(&id).to_string(),
                 id,
                 default: m["isDefault"].as_bool().unwrap_or(false),
@@ -693,7 +693,7 @@ fn handle(b: &Bridge, req: &Value) -> Result<Value> {
             }
             let r = b.call("thread/start", params, SLOW)?;
             let id = r["thread"]["id"].as_str().unwrap_or("").to_string();
-            if !codex::id_ok(&id) {
+            if !bridge::id_ok(&id) {
                 bail!("Codex did not start a chat");
             }
             b.state.lock().expect("lock").loaded.insert(id.clone());
@@ -947,7 +947,7 @@ fn list(b: &Bridge, archived: bool) -> Result<Vec<Chat>> {
     let mut out = Vec::new();
     for t in r["data"].as_array().into_iter().flatten() {
         let id = t["id"].as_str().unwrap_or("").to_string();
-        if !codex::id_ok(&id) {
+        if !bridge::id_ok(&id) {
             continue;
         }
         // Codex's own name first: renamed in the Codex app, it shows here
@@ -978,7 +978,7 @@ fn ask_of(p: &Pending, live: Option<&Live>) -> Ask {
         "item/commandExecution/requestApproval" | "execCommandApproval" => {
             a.kind = "command".into();
             a.text = match &q["command"] {
-                Value::String(s) => codex::unwrap_shell(s),
+                Value::String(s) => bridge::unwrap_shell(s),
                 v => crate::activity::argv_text(v).unwrap_or_default(),
             };
             let mut d = format!("in {}", q["cwd"].as_str().unwrap_or("?"));
@@ -994,7 +994,7 @@ fn ask_of(p: &Pending, live: Option<&Live>) -> Ask {
             let item = q["itemId"]
                 .as_str()
                 .and_then(|i| live.and_then(|l| l.items.iter().find(|x| x["id"] == i)));
-            if let Some(it) = item.and_then(codex::item) {
+            if let Some(it) = item.and_then(bridge::item) {
                 a.detail = format!("{}\n\n{}", it.text, it.detail);
             }
         }
@@ -1094,10 +1094,10 @@ fn feed(b: &Bridge, req: &Value) -> Result<Feed> {
         if running.is_some() && t["id"].as_str() == running.as_deref() {
             continue;
         }
-        codex::turn_items(t, &mut items);
+        bridge::turn_items(t, &mut items);
     }
     if let Some(l) = live.filter(|l| l.turn.is_some()) {
-        items.extend(l.items.iter().filter_map(codex::item));
+        items.extend(l.items.iter().filter_map(bridge::item));
     }
     let name = live
         .and_then(|l| l.name.clone())

@@ -973,7 +973,7 @@ pub fn picture(space: &str, agent: &str, file: &str) -> Result<Vec<u8>> {
     use std::os::fd::AsRawFd;
     sys::require_root()?;
     let rel = format!(".uploads/{file}");
-    if !crate::codex::upload_ok(&rel) || !crate::codex::is_picture(&rel) {
+    if !crate::bridge::upload_ok(&rel) || !crate::bridge::is_picture(&rel) {
         bail!("no such picture");
     }
     let (_, state) = ctx::read_only()?;
@@ -1006,7 +1006,7 @@ pub fn pictures_in(text: &str) -> Vec<String> {
     text.split_whitespace()
         .filter_map(|w| w.strip_prefix('@'))
         .filter(|w| w.starts_with(".uploads/"))
-        .filter_map(crate::codex::picture_of)
+        .filter_map(crate::bridge::picture_of)
         .take(20)
         .map(str::to_string)
         .collect()

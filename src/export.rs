@@ -143,8 +143,8 @@ pub fn claude(name: &str, id: &str) -> Result<Transcript> {
 }
 
 /// A chat of a space's bridged agent (Codex, an ACP agent), by its id.
-pub fn bridged(at: crate::codex::At, id: &str) -> Result<Transcript> {
-    let f = crate::codex::feed(at, id, 0, BRIDGE_TURNS)?;
+pub fn bridged(at: crate::bridge::At, id: &str) -> Result<Transcript> {
+    let f = crate::bridge::feed(at, id, 0, BRIDGE_TURNS)?;
     let mut t = new(at.space, &f.agent, &f.who, id);
     t.partial = f.more;
     t.model = f.model.clone();
@@ -237,7 +237,7 @@ pub fn from_claude(items: Vec<crate::chat::Item>) -> Vec<Message> {
 }
 
 /// The bridge's items.
-pub fn from_bridge(items: Vec<crate::codex::Item>) -> Vec<Message> {
+pub fn from_bridge(items: Vec<crate::bridge::Item>) -> Vec<Message> {
     items
         .into_iter()
         .map(|it| {
@@ -273,7 +273,7 @@ pub fn from_bridge(items: Vec<crate::codex::Item>) -> Vec<Message> {
                 files: it
                     .files
                     .iter()
-                    .map(|f| crate::codex::shown_name(f).to_string())
+                    .map(|f| crate::bridge::shown_name(f).to_string())
                     .collect(),
                 text: if tool || it.detail.is_empty() {
                     it.text
@@ -642,11 +642,11 @@ mod tests {
 
     #[test]
     fn bridge_items() {
-        let it = |kind: &str, text: &str, detail: &str| crate::codex::Item {
+        let it = |kind: &str, text: &str, detail: &str| crate::bridge::Item {
             kind: kind.into(),
             text: text.into(),
             detail: detail.into(),
-            ..crate::codex::Item::default()
+            ..crate::bridge::Item::default()
         };
         let mut cmd = it("command", "ssh t1 uptime", "up 3 days");
         cmd.exit = Some(1);

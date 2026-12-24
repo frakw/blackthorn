@@ -647,7 +647,7 @@ pub(super) fn chat_export(
     query: &HashMap<String, String>,
 ) -> Reply {
     let ok = if agent.is_some() {
-        crate::codex::id_ok(id)
+        crate::bridge::id_ok(id)
     } else {
         chat_id_ok(id)
     };

@@ -20,7 +20,7 @@ pub(super) fn serve(b: &Arc<Bridge>, conn: UnixStream) -> Result<()> {
 
 pub(super) fn chat_id(req: &Value) -> Result<String> {
     let id = req["id"].as_str().unwrap_or("");
-    if !codex::id_ok(id) {
+    if !bridge::id_ok(id) {
         bail!("no such chat: {id}");
     }
     Ok(id.to_string())
@@ -246,7 +246,7 @@ pub(super) fn handle(b: &Arc<Bridge>, req: &Value) -> Result<Value> {
 pub(super) fn message_of(b: &Bridge, req: &Value) -> Result<Queued> {
     let text = req["text"].as_str().unwrap_or("");
     let with: With = serde_json::from_value(req["with"].clone()).unwrap_or_default();
-    if (text.trim().is_empty() && with.files.is_empty()) || text.len() > codex::MAX_MESSAGE {
+    if (text.trim().is_empty() && with.files.is_empty()) || text.len() > bridge::MAX_MESSAGE {
         bail!("nothing to send, or too much");
     }
     for f in &with.files {
@@ -261,7 +261,7 @@ pub(super) fn message_of(b: &Bridge, req: &Value) -> Result<Queued> {
 
 /// A file added to a message, in the space: its path and size.
 pub(super) fn file_of(b: &Bridge, f: &str) -> Result<(PathBuf, u64)> {
-    if !codex::upload_ok(f) {
+    if !bridge::upload_ok(f) {
         bail!("not a file added here: {f}");
     }
     let path = Path::new(&b.workdir).join(f);
@@ -282,10 +282,10 @@ pub(super) fn prompt_of(b: &Bridge, msg: &Queued) -> Result<Value> {
     }
     for f in &msg.with.files {
         let (path, size) = file_of(b, f)?;
-        if codex::is_picture(f) && b.can("image") && size <= MAX_PICTURE {
+        if bridge::is_picture(f) && b.can("image") && size <= MAX_PICTURE {
             use base64::Engine;
             let data = std::fs::read(&path)?;
-            prompt.push(json!({"type": "image", "mimeType": codex::picture_type(f),
+            prompt.push(json!({"type": "image", "mimeType": bridge::picture_type(f),
                 "data": base64::engine::general_purpose::STANDARD.encode(data)}));
         } else {
             prompt.push(json!({"type": "resource_link", "name": f,
@@ -325,7 +325,7 @@ pub(super) fn open_new(b: &Bridge, wait: Duration) -> Result<String> {
         Err(e) => bail!("{}: {}", b.who, e.message),
     };
     let id = r["sessionId"].as_str().unwrap_or("").to_string();
-    if !codex::id_ok(&id) {
+    if !bridge::id_ok(&id) {
         bail!("{} did not start a chat", b.who);
     }
     let mut st = b.state.lock().expect("lock");
@@ -463,7 +463,7 @@ pub(super) fn deliver(b: &Arc<Bridge>, id: &str, msg: &Queued) -> Result<()> {
                 item: Item {
                     kind: "user".into(),
                     id: format!("m{n}"),
-                    text: codex::clip(&msg.text, MAX_TEXT),
+                    text: bridge::clip(&msg.text, MAX_TEXT),
                     files: msg.with.files.clone(),
                     ..Default::default()
                 },
@@ -553,7 +553,7 @@ pub(super) fn finish(b: &Bridge, id: &str, turn: u64, r: std::result::Result<Val
     let how = match &r {
         Ok(v) => v["stopReason"].as_str().unwrap_or("end_turn").to_string(),
         Err(e) => {
-            items.push(end("error", codex::clip(&e.message, MAX_OUTPUT)));
+            items.push(end("error", bridge::clip(&e.message, MAX_OUTPUT)));
             l.notice = e.message.clone();
             "error".into()
         }
@@ -577,7 +577,7 @@ pub(super) fn finish(b: &Bridge, id: &str, turn: u64, r: std::result::Result<Val
             }
             .into();
         }
-        it.text = codex::clip(&it.text, MAX_TEXT);
+        it.text = bridge::clip(&it.text, MAX_TEXT);
     }
     st.pending.retain(|p| p.session != id);
     if let Some(s) = st.sessions.get_mut(id) {
@@ -734,8 +734,8 @@ pub(super) fn ask_of(p: &Pending, workdir: &str) -> Ask {
             };
         }
     }
-    a.text = codex::clip(&a.text, MAX_OUTPUT);
-    a.detail = codex::clip(&a.detail, MAX_DIFF);
+    a.text = bridge::clip(&a.text, MAX_OUTPUT);
+    a.detail = bridge::clip(&a.detail, MAX_DIFF);
     a
 }
 

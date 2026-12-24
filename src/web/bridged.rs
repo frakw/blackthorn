@@ -86,7 +86,7 @@ pub(super) fn archived_chats(c: &Ctx, s: &SpaceView, agent: &str, shown: bool) -
     }
     let can_manage = s.level.unwrap_or(crate::state::Level::Owner) >= crate::state::Level::Manage;
     let now = crate::state::now();
-    let rows = match get::<Vec<crate::codex::Chat>>(
+    let rows = match get::<Vec<crate::bridge::Chat>>(
         c,
         Op::CodexChats {
             name: s.name.clone(),
@@ -117,7 +117,7 @@ pub(super) fn archived_chats(c: &Ctx, s: &SpaceView, agent: &str, shown: bool) -
                          <div class=\"chat-actions\">{back}</div></li>",
                         esc(if ch.title.is_empty() { t("(no message yet)") } else { ch.title.as_str() }),
                         ago(now.saturating_sub(ch.updated)),
-                        esc(crate::codex::short_id(&ch.id)),
+                        esc(crate::bridge::short_id(&ch.id)),
                     )
                 })
                 .collect();
@@ -138,7 +138,7 @@ pub(super) fn codex_chats_card(c: &Ctx, s: &SpaceView, agent: &str, archived: bo
     let who = crate::config::agent_title(agent);
     let running = s.agent(agent).is_some_and(|a| a.state == "running");
     let list = if running {
-        get::<Vec<crate::codex::Chat>>(
+        get::<Vec<crate::bridge::Chat>>(
             c,
             Op::CodexChats {
                 name: s.name.clone(),
@@ -178,7 +178,7 @@ pub(super) fn codex_chats_card(c: &Ctx, s: &SpaceView, agent: &str, archived: bo
                          <span class=\"item-meta\">{} · <code>{}</code></span></div><div class=\"chat-actions\">{badge}</div></li>",
                         esc(if ch.title.is_empty() { t("(no message yet)") } else { ch.title.as_str() }),
                         ago(now.saturating_sub(ch.updated)),
-                        esc(crate::codex::short_id(&ch.id)),
+                        esc(crate::bridge::short_id(&ch.id)),
                         a = url_encode(agent),
                         id = esc(&ch.id),
                     )
@@ -192,7 +192,7 @@ pub(super) fn codex_chats_card(c: &Ctx, s: &SpaceView, agent: &str, archived: bo
     } else if !c.chat {
         unlock_once(c, &format!("/space/{n}/codex-unlock"), &who)
     } else {
-        let models = get::<Vec<crate::codex::Model>>(
+        let models = get::<Vec<crate::bridge::Model>>(
             c,
             Op::CodexModels {
                 name: s.name.clone(),
@@ -542,7 +542,7 @@ pub(super) fn codex_remote_card(c: &Ctx, s: &SpaceView) -> String {
 
 /// What a Codex chat says and does, as HTML. Each foldable part has an id,
 /// so the page keeps it open when it redraws.
-pub(super) fn codex_items_html(n: &str, agent: &str, items: &[crate::codex::Item]) -> String {
+pub(super) fn codex_items_html(n: &str, agent: &str, items: &[crate::bridge::Item]) -> String {
     let mut out = String::new();
     for it in items {
         let id = esc(&it.id);
@@ -652,7 +652,7 @@ pub(super) fn codex_items_html(n: &str, agent: &str, items: &[crate::codex::Item
 }
 
 /// What Codex waits on, and whether it works, with what can be done.
-pub(super) fn codex_state_html(c: &Ctx, n: &str, id: &str, feed: &crate::codex::Feed) -> String {
+pub(super) fn codex_state_html(c: &Ctx, n: &str, id: &str, feed: &crate::bridge::Feed) -> String {
     let may = c.chat && may_use_level(feed.level);
     let who = if feed.who.is_empty() {
         "Codex"
@@ -855,14 +855,14 @@ pub(super) fn codex_page(
     flash: &Flash,
 ) -> Reply {
     let n = url_encode(name);
-    if !crate::codex::id_ok(id) {
+    if !crate::bridge::id_ok(id) {
         return not_found(c, flash);
     }
     let turns: u32 = query
         .get("turns")
         .and_then(|t| t.parse().ok())
         .unwrap_or(30);
-    let feed = match get::<crate::codex::Feed>(
+    let feed = match get::<crate::bridge::Feed>(
         c,
         Op::CodexFeed {
             name: name.into(),
@@ -908,7 +908,7 @@ pub(super) fn codex_page(
     } else if !c.chat {
         unlock_form(c, &format!("{here}/unlock"), who)
     } else {
-        let models = get::<Vec<crate::codex::Model>>(
+        let models = get::<Vec<crate::bridge::Model>>(
             c,
             Op::CodexModels {
                 name: name.into(),
@@ -1006,7 +1006,7 @@ pub(super) fn codex_page(
          <div class=\"buttons\">{switch}{rename}{archive}{export}<code class=\"hint\">{}</code></div></div>",
         esc(name),
         esc(if feed.title.is_empty() { t("New chat") } else { feed.title.as_str() }),
-        esc(crate::codex::short_id(id)),
+        esc(crate::bridge::short_id(id)),
     );
     let state = codex_state_html(c, &n, id, &feed);
     let body = if new_view {
@@ -1044,14 +1044,14 @@ pub(super) fn codex_page(
 pub(super) fn codex_items_json(
     n: &str,
     agent: &str,
-    items: &[crate::codex::Item],
+    items: &[crate::bridge::Item],
 ) -> serde_json::Value {
-    let files = |it: &crate::codex::Item| -> Vec<serde_json::Value> {
+    let files = |it: &crate::bridge::Item| -> Vec<serde_json::Value> {
         it.files
             .iter()
             .map(|f| {
-                let name = crate::codex::shown_name(f);
-                match crate::codex::picture_of(f) {
+                let name = crate::bridge::shown_name(f);
+                match crate::bridge::picture_of(f) {
                     Some(p) => serde_json::json!({
                         "name": name,
                         "picture": format!(
@@ -1082,7 +1082,7 @@ pub(super) fn codex_feed(
     id: &str,
     query: &HashMap<String, String>,
 ) -> Reply {
-    if !crate::codex::id_ok(id) {
+    if !crate::bridge::id_ok(id) {
         return Reply::Json(404, "{\"error\":\"no such chat\"}".into());
     }
     let since = query.get("since").and_then(|v| v.parse().ok()).unwrap_or(0);
@@ -1090,7 +1090,7 @@ pub(super) fn codex_feed(
         .get("turns")
         .and_then(|v| v.parse().ok())
         .unwrap_or(30);
-    match get::<crate::codex::Feed>(
+    match get::<crate::bridge::Feed>(
         c,
         Op::CodexFeed {
             name: name.into(),
@@ -1134,7 +1134,7 @@ pub(super) fn codex_post(
     action: &str,
     form: &HashMap<String, String>,
 ) -> Reply {
-    if !crate::codex::id_ok(id) {
+    if !crate::bridge::id_ok(id) {
         return Reply::Json(404, "{\"error\":\"no such chat\"}".into());
     }
     let n = url_encode(name);
@@ -1354,7 +1354,7 @@ pub(super) fn unlock(c: &Ctx, form: &HashMap<String, String>, to: &str) -> Reply
 /// from Codex: the model's name. `live`: the chat page, where a change
 /// takes effect with the next message.
 pub(super) fn codex_model_picker(
-    models: &[crate::codex::Model],
+    models: &[crate::bridge::Model],
     model: &str,
     effort: &str,
     live: bool,
@@ -1448,8 +1448,8 @@ pub(super) fn codex_model_picker(
 }
 
 /// The files (one path a line), model and effort sent with a message.
-pub(super) fn codex_with(form: &HashMap<String, String>) -> crate::codex::With {
-    crate::codex::With {
+pub(super) fn codex_with(form: &HashMap<String, String>) -> crate::bridge::With {
+    crate::bridge::With {
         files: f(form, "files")
             .lines()
             .map(str::trim)
@@ -1479,7 +1479,7 @@ pub(super) fn codex_new(c: &Ctx, name: &str, form: &HashMap<String, String>) -> 
             title: f(form, "title").trim().into(),
         },
     ) {
-        Ok(id) if crate::codex::id_ok(&id) => {
+        Ok(id) if crate::bridge::id_ok(&id) => {
             Reply::Redirect(format!("/space/{n}/{agent}/{id}"), None)
         }
         Ok(_) => back(

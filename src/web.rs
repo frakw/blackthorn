@@ -835,7 +835,7 @@ fn agent_ok(agent: &str) -> bool {
 /// A picture sent with a message.
 fn chat_picture(c: &Ctx, name: &str, agent: &str, file: &str) -> Reply {
     let file = url_decode(file).unwrap_or_default();
-    let kind = crate::codex::picture_type(&file);
+    let kind = crate::bridge::picture_type(&file);
     let data = get::<String>(
         c,
         Op::ChatPicture {
@@ -861,8 +861,8 @@ fn sent_files_html(n: &str, agent: &str, files: &[String]) -> String {
     let all: String = files
         .iter()
         .map(|f| {
-            let name = esc(crate::codex::shown_name(f));
-            match crate::codex::picture_of(f) {
+            let name = esc(crate::bridge::shown_name(f));
+            match crate::bridge::picture_of(f) {
                 Some(p) => format!(
                     "<a class=\"sent-pic\" href=\"/space/{n}/picture/{a}/{p}\" target=\"_blank\" rel=\"noopener\" \
                      title=\"{name}\"><img src=\"/space/{n}/picture/{a}/{p}\" alt=\"{name}\"></a>",
@@ -871,7 +871,7 @@ fn sent_files_html(n: &str, agent: &str, files: &[String]) -> String {
                 ),
                 None => format!(
                     "<span class=\"sent-file\">{}{name}</span>",
-                    if crate::codex::is_picture(f) || f == "picture" {
+                    if crate::bridge::is_picture(f) || f == "picture" {
                         "🖼 "
                     } else {
                         "📎 "

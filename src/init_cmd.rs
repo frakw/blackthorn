@@ -525,7 +525,7 @@ pub fn tick() -> Result<()> {
     // (renewed by `certs_tick`, on a timer of its own).
     crate::clock::tick(&state);
     crate::secrets::tick();
-    crate::codex::tick(&state);
+    crate::bridge::tick(&state);
     crate::ops::agents_tick(&cfg, &state);
     crate::ops::keep_tick(&cfg, &state);
     crate::tls::tick(&cfg);

@@ -12,7 +12,7 @@
 //! uses its own tools, in the space, which is the sandbox. What the agent
 //! asks permission for waits for an answer on the hub.
 
-use crate::codex::{self, Ask, Chat, Feed, Item, Model, Queued, With};
+use crate::bridge::{self, Ask, Chat, Feed, Item, Model, Queued, With};
 use crate::paths;
 use crate::render::Launch;
 use crate::state::AutoAllow;
@@ -180,7 +180,7 @@ impl Offer {
 /// load, set_config_option) or its news offers: `configOptions`, or the
 /// older `models`. None if it says nothing of them.
 fn choices_of(v: &Value) -> Option<Choices> {
-    let word = |v: &Value| codex::clip(v.as_str().unwrap_or(""), 200);
+    let word = |v: &Value| bridge::clip(v.as_str().unwrap_or(""), 200);
     if let Some(list) = v["configOptions"].as_array() {
         let find = |category: &str, ids: &[&str]| -> Option<Pick> {
             let o = list
@@ -522,7 +522,7 @@ fn recover_turns(b: &Bridge) {
                     if item.status == "inProgress" {
                         item.status = "failed".into();
                     }
-                    item.text = codex::clip(&item.text, MAX_TEXT);
+                    item.text = bridge::clip(&item.text, MAX_TEXT);
                     Line { t, item }
                 })
                 .collect();
@@ -674,7 +674,7 @@ pub fn run(key: &str) -> Result<()> {
             return Err(e);
         }
     };
-    for mut s in list.into_iter().filter(|s| codex::id_ok(&s.id)) {
+    for mut s in list.into_iter().filter(|s| bridge::id_ok(&s.id)) {
         s.held = !s.queue.is_empty();
         let last = s.queue.iter().map(|q| q.key).max().unwrap_or(0);
         state.next_item = state.next_item.max(last);
@@ -1162,7 +1162,7 @@ fn tail(s: &str, max: usize) -> String {
 /// {"command": [argv]}.
 fn command_of(input: &Value) -> Option<String> {
     match &input["command"] {
-        Value::String(s) => Some(codex::unwrap_shell(s)),
+        Value::String(s) => Some(bridge::unwrap_shell(s)),
         v @ Value::Array(_) => crate::activity::argv_text(v),
         _ => None,
     }
@@ -1246,7 +1246,7 @@ fn tool_item(v: &Value) -> Item {
     match v["kind"].as_str().unwrap_or("other") {
         "execute" => {
             it.kind = "command".into();
-            it.text = codex::clip(
+            it.text = bridge::clip(
                 &command_of(&v["rawInput"]).unwrap_or_else(|| title.clone()),
                 MAX_OUTPUT,
             );
@@ -1267,7 +1267,7 @@ fn tool_item(v: &Value) -> Item {
             } else {
                 files.join("\n")
             };
-            it.detail = codex::clip(&diffs, MAX_DIFF);
+            it.detail = bridge::clip(&diffs, MAX_DIFF);
         }
         "search" | "fetch" => {
             it.kind = "search".into();
@@ -1284,7 +1284,7 @@ fn tool_item(v: &Value) -> Item {
             if !out.is_empty() {
                 d.push_str(&format!("\n{out}"));
             }
-            it.detail = codex::clip(&d, MAX_OUTPUT);
+            it.detail = bridge::clip(&d, MAX_OUTPUT);
         }
     }
     it
@@ -1308,7 +1308,7 @@ fn plan_item(entries: &Value) -> Item {
     Item {
         kind: "plan".into(),
         id: "plan".into(),
-        text: codex::clip(&lines.join("\n"), MAX_TEXT),
+        text: bridge::clip(&lines.join("\n"), MAX_TEXT),
         ..Default::default()
     }
 }

@@ -9,7 +9,7 @@
 //!
 //! Protocol: one JSON request per connection, one JSON response back.
 
-use crate::codex::At;
+use crate::bridge::At;
 use crate::config::CODEX;
 use crate::ops::{self, Action, NewSpace};
 use crate::webauth::{self, Users};
@@ -131,7 +131,7 @@ pub enum Op {
     /// agent's.
     ChatExport {
         name: String,
-        /// Which of the space\'s agents (see codex::At).
+        /// Which of the space\'s agents (see bridge::At).
         #[serde(default)]
         agent: Option<String>,
         id: String,
@@ -142,7 +142,7 @@ pub enum Op {
     /// whole), or carries it over into a new chat there.
     ChatMove {
         name: String,
-        /// Which of the space\'s agents (see codex::At).
+        /// Which of the space\'s agents (see bridge::At).
         #[serde(default)]
         agent: Option<String>,
         id: String,
@@ -183,7 +183,7 @@ pub enum Op {
     /// A Codex space's chats (see codex.rs).
     CodexChats {
         name: String,
-        /// Which of the space\'s agents (see codex::At).
+        /// Which of the space\'s agents (see bridge::At).
         #[serde(default)]
         agent: Option<String>,
         /// The archived ones instead.
@@ -193,7 +193,7 @@ pub enum Op {
     /// A Codex chat's latest turns, unless nothing changed since `since`.
     CodexFeed {
         name: String,
-        /// Which of the space\'s agents (see codex::At).
+        /// Which of the space\'s agents (see bridge::At).
         #[serde(default)]
         agent: Option<String>,
         id: String,
@@ -205,13 +205,13 @@ pub enum Op {
     /// Starts a Codex chat with its first message (needs the chat unlock).
     CodexNew {
         name: String,
-        /// Which of the space\'s agents (see codex::At).
+        /// Which of the space\'s agents (see bridge::At).
         #[serde(default)]
         agent: Option<String>,
         text: String,
         /// Files added, and the model and effort chosen.
         #[serde(default)]
-        with: crate::codex::With,
+        with: crate::bridge::With,
         /// Its name (empty: Codex names it).
         #[serde(default)]
         title: String,
@@ -219,19 +219,19 @@ pub enum Op {
     /// Sends a message to a Codex chat (needs the chat unlock).
     CodexSend {
         name: String,
-        /// Which of the space\'s agents (see codex::At).
+        /// Which of the space\'s agents (see bridge::At).
         #[serde(default)]
         agent: Option<String>,
         id: String,
         text: String,
         #[serde(default)]
-        with: crate::codex::With,
+        with: crate::bridge::With,
     },
     /// Saves a file for a Codex space's chats (base64; needs the chat
     /// unlock). Its path, to send with a message.
     CodexUpload {
         name: String,
-        /// Which of the space\'s agents (see codex::At).
+        /// Which of the space\'s agents (see bridge::At).
         #[serde(default)]
         agent: Option<String>,
         filename: String,
@@ -240,7 +240,7 @@ pub enum Op {
     /// The models Codex offers in a space, and their efforts.
     CodexModels {
         name: String,
-        /// Which of the space\'s agents (see codex::At).
+        /// Which of the space\'s agents (see bridge::At).
         #[serde(default)]
         agent: Option<String>,
     },
@@ -269,7 +269,7 @@ pub enum Op {
     /// Stops what Codex is doing in a chat (needs the chat unlock).
     CodexStop {
         name: String,
-        /// Which of the space\'s agents (see codex::At).
+        /// Which of the space\'s agents (see bridge::At).
         #[serde(default)]
         agent: Option<String>,
         id: String,
@@ -277,7 +277,7 @@ pub enum Op {
     /// Answers what Codex asks (needs the chat unlock).
     CodexAnswer {
         name: String,
-        /// Which of the space\'s agents (see codex::At).
+        /// Which of the space\'s agents (see bridge::At).
         #[serde(default)]
         agent: Option<String>,
         id: String,
@@ -288,7 +288,7 @@ pub enum Op {
     },
     CodexRename {
         name: String,
-        /// Which of the space\'s agents (see codex::At).
+        /// Which of the space\'s agents (see bridge::At).
         #[serde(default)]
         agent: Option<String>,
         id: String,
@@ -296,7 +296,7 @@ pub enum Op {
     },
     CodexArchive {
         name: String,
-        /// Which of the space\'s agents (see codex::At).
+        /// Which of the space\'s agents (see bridge::At).
         #[serde(default)]
         agent: Option<String>,
         id: String,
@@ -304,7 +304,7 @@ pub enum Op {
     /// Brings an archived chat back into the list.
     CodexUnarchive {
         name: String,
-        /// Which of the space\'s agents (see codex::At).
+        /// Which of the space\'s agents (see bridge::At).
         #[serde(default)]
         agent: Option<String>,
         id: String,
@@ -312,7 +312,7 @@ pub enum Op {
     /// Deletes a Codex chat for good.
     CodexDelete {
         name: String,
-        /// Which of the space\'s agents (see codex::At).
+        /// Which of the space\'s agents (see bridge::At).
         #[serde(default)]
         agent: Option<String>,
         id: String,

@@ -7,6 +7,7 @@ mod api;
 mod apply;
 mod asks;
 mod backup;
+mod bridge;
 mod ca;
 mod chat;
 mod clock;
@@ -1112,8 +1113,8 @@ impl BridgeChatCmd {
 /// those of the only agent behind the hub's bridge.
 fn chat_cmd(c: BridgeChatCmd, agent: &str) -> Result<()> {
     use space_cmd as s;
-    let agent = codex::prefer(c.space(), agent)?;
-    let at = |space| codex::At {
+    let agent = bridge::prefer(c.space(), agent)?;
+    let at = |space| bridge::At {
         space,
         agent: Some(&agent),
     };
@@ -1298,11 +1299,11 @@ fn run(cli: Cli) -> Result<()> {
             } => s::chat_new(&space, name.as_deref(), message.as_deref()),
             ChatCmd::Open { space, id } => s::chat_open(&space, Some(&id), None),
             ChatCmd::Move { space, id, to } => {
-                s::chat_move(codex::At::new(&space, None), &id, false, &to)
+                s::chat_move(bridge::At::new(&space, None), &id, false, &to)
             }
             ChatCmd::Import { space, file } => s::chat_import(&space, &file),
             ChatCmd::Export { space, id, to } => s::chat_export(
-                codex::At::new(&space, None),
+                bridge::At::new(&space, None),
                 &id,
                 false,
                 &to.format,
@@ -1456,8 +1457,8 @@ fn run(cli: Cli) -> Result<()> {
             CodexCmd::Install => config_cmd::codex_install(),
             CodexCmd::Chat(c) => chat_cmd(c, config::CODEX),
             CodexCmd::Models { space } => {
-                let agent = codex::prefer(&space, config::CODEX)?;
-                s::codex_models(codex::At::new(&space, Some(&agent)))
+                let agent = bridge::prefer(&space, config::CODEX)?;
+                s::codex_models(bridge::At::new(&space, Some(&agent)))
             }
             CodexCmd::Remote { space, state } => s::codex_remote(&space, state.as_deref()),
             CodexCmd::Pair { space } => s::codex_pair(&space),
@@ -1473,8 +1474,8 @@ fn run(cli: Cli) -> Result<()> {
             }
             AntigravityCmd::Chat(c) => chat_cmd(c, config::ANTIGRAVITY),
             AntigravityCmd::Models { space } => {
-                let agent = codex::prefer(&space, config::ANTIGRAVITY)?;
-                s::codex_models(codex::At::new(&space, Some(&agent)))
+                let agent = bridge::prefer(&space, config::ANTIGRAVITY)?;
+                s::codex_models(bridge::At::new(&space, Some(&agent)))
             }
         },
         Cmd::Tailscale(t) => match t {

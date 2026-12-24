@@ -307,7 +307,7 @@ pub fn acp_files(key: &str) -> Vec<(String, std::path::PathBuf)> {
             .file_name()
             .and_then(|n| n.to_str())
             .and_then(|n| n.strip_suffix(".jsonl"))
-            .filter(|id| crate::codex::id_ok(id))
+            .filter(|id| crate::bridge::id_ok(id))
         {
             out.push((id.to_string(), p));
         }
@@ -415,7 +415,7 @@ fn codex_event(v: &serde_json::Value) -> Option<String> {
         return None;
     }
     match &item["command"] {
-        serde_json::Value::String(s) => Some(crate::codex::unwrap_shell(s)),
+        serde_json::Value::String(s) => Some(crate::bridge::unwrap_shell(s)),
         c => argv_text(c),
     }
 }

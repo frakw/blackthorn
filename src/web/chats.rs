@@ -74,7 +74,7 @@ pub(super) fn chats_page(c: &Ctx, flash: &Flash) -> Reply {
         .filter(|(s, a)| s.agent(a).is_some_and(|a| a.state == "running"))
     {
         let who = crate::config::agent_title(agent);
-        match get::<Vec<crate::codex::Chat>>(
+        match get::<Vec<crate::bridge::Chat>>(
             c,
             Op::CodexChats {
                 name: s.name.clone(),
