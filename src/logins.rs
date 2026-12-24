@@ -1657,7 +1657,7 @@ mod tests {
 
         // Logins left by a space that no longer works there go.
         let mut h: crate::state::Host =
-            toml::from_str("address = \"100.80.0.3\"\nport = 22\nuser = \"root\"\nsetup = 1\n")
+            toml::from_str("address = \"100.72.0.3\"\nport = 22\nuser = \"root\"\nsetup = 1\n")
                 .unwrap();
         for k in ["aaaa", "bbbb", "cccc"] {
             h.accounts.insert(k.into(), Default::default());

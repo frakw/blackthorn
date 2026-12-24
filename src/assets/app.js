@@ -551,7 +551,7 @@ function btLogin() {
     var sug = dialog.querySelector(".suggest");
     var form = dialog.querySelector("form");
     input.value = "";
-    input.placeholder = kind === "socket" ? "100.80.0.6:7180" : "100.80.0.2";
+    input.placeholder = kind === "socket" ? "100.72.0.6:7180" : "100.72.0.2";
     err.hidden = true;
     sug.textContent = "";
     var have = split(raw.value);
@@ -587,8 +587,8 @@ function btLogin() {
       var v = input.value.trim();
       var msg = "";
       if (!v) msg = t("Type an address, or pick one below.");
-      else if (kind === "socket" && !isSocket(v)) msg = t("Use address:port, e.g. 100.80.0.6:7180 or [fd7a:115c:a1e0::6]:7180.");
-      else if (kind !== "socket" && !isIp(v)) msg = t("That is not an IP address (like 100.80.0.2 or fd7a:115c:a1e0::2).");
+      else if (kind === "socket" && !isSocket(v)) msg = t("Use address:port, e.g. 100.72.0.6:7180 or [fd7a:115c:a1e0::6]:7180.");
+      else if (kind !== "socket" && !isIp(v)) msg = t("That is not an IP address (like 100.72.0.2 or fd7a:115c:a1e0::2).");
       else if (have.indexOf(v) >= 0) msg = t("It is in the list already.");
       err.textContent = msg;
       err.hidden = !msg;

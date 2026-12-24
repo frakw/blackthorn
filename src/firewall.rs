@@ -290,7 +290,7 @@ mod tests {
                     name: "ops".into(),
                     uid: 990,
                     allow: vec![
-                        ("fig".into(), "100.80.0.3".parse().unwrap(), 22),
+                        ("fig".into(), "100.72.0.3".parse().unwrap(), 22),
                         ("nas".into(), "fd7a:115c:a1e0::5".parse().unwrap(), 2222),
                     ],
                 },
@@ -306,7 +306,7 @@ mod tests {
             ],
             https_anywhere: true,
             inbound: InboundPlan {
-                deny_from: vec!["100.80.0.3".parse().unwrap(), "fd7a::5".parse().unwrap()],
+                deny_from: vec!["100.72.0.3".parse().unwrap(), "fd7a::5".parse().unwrap()],
                 admin_from: vec!["100.64.0.2".parse().unwrap()],
                 admin_ports: vec![22, 7180],
                 closed_ports: vec![5252],
@@ -328,7 +328,7 @@ mod tests {
         let r = render(&plan());
         let input = &r[r.find("chain input").unwrap()..];
         assert!(input.contains("ct state established,related accept"));
-        assert!(input.contains("ip saddr { 100.80.0.3 } add @tried4 { ip saddr } counter drop"));
+        assert!(input.contains("ip saddr { 100.72.0.3 } add @tried4 { ip saddr } counter drop"));
         assert!(input.contains("ip6 saddr { fd7a::5 } add @tried6 { ip6 saddr } counter drop"));
         assert!(input.contains("tcp dport { 22, 7180 } ip saddr { 100.64.0.2 } accept"));
         assert!(input.contains("tcp dport { 22, 7180 } counter drop"));
@@ -339,7 +339,7 @@ mod tests {
             "closed before the admin ports are let through"
         );
         // Drops of managed machines come before any accept of admin ports.
-        assert!(input.find("100.80.0.3").unwrap() < input.find("100.64.0.2").unwrap());
+        assert!(input.find("100.72.0.3").unwrap() < input.find("100.64.0.2").unwrap());
         // No admin list: admin ports are left open.
         let mut p = plan();
         p.inbound.admin_from.clear();
@@ -371,7 +371,7 @@ mod tests {
     #[test]
     fn grants_are_per_uid_address_and_port() {
         let r = render(&plan());
-        assert!(r.contains("meta skuid 990 ip daddr 100.80.0.3 tcp dport 22 accept"));
+        assert!(r.contains("meta skuid 990 ip daddr 100.72.0.3 tcp dport 22 accept"));
         assert!(r.contains("meta skuid 990 ip6 daddr fd7a:115c:a1e0::5 tcp dport 2222 accept"));
         assert!(!r.contains("meta skuid 991 ip"));
     }

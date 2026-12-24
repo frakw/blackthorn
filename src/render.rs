@@ -562,7 +562,7 @@ mod tests {
         st.hosts.insert(
             "fig".into(),
             Host {
-                address: "100.80.0.3".parse().unwrap(),
+                address: "100.72.0.3".parse().unwrap(),
                 port: 22,
                 user: "root".into(),
                 host_keys: vec!["ssh-ed25519 AAAAC3Nza".into()],
@@ -584,7 +584,7 @@ mod tests {
         st.hosts.insert(
             "rosemary".into(),
             Host {
-                address: "100.80.0.7".parse().unwrap(),
+                address: "100.72.0.7".parse().unwrap(),
                 port: 22,
                 user: "frakw".into(),
                 host_keys: vec![],
@@ -606,7 +606,7 @@ mod tests {
         st.hosts.insert(
             "nas".into(),
             Host {
-                address: "100.80.0.5".parse().unwrap(),
+                address: "100.72.0.5".parse().unwrap(),
                 port: 2222,
                 user: "admin".into(),
                 host_keys: vec![],
@@ -663,9 +663,9 @@ mod tests {
         let st = st();
         let r = st.logins("fig-claude", 1);
         let c = ssh_config("a1b2c3d4", &r, &[]);
-        assert!(c.contains("Host fig\n    HostName 100.80.0.3\n    Port 22\n    User root"));
+        assert!(c.contains("Host fig\n    HostName 100.72.0.3\n    Port 22\n    User root"));
         assert!(
-            c.contains("Host rosemary\n    HostName 100.80.0.7\n    Port 22\n    User blackthorn"),
+            c.contains("Host rosemary\n    HostName 100.72.0.7\n    Port 22\n    User blackthorn"),
             "read-only there: the read-only login"
         );
         assert!(!c.contains("Host nas"));
@@ -692,8 +692,8 @@ mod tests {
         let st = st();
         let md = instructions("fig-claude", &st, 1, &[]);
         assert!(md.contains("works on the machines `fig` and `rosemary`"));
-        assert!(md.contains("- `fig`: root@100.80.0.3, port 22, Linux, root\n"));
-        assert!(md.contains("- `rosemary`: blackthorn@100.80.0.7, port 22, macOS"));
+        assert!(md.contains("- `fig`: root@100.72.0.3, port 22, Linux, root\n"));
+        assert!(md.contains("- `rosemary`: blackthorn@100.72.0.7, port 22, macOS"));
         assert!(md.contains(", read-only\n"));
         assert!(md.contains("### Read-only logins"));
         assert!(md.contains("Hosts marked root give you full control"));

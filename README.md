@@ -148,7 +148,7 @@ From the web UI, or the same from the command line:
 sudo thorn agent install claude
 
 # 1. Register a machine by IP. Confirm its host-key fingerprints when asked.
-sudo thorn host add fig root@100.80.0.3
+sudo thorn host add fig root@100.72.0.3
 
 # 2. Put the printed line in fig's authorized_keys, then check:
 sudo thorn host check fig
@@ -1052,7 +1052,7 @@ since the key lines depend on it. To move to a tailnet later:
 2. On the Settings page (or with `sudo thorn config set`), set `web.listen`
    to the hub's tailnet address and `inbound.admin_from` to your devices'
    tailnet addresses.
-3. For each machine: `sudo thorn host set-address fig root@100.80.0.3`
+3. For each machine: `sudo thorn host set-address fig root@100.72.0.3`
    (or *Address* on its page in the web UI), and replace its line in
    `authorized_keys` with the new one it prints.
 - Do not manage the machine that runs your control server, and list it in

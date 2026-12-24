@@ -1569,13 +1569,13 @@ mod tests {
     fn ssh_alone_is_allowed() {
         for ok in [
             "ssh t1 uptime",
-            "ssh frakw-baobab-100 'cat /srv/develope-space/lab/android/ui.py'",
+            "ssh office-pc-100 'cat /srv/dev-space/lab/android/ui.py'",
             "ssh -o ConnectTimeout=5 -T fig 'sudo -n git -C /root/x status -sb && echo \"--- LOG ---\"'",
             "ssh fig 'ls $HOME' 2>&1",
             "ssh a 'tar cf - -C /x dir' | ssh b 'tar xf - -C /y'",
             "scp fig:/etc/hosts /tmp/copies/",
             "scp -r /tmp/copies/site fig:/srv/site && ssh fig 'ls /srv/site' >/dev/null",
-            "ssh frakw-baobab-101 'powershell -NoProfile -Command \"Get-ChildItem D:\\blackthorn\"'",
+            "ssh office-pc-101 'powershell -NoProfile -Command \"Get-ChildItem D:\\blackthorn\"'",
             "ssh fig cat /etc/os-release > /tmp/copies/os",
         ] {
             assert!(only_ssh(ok), "{ok}");

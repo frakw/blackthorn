@@ -11,7 +11,7 @@ pub(super) fn hosts_page(c: &Ctx, flash: &Flash) -> Reply {
     b.push_str(&format!(
         "<details class=\"card add\"{}><summary>{}</summary><p class=\"hint\">{}</p>\
          <form method=\"post\" action=\"/hosts/scan\" class=\"stack\">{}<div class=\"fields\"><label>{} <input name=\"name\" required \
-         placeholder=\"fig\"></label><label>{} <input name=\"target\" required placeholder=\"user@100.80.0.3\"></label>\
+         placeholder=\"fig\"></label><label>{} <input name=\"target\" required placeholder=\"user@100.72.0.3\"></label>\
          <label class=\"narrow\">{} <input name=\"port\" value=\"22\" inputmode=\"numeric\"></label></div>\
          <div><button class=\"primary\">{}</button></div></form></details>",
         if o.hosts.is_empty() { " open" } else { "" },

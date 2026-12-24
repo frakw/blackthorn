@@ -710,12 +710,12 @@ mod tests {
     #[test]
     fn nft_set_elements() {
         let j = r#"{"nftables":[{"metainfo":{}},{"set":{"family":"inet","name":"tried4",
-            "elem":["100.80.0.3",{"elem":{"val":"100.80.0.4","expires":10}}]}}]}"#;
+            "elem":["100.72.0.3",{"elem":{"val":"100.72.0.4","expires":10}}]}}]}"#;
         assert_eq!(
             parse_set_elements(j),
             vec![
-                "100.80.0.3".parse::<IpAddr>().unwrap(),
-                "100.80.0.4".parse().unwrap()
+                "100.72.0.3".parse::<IpAddr>().unwrap(),
+                "100.72.0.4".parse().unwrap()
             ]
         );
         assert!(parse_set_elements(r#"{"nftables":[{"set":{"name":"tried4"}}]}"#).is_empty());

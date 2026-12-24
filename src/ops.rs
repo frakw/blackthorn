@@ -763,7 +763,7 @@ mod tests {
         assert!(p("2604:a880:400:d0::1"));
         assert!(!p("192.168.10.106"));
         assert!(!p("10.0.0.5"));
-        assert!(!p("100.80.0.6"));
+        assert!(!p("100.72.0.6"));
         assert!(!p("fd7a:115c:a1e0::6"));
         assert!(!p("127.0.0.1"));
         assert!(!p("169.254.1.1"));
@@ -807,7 +807,7 @@ mod tests {
         state.hosts.insert(
             "fig".into(),
             Host {
-                address: ip("100.80.0.3"),
+                address: ip("100.72.0.3"),
                 port: 22,
                 user: "root".into(),
                 host_keys: vec![],
@@ -840,10 +840,10 @@ mod tests {
         let e = check_settings(&cfg, &state, me, true, &local).unwrap_err();
         assert!(e.to_string().contains("lock you out"), "{e}");
         assert!(check_settings(&cfg, &state, None, false, &local).is_ok());
-        cfg.inbound.admin_from = vec![ip("100.64.0.2"), ip("100.80.0.3")];
+        cfg.inbound.admin_from = vec![ip("100.64.0.2"), ip("100.72.0.3")];
         assert!(check_settings(&cfg, &state, me, true, &local).is_err());
         cfg.inbound.admin_from = vec![ip("100.64.0.2")];
-        cfg.never_manage = vec![ip("100.80.0.3")];
+        cfg.never_manage = vec![ip("100.72.0.3")];
         assert!(check_settings(&cfg, &state, me, true, &local).is_err());
         cfg.never_manage = vec![];
         cfg.web.listen = vec!["100.64.0.10:7180".parse().unwrap()];
@@ -931,7 +931,7 @@ mod tests {
     fn route_sources() {
         let lan = "192.168.10.5 dev ens18 src 192.168.10.106 uid 0 \n    cache \n";
         assert_eq!(route_source(lan), Some("192.168.10.106".parse().unwrap()));
-        let tailnet = "100.80.0.3 dev tailscale0 table 52 src 100.64.0.10 uid 0 \n    cache \n";
+        let tailnet = "100.72.0.3 dev tailscale0 table 52 src 100.64.0.10 uid 0 \n    cache \n";
         assert_eq!(route_source(tailnet), Some("100.64.0.10".parse().unwrap()));
         assert_eq!(route_source(""), None);
         assert_eq!(route_source("unreachable 10.9.9.9"), None);
@@ -940,14 +940,14 @@ mod tests {
     #[test]
     fn targets() {
         assert_eq!(
-            parse_target("root@100.80.0.3").unwrap(),
-            ("root".into(), "100.80.0.3".parse().unwrap())
+            parse_target("root@100.72.0.3").unwrap(),
+            ("root".into(), "100.72.0.3".parse().unwrap())
         );
         assert_eq!(
             parse_target("me@[fd7a::1]").unwrap().1,
             "fd7a::1".parse::<IpAddr>().unwrap()
         );
-        assert!(parse_target("100.80.0.3").is_err());
+        assert!(parse_target("100.72.0.3").is_err());
         assert!(parse_target("root@nas.local").is_err());
         assert!(parse_target("-oProxyCommand=x@1.2.3.4").is_err());
     }
@@ -1157,19 +1157,19 @@ mod tests {
     #[test]
     fn tailnet_devices() {
         let status = r#"{
-          "Self": {"HostName": "frakw-blackthorn", "TailscaleIPs": ["100.80.0.6", "fd7a:115c:a1e0::6"], "OS": "linux", "Online": true},
+          "Self": {"HostName": "home-hub", "TailscaleIPs": ["100.72.0.6", "fd7a:115c:a1e0::6"], "OS": "linux", "Online": true},
           "Peer": {
-            "k1": {"HostName": "rosemary", "TailscaleIPs": ["100.80.0.2"], "OS": "macOS", "Online": true},
-            "k2": {"HostName": "", "DNSName": "basil.tail.example.", "TailscaleIPs": ["100.80.0.4"], "OS": "android", "Online": false}
+            "k1": {"HostName": "rosemary", "TailscaleIPs": ["100.72.0.2"], "OS": "macOS", "Online": true},
+            "k2": {"HostName": "", "DNSName": "basil.tail.example.", "TailscaleIPs": ["100.72.0.4"], "OS": "android", "Online": false}
           }
         }"#;
         let p = parse_tailscale_status(status);
         assert_eq!(p.len(), 3);
-        assert!(p[0].hub && p[0].name == "frakw-blackthorn" && p[0].ips.len() == 2);
+        assert!(p[0].hub && p[0].name == "home-hub" && p[0].ips.len() == 2);
         assert_eq!(p[1].name, "basil");
         assert!(!p[1].online);
         assert_eq!(p[2].name, "rosemary");
-        assert_eq!(p[2].ips, vec!["100.80.0.2".parse::<IpAddr>().unwrap()]);
+        assert_eq!(p[2].ips, vec!["100.72.0.2".parse::<IpAddr>().unwrap()]);
         assert!(parse_tailscale_status("not json").is_empty());
     }
 }

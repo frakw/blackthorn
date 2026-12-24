@@ -972,7 +972,7 @@ enum ConfigCmd {
 
 #[derive(Subcommand)]
 enum HostCmd {
-    /// Register a machine, e.g. `thorn host add fig root@100.80.0.3`.
+    /// Register a machine, e.g. `thorn host add fig root@100.72.0.3`.
     Add {
         name: String,
         /// user@address (an IP address, e.g. its tailnet address).

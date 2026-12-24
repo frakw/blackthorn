@@ -1378,7 +1378,7 @@ mod tests {
 
     fn host(block: Option<Block>) -> Host {
         Host {
-            address: "100.80.0.3".parse().unwrap(),
+            address: "100.72.0.3".parse().unwrap(),
             port: 22,
             user: "frakw".into(),
             host_keys: vec![],
@@ -1479,7 +1479,7 @@ mod tests {
     #[test]
     fn names() {
         assert!(validate_name("space", "ops").is_ok());
-        assert!(validate_name("space", "fig-201").is_ok());
+        assert!(validate_name("space", "fig-2").is_ok());
         assert!(validate_name("space", "").is_err());
         assert!(validate_name("space", "1ops").is_err());
         assert!(validate_name("space", "Ops").is_err());
@@ -1704,18 +1704,18 @@ mod tests {
     fn spaces_of_before_get_their_machine() {
         let text = r#"
 [hosts.fig]
-address = "100.80.0.3"
+address = "100.72.0.3"
 port = 22
 user = "root"
 
 [hosts.nas]
-address = "100.80.0.4"
+address = "100.72.0.4"
 port = 22
 user = "root"
 readonly = "blackthorn"
 
 [hosts.mac]
-address = "100.80.0.5"
+address = "100.72.0.5"
 port = 22
 user = "frakw"
 

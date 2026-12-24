@@ -383,10 +383,10 @@ mod tests {
 
     #[test]
     fn keyscan_output() {
-        let text = "# 100.80.0.3:22 SSH-2.0-OpenSSH_9.2\n\
-                    100.80.0.3 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA\n\
-                    [100.80.0.3]:2222 ecdsa-sha2-nistp256 AAAAE2Vj\n\
-                    100.80.0.3 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA\n";
+        let text = "# 100.72.0.3:22 SSH-2.0-OpenSSH_9.2\n\
+                    100.72.0.3 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA\n\
+                    [100.72.0.3]:2222 ecdsa-sha2-nistp256 AAAAE2Vj\n\
+                    100.72.0.3 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA\n";
         assert_eq!(
             parse_keyscan(text),
             vec![

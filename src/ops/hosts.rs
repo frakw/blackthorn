@@ -2,10 +2,10 @@
 
 use super::*;
 
-/// "user@100.80.0.3" or "user@[fd7a::1]" or "user@fd7a::1".
+/// "user@100.72.0.3" or "user@[fd7a::1]" or "user@fd7a::1".
 pub fn parse_target(target: &str) -> Result<(String, IpAddr)> {
     let Some((user, addr)) = target.rsplit_once('@') else {
-        bail!("give the host as user@address, e.g. root@100.80.0.3");
+        bail!("give the host as user@address, e.g. root@100.72.0.3");
     };
     crate::state::validate_remote_user(user)?;
     let addr = addr.trim_start_matches('[').trim_end_matches(']');

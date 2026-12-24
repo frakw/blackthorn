@@ -1110,9 +1110,9 @@ mod tests {
                 space("nas-<x>", "nas", "needs login"),
             ],
             hosts: vec![
-                host("fig", "100.80.0.3", false),
+                host("fig", "100.72.0.3", false),
                 host("nas", "192.168.10.5", true),
-                host("pine", "100.80.0.9", false),
+                host("pine", "100.72.0.9", false),
             ],
             agents: vec!["claude".into()],
         }
@@ -1221,12 +1221,12 @@ mod tests {
     #[test]
     fn networks_of_machines() {
         let ip = |s: &str| -> IpAddr { s.parse().unwrap() };
-        assert!(is_tailnet(&ip("100.80.0.3")));
+        assert!(is_tailnet(&ip("100.72.0.3")));
         assert!(!is_tailnet(&ip("100.128.0.1")));
         assert!(is_tailnet(&ip("fd7a:115c:a1e0::5")));
         assert!(is_lan(&ip("192.168.10.5")));
         assert!(is_lan(&ip("10.0.0.2")));
-        assert!(!is_lan(&ip("100.80.0.3")));
+        assert!(!is_lan(&ip("100.72.0.3")));
         assert!(!is_lan(&ip("fd7a:115c:a1e0::5")));
         assert!(is_lan(&ip("fd00::1")));
         assert!(!is_lan(&ip("8.8.8.8")));

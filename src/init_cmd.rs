@@ -565,13 +565,13 @@ mod tests {
 
     #[test]
     fn ssh_session_sources() {
-        let ss = "0      0      100.80.0.6:22      100.80.0.2:51515\n\
+        let ss = "0      0      100.72.0.6:22      100.72.0.2:51515\n\
                   0      52     [::ffff:192.168.10.106]:22 [::ffff:192.168.10.5]:40000\n\
                   0      0      [fd7a:115c::6]:22  [fd7a:115c::2]:6000\n";
         assert_eq!(
             parse_ss_peers(ss),
             vec![
-                "100.80.0.2".parse::<IpAddr>().unwrap(),
+                "100.72.0.2".parse::<IpAddr>().unwrap(),
                 "192.168.10.5".parse().unwrap(),
                 "fd7a:115c::2".parse().unwrap()
             ]
