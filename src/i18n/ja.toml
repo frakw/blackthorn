@@ -667,6 +667,7 @@
 "working" = "作業中"
 "waiting for you" = "あなたの応答待ち"
 "no longer supported" = "サポート終了"
+"still on the version before the update: restart it to use the new one" = "更新前のバージョンで動作中：再起動すると新しいバージョンになります"
 "Start the space to see its chats and talk to {agent}." = "スペースを起動すると、チャットを見て {agent} と話せます。"
 "Add files and pictures in the chat, once it has started." = "ファイルや画像は、チャットが始まってから追加できます。"
 "{agent} chats" = "{agent} のチャット"

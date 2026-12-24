@@ -667,6 +667,7 @@
 "working" = "工作中"
 "waiting for you" = "等你回應"
 "no longer supported" = "已不再支援"
+"still on the version before the update: restart it to use the new one" = "仍在執行更新前的版本：重啟後才會使用新版"
 "Start the space to see its chats and talk to {agent}." = "啟動空間才能看到它的對話並和 {agent} 說話。"
 "Add files and pictures in the chat, once it has started." = "對話開始後，可以在對話中加入檔案和圖片。"
 "{agent} chats" = "{agent} 對話"

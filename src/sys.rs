@@ -243,6 +243,44 @@ pub fn create_user(name: &str, home: &Path) -> Result<UserIds> {
     lookup_user(name).with_context(|| format!("user {name} was not created"))
 }
 
+/// The users something of whose still runs a `thorn` that was replaced
+/// since (an update): its `thorn _run` or bridge, started before it.
+pub fn users_on_a_replaced_thorn() -> std::collections::HashSet<u32> {
+    use std::os::unix::fs::MetadataExt;
+    let mut out = std::collections::HashSet::new();
+    let Ok(dir) = std::fs::read_dir("/proc") else {
+        return out;
+    };
+    for e in dir.flatten() {
+        if !e
+            .file_name()
+            .to_string_lossy()
+            .bytes()
+            .all(|b| b.is_ascii_digit())
+        {
+            continue;
+        }
+        let Ok(exe) = std::fs::read_link(e.path().join("exe")) else {
+            continue;
+        };
+        if replaced_thorn(&exe.to_string_lossy()) {
+            if let Ok(m) = e.metadata() {
+                out.insert(m.uid());
+            }
+        }
+    }
+    out
+}
+
+/// Whether /proc/PID/exe names a thorn that is no longer the file there.
+fn replaced_thorn(exe: &str) -> bool {
+    exe.strip_suffix(" (deleted)").is_some_and(|p| {
+        p.rsplit('/')
+            .next()
+            .is_some_and(|n| n == "thorn" || n.starts_with("thorn."))
+    })
+}
+
 /// For a service of several threads that share locks: a panic in one
 /// thread ends the whole process (after saying where), so that what runs
 /// it starts it again. Left running, every later use of a lock the thread
@@ -514,6 +552,15 @@ pub fn hostname() -> String {
 #[cfg(test)]
 mod write_tests {
     use super::*;
+
+    #[test]
+    fn a_replaced_thorn_is_told() {
+        assert!(replaced_thorn("/usr/local/bin/thorn (deleted)"));
+        assert!(replaced_thorn("/usr/local/bin/thorn.old (deleted)"));
+        assert!(!replaced_thorn("/usr/local/bin/thorn"));
+        assert!(!replaced_thorn("/usr/bin/tmux (deleted)"));
+        assert!(!replaced_thorn("/home/x/thornbush (deleted)"));
+    }
 
     /// Many threads at once, as the API's requests do (getpwnam, which
     /// this replaced, corrupted musl's heap so).

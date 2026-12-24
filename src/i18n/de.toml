@@ -667,6 +667,7 @@
 "working" = "arbeitet"
 "waiting for you" = "wartet auf dich"
 "no longer supported" = "wird nicht mehr unterstützt"
+"still on the version before the update: restart it to use the new one" = "läuft noch mit der Version vor dem Update: neu starten, um die neue zu verwenden"
 "Start the space to see its chats and talk to {agent}." = "Starte den Space, um seine Chats zu sehen und mit {agent} zu sprechen."
 "Add files and pictures in the chat, once it has started." = "Füge Dateien und Bilder im Chat hinzu, sobald er gestartet ist."
 "{agent} chats" = "{agent}-Chats"

@@ -92,6 +92,13 @@ pub fn map(o: &Overview) -> String {
             {
                 let _ = write!(line, " → sudo thorn attach {}", s.name);
             }
+            if s.agents.iter().any(|a| a.stale) {
+                let _ = write!(
+                    line,
+                    " (still on the version before the update: sudo thorn restart {})",
+                    s.name
+                );
+            }
             for a in s.agents.iter().filter(|a| a.state == "needs login") {
                 if s.agents.len() > 1 {
                     let _ = write!(line, " → sudo thorn login {} --agent {}", s.name, a.agent);

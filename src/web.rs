@@ -1853,12 +1853,20 @@ fn agents_card(c: &Ctx, s: &SpaceView, available: &[String]) -> String {
                 String::new()
             };
             format!(
-                "<li><span class=\"dot {}\"></span><b>{}</b> <span class=\"hint\">{}{}</span>\
+                "<li><span class=\"dot {}\"></span><b>{}</b> <span class=\"hint\">{}{}{}</span>\
                  <div class=\"buttons\">{control}{remove}</div></li>",
                 map::state_class(&a.state),
                 esc(&crate::space_cmd::agent_label(&a.agent, s.mode)),
                 esc(&state_word(&a.state)),
                 a.memory_mb.map(|m| format!(" · {m} MB")).unwrap_or_default(),
+                if a.stale {
+                    format!(
+                        " · {}",
+                        t("still on the version before the update: restart it to use the new one")
+                    )
+                } else {
+                    String::new()
+                },
             )
         })
         .collect();

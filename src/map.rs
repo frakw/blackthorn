@@ -1058,6 +1058,7 @@ mod tests {
                 agent: "claude".into(),
                 state: st.into(),
                 memory_mb: Some(300),
+                stale: false,
                 chats_24h: Some(2),
                 model: (n == "fig-claude").then(|| "Opus 5.5".to_string()),
                 dir: n.into(),

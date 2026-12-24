@@ -114,6 +114,10 @@ pub struct AgentView {
     /// "running", "stopped", "failed", "needs login", ...
     pub state: String,
     pub memory_mb: Option<u64>,
+    /// Something of it still runs the thorn from before an update: it
+    /// uses the new one once restarted.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stale: bool,
     /// Conversations written to in the last 24 hours (Claude only).
     #[serde(default)]
     pub chats_24h: Option<usize>,
@@ -283,6 +287,7 @@ pub fn overview(with_version: bool) -> Result<Overview> {
         net: net_view(),
     };
     let reaches = crate::reach::load();
+    let replaced = sys::users_on_a_replaced_thorn();
     let spaces = state
         .spaces
         .iter()
@@ -296,6 +301,7 @@ pub fn overview(with_version: bool) -> Result<Overview> {
                         agent: r.agent.clone(),
                         state: agent_state(&cfg, r),
                         memory_mb: sys::unit_memory(&unit).map(|b| b / 1_048_576),
+                        stale: space_uid(&r.key).is_ok_and(|uid| replaced.contains(&uid)),
                         chats_24h: (r.agent == CLAUDE).then(|| recent_chats(&r.key, t)),
                         model: (r.agent == CLAUDE)
                             .then(|| last_model(&r.key))
