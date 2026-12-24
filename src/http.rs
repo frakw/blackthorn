@@ -235,7 +235,10 @@ fn is_upload(path: &str) -> bool {
     let seg: Vec<&str> = path.trim_start_matches('/').split('/').collect();
     path.ends_with("/chat-upload")
         || path.ends_with("/chat-import")
-        || matches!(seg.as_slice(), ["space", _, _, _, "upload"])
+        || matches!(
+            seg.as_slice(),
+            ["space", _, _, "chat", _, "upload"] | ["space", _, _, _, "upload"]
+        )
 }
 
 fn reason(status: u16) -> &'static str {
@@ -295,7 +298,10 @@ mod tests {
         assert!(parse("POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n").is_err());
         assert!(parse("POST / HTTP/1.1\r\nContent-Length: 99999999\r\n\r\n").is_err());
         assert!(is_upload("/space/a/chat/x/chat-upload"));
+        assert!(is_upload("/space/a/claude/chat/x/chat-upload"));
+        assert!(is_upload("/space/a/codex/chat/x/upload"));
         assert!(is_upload("/space/a/codex/x/upload"));
+        assert!(!is_upload("/space/a/codex/chat/x/send"));
         assert!(!is_upload("/space/a/codex/x/send"));
         assert!(!is_upload("/upload"));
         assert!(parse("POST / HTTP/1.1\r\nContent-Length: 10\r\n\r\nshort").is_err());
