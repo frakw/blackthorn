@@ -1005,6 +1005,7 @@ const PENDING_TOTP: u64 = 10 * 60;
 
 pub fn serve() -> Result<()> {
     sys::require_root()?;
+    crate::sys::die_on_panic();
     let sock = Path::new(paths::API_SOCKET);
     if !Path::new(paths::API_DIR).is_dir() {
         bail!(

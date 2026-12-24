@@ -243,6 +243,19 @@ pub fn create_user(name: &str, home: &Path) -> Result<UserIds> {
     lookup_user(name).with_context(|| format!("user {name} was not created"))
 }
 
+/// For a service of several threads that share locks: a panic in one
+/// thread ends the whole process (after saying where), so that what runs
+/// it starts it again. Left running, every later use of a lock the thread
+/// held would panic too, and the service would answer nothing for good.
+pub fn die_on_panic() {
+    let usual = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        usual(info);
+        eprintln!("blackthorn: ending after this, to be started again");
+        std::process::exit(101);
+    }));
+}
+
 pub fn delete_user(name: &str) -> Result<()> {
     if lookup_user(name).is_none() {
         return Ok(());

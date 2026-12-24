@@ -493,6 +493,7 @@ fn load_list(dir: &Path) -> Result<Vec<Session>> {
 }
 
 pub fn run(key: &str) -> Result<()> {
+    crate::sys::die_on_panic();
     let text = std::fs::read_to_string(paths::launch_file(key))?;
     let launch: Launch = toml::from_str(&text)?;
     let home = paths::space_home(key);
