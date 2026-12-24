@@ -161,4 +161,10 @@ jobs:
           git add .
           git -c user.name="github-actions" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
             commit -q -m "screenshots from ${GITHUB_SHA::7}"
-          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" screenshots-preview
+          # Runs of several branches push this one branch at the same time,
+          # and one of them can find the ref locked: tried a few times.
+          for try in 1 2 3 4; do
+            git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" screenshots-preview && exit 0
+            sleep $((try * 5))
+          done
+          exit 1
