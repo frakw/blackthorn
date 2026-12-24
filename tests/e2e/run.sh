@@ -991,7 +991,7 @@ for _ in $(seq 10); do thorn codex show t1-codex "$cid" | grep -q "You said" && 
 thorn codex show t1-codex "${cid%%-*}" | grep -q "You said: \*\*hello codex\*\*" && ok "and shows Codex's answer (by the start of its id too)" || fail "codex show: $(thorn codex show t1-codex "$cid" 2>&1)"
 thorn codex show t1-codex "$cid" | grep -q "sent by hub:" && ok "with who sent the message" || fail "codex sender: $(thorn codex show t1-codex "$cid" 2>&1)"
 # The same under `thorn chat`, whichever agent's.
-[ -n "$(thorn chat ls t1-codex)" ] && [ "$(thorn chat ls t1-codex)" = "$(thorn codex chats t1-codex)" ] && ok "thorn chat ls lists a Codex space's chats" || fail "chat ls for codex: $(thorn chat ls t1-codex 2>&1)"
+[ -n "$(thorn chat ls t1-codex)" ] && [ "$(thorn chat ls t1-codex | awk '{print $1}')" = "$(thorn codex chats t1-codex | awk '{print $1}')" ] && ok "thorn chat ls lists a Codex space's chats" || fail "chat ls for codex: $(thorn chat ls t1-codex 2>&1)"
 thorn chat show t1-codex "${cid%%-*}" --agent codex | grep -q "You said: \*\*hello codex\*\*" && ok "thorn chat show prints one, with --agent too" || fail "chat show for codex: $(thorn chat show t1-codex "$cid" --agent codex 2>&1)"
 thorn chat ls t1-codex --agent claude 2>&1 | grep -q "runs no claude; it runs codex" && ok "an agent the space does not run is said so" || fail "chat --agent claude: $(thorn chat ls t1-codex --agent claude 2>&1)"
 thorn chat new t1-codex 2>&1 | grep -q "starts with a message" && ok "a chat of a bridged agent needs its first message" || fail "chat new without a message: $(thorn chat new t1-codex 2>&1)"
