@@ -35,6 +35,7 @@ pub const HUB_CA: &str = "/etc/blackthorn/ca/hub";
 pub const RECOVERY_PUB: &str = "/etc/blackthorn/ca/recovery.pub";
 const SERIAL_FILE: &str = "/var/lib/blackthorn/ca-serial";
 pub const CERT_LOG: &str = "/var/log/blackthorn/certs.log";
+const CERT_LOG_MOST: u64 = 4 << 20;
 /// In memory (a tmpfs): the spaces' keys and every certificate.
 pub const CERT_DIR: &str = "/run/blackthorn-certs";
 
@@ -236,6 +237,11 @@ fn log(serial: u64, id: &str, principals: &str, secs: u64, moved: &str) {
         secs / 60
     );
     let _ = sys::mkdir(Path::new(paths::ACTIVITY_DIR), 0o750);
+    // A line a certificate, a few a minute for each space: at 4 MB (some
+    // weeks) the log becomes certs.log.1, and the one before that goes.
+    if std::fs::metadata(CERT_LOG).is_ok_and(|m| m.len() > CERT_LOG_MOST) {
+        let _ = std::fs::rename(CERT_LOG, format!("{CERT_LOG}.1"));
+    }
     if let Ok(mut f) = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
