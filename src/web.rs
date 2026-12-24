@@ -631,13 +631,13 @@ fn route(
             chat_export(&c, &name, id, Some(agent), query)
         }
         ("GET", ["space", _, agent, id]) if agent_ok(agent) => {
-            codex_page(&c, &name, agent, id, query, &flash)
+            bridged_page(&c, &name, agent, id, query, &flash)
         }
         ("GET", ["space", _, agent, id, "feed"]) if agent_ok(agent) => {
-            codex_feed(&c, &name, agent, id, query)
+            bridged_feed(&c, &name, agent, id, query)
         }
         ("POST", ["space", _, agent, id, action]) if agent_ok(agent) => {
-            codex_post(&c, &name, agent, id, action, form)
+            bridged_post(&c, &name, agent, id, action, form)
         }
 
         ("GET", ["hosts"]) => hosts_page(&c, &flash),

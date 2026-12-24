@@ -716,7 +716,7 @@ pub(super) fn space_page(c: &Ctx, name: &str, archived: bool, flash: &Flash) -> 
         b.push_str("<div id=\"chats\"></div>");
     }
     for a in &s.bridged {
-        b.push_str(&codex_chats_card(c, s, a, archived));
+        b.push_str(&bridged_chats_card(c, s, a, archived));
     }
     if (claude || codex) && can_use {
         b.push_str(&import_card(c, s));

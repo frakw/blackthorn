@@ -210,9 +210,3 @@ pub(super) fn chats_page(c: &Ctx, flash: &Flash) -> Reply {
     }
     Reply::Html(200, page(c, t("Chats"), &b, flash))
 }
-
-// ---------------------------------------------------------- Codex chats
-//
-// Codex spaces have chats of their own (see codex.rs): a list on the space
-// page, a page for each chat with what Codex says and does, and what it
-// asks to be allowed, answered with buttons.

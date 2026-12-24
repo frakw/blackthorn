@@ -81,7 +81,7 @@ pub(super) fn space_post(
                 )
             }),
         ),
-        "codex-new" => codex_new(c, name, form),
+        "codex-new" => bridged_new(c, name, form),
         "chat-import" => {
             let r = get::<crate::migrate::Moved>(
                 c,

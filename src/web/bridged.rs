@@ -131,7 +131,7 @@ pub(super) fn archived_chats(c: &Ctx, s: &SpaceView, agent: &str, shown: bool) -
     )
 }
 
-pub(super) fn codex_chats_card(c: &Ctx, s: &SpaceView, agent: &str, archived: bool) -> String {
+pub(super) fn bridged_chats_card(c: &Ctx, s: &SpaceView, agent: &str, archived: bool) -> String {
     let n = url_encode(&s.name);
     let lvl = s.level.unwrap_or(crate::state::Level::Owner);
     let can_use = lvl >= crate::state::Level::Use;
@@ -213,7 +213,7 @@ pub(super) fn codex_chats_card(c: &Ctx, s: &SpaceView, agent: &str, archived: bo
                 if models.is_empty() {
                     String::new()
                 } else {
-                    codex_model_picker(&models, "", "", false)
+                    bridged_model_picker(&models, "", "", false)
                 },
                 t("Add files and pictures in the chat, once it has started.")
             ),
@@ -542,7 +542,7 @@ pub(super) fn codex_remote_card(c: &Ctx, s: &SpaceView) -> String {
 
 /// What a Codex chat says and does, as HTML. Each foldable part has an id,
 /// so the page keeps it open when it redraws.
-pub(super) fn codex_items_html(n: &str, agent: &str, items: &[crate::bridge::Item]) -> String {
+pub(super) fn bridged_items_html(n: &str, agent: &str, items: &[crate::bridge::Item]) -> String {
     let mut out = String::new();
     for it in items {
         let id = esc(&it.id);
@@ -652,7 +652,7 @@ pub(super) fn codex_items_html(n: &str, agent: &str, items: &[crate::bridge::Ite
 }
 
 /// What Codex waits on, and whether it works, with what can be done.
-pub(super) fn codex_state_html(c: &Ctx, n: &str, id: &str, feed: &crate::bridge::Feed) -> String {
+pub(super) fn bridged_state_html(c: &Ctx, n: &str, id: &str, feed: &crate::bridge::Feed) -> String {
     let may = c.chat && may_use_level(feed.level);
     let who = if feed.who.is_empty() {
         "Codex"
@@ -846,7 +846,7 @@ pub(super) fn may_use_level(l: Option<crate::state::Level>) -> bool {
     l.map_or(true, |l| l >= crate::state::Level::Use)
 }
 
-pub(super) fn codex_page(
+pub(super) fn bridged_page(
     c: &Ctx,
     name: &str,
     agent: &str,
@@ -916,7 +916,7 @@ pub(super) fn codex_page(
             },
         )
         .unwrap_or_default();
-        let picker = codex_model_picker(&models, &feed.model, &feed.effort, true);
+        let picker = bridged_model_picker(&models, &feed.model, &feed.effort, true);
         if new_view {
             format!("<div class=\"composer-foot\">{picker}</div>")
         } else {
@@ -1008,7 +1008,7 @@ pub(super) fn codex_page(
         esc(if feed.title.is_empty() { t("New chat") } else { feed.title.as_str() }),
         esc(crate::bridge::short_id(id)),
     );
-    let state = codex_state_html(c, &n, id, &feed);
+    let state = bridged_state_html(c, &n, id, &feed);
     let body = if new_view {
         format!(
             "<div class=\"aui-page\" data-here=\"{here}\" data-csrf=\"{}\"{} data-placeholder=\"{}\">{head}\
@@ -1027,7 +1027,7 @@ pub(super) fn codex_page(
          <div id=\"chat-state\">{}</div>{composer}</div>",
         feed.version,
         esc(&c.csrf),
-        codex_items_html(&n, agent, &feed.items),
+        bridged_items_html(&n, agent, &feed.items),
         state,
     )
     };
@@ -1041,7 +1041,7 @@ pub(super) fn codex_page(
 
 /// What the new view (web/chat.jsx) draws a chat's messages from: the items
 /// as they are, their files by name, with a picture's address.
-pub(super) fn codex_items_json(
+pub(super) fn bridged_items_json(
     n: &str,
     agent: &str,
     items: &[crate::bridge::Item],
@@ -1075,7 +1075,7 @@ pub(super) fn codex_items_json(
         .collect()
 }
 
-pub(super) fn codex_feed(
+pub(super) fn bridged_feed(
     c: &Ctx,
     name: &str,
     agent: &str,
@@ -1108,17 +1108,17 @@ pub(super) fn codex_feed(
             let n = url_encode(name);
             let mut v = serde_json::json!({
                 "version": f.version,
-                "state_html": codex_state_html(c, &n, id, &f),
+                "state_html": bridged_state_html(c, &n, id, &f),
                 "state": f.state,
                 "title": f.title,
                 "model": f.model,
                 "effort": f.effort,
             });
             if query.get("view").is_some_and(|v| v == "new") {
-                v["items"] = codex_items_json(&n, &f.agent, &f.items);
+                v["items"] = bridged_items_json(&n, &f.agent, &f.items);
                 v["more"] = f.more.into();
             } else {
-                v["html"] = codex_items_html(&n, &f.agent, &f.items).into();
+                v["html"] = bridged_items_html(&n, &f.agent, &f.items).into();
             }
             Reply::Json(200, v.to_string())
         }
@@ -1126,7 +1126,7 @@ pub(super) fn codex_feed(
     }
 }
 
-pub(super) fn codex_post(
+pub(super) fn bridged_post(
     c: &Ctx,
     name: &str,
     agent: &str,
@@ -1173,7 +1173,7 @@ pub(super) fn codex_post(
                     agent: Some(agent.into()),
                     id: id.into(),
                     text: f(form, "text").into(),
-                    with: codex_with(form),
+                    with: bridged_with(form),
                 },
             );
             let said = if r == Ok(true) {
@@ -1353,7 +1353,7 @@ pub(super) fn unlock(c: &Ctx, form: &HashMap<String, String>, to: &str) -> Reply
 /// its option, for the page's script to offer only those. Without a list
 /// from Codex: the model's name. `live`: the chat page, where a change
 /// takes effect with the next message.
-pub(super) fn codex_model_picker(
+pub(super) fn bridged_model_picker(
     models: &[crate::bridge::Model],
     model: &str,
     effort: &str,
@@ -1448,7 +1448,7 @@ pub(super) fn codex_model_picker(
 }
 
 /// The files (one path a line), model and effort sent with a message.
-pub(super) fn codex_with(form: &HashMap<String, String>) -> crate::bridge::With {
+pub(super) fn bridged_with(form: &HashMap<String, String>) -> crate::bridge::With {
     crate::bridge::With {
         files: f(form, "files")
             .lines()
@@ -1462,7 +1462,7 @@ pub(super) fn codex_with(form: &HashMap<String, String>) -> crate::bridge::With 
 }
 
 /// Starts a Codex chat and opens it.
-pub(super) fn codex_new(c: &Ctx, name: &str, form: &HashMap<String, String>) -> Reply {
+pub(super) fn bridged_new(c: &Ctx, name: &str, form: &HashMap<String, String>) -> Reply {
     let n = url_encode(name);
     // Forms from before a space could have several say none: Codex's.
     let agent = match f(form, "agent") {
@@ -1475,7 +1475,7 @@ pub(super) fn codex_new(c: &Ctx, name: &str, form: &HashMap<String, String>) -> 
             name: name.into(),
             agent: Some(agent.into()),
             text: f(form, "text").into(),
-            with: codex_with(form),
+            with: bridged_with(form),
             title: f(form, "title").trim().into(),
         },
     ) {

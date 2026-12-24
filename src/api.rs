@@ -180,7 +180,7 @@ pub enum Op {
         filename: String,
         data: String,
     },
-    /// A Codex space's chats (see codex.rs).
+    /// A Codex space's chats (see bridge.rs).
     CodexChats {
         name: String,
         /// Which of the space\'s agents (see bridge::At).

@@ -5,7 +5,7 @@
 //! and stdout) and keeps the one connection to it: what Codex says comes
 //! in on one thread and updates what the bridge knows (each chat's turn in
 //! progress, what Codex waits on an answer for); the hub's requests come in
-//! on a Unix socket, one a connection (see codex.rs). When Codex ends, the
+//! on a Unix socket, one a connection (see bridge.rs). When Codex ends, the
 //! bridge ends too, and `thorn _run` starts both again.
 //!
 //! Codex runs without its own sandbox and asks before what it is unsure of

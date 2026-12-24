@@ -100,7 +100,7 @@ pub fn tmux_socket(key: &str) -> PathBuf {
     space_runtime(key).join("tmux.sock")
 }
 
-/// Where a Codex space's bridge listens (see codex.rs).
+/// Where a Codex space's bridge listens (see bridge.rs).
 pub fn codex_socket(key: &str) -> PathBuf {
     space_runtime(key).join("codex.sock")
 }
