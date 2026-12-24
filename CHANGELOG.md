@@ -20,6 +20,8 @@ imported into a newer one.
 - A notice when a chat's agent asks something and waits for your answer
   (Claude, Codex, Antigravity and the others); over HTTPS, tapping it
   opens the chat.
+- What you typed into a chat and did not send comes back after a reload
+  or a login that ran out (kept by the browser tab, gone when it closes).
 - The web UI can be put on a phone's home screen: it has a manifest and
   icons, and opens there in a window of its own.
 - A page for a space, a machine or an address that is not there leads to

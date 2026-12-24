@@ -15,6 +15,26 @@ function t(s, args) {
   });
 }
 
+// What is typed into a chat and not sent yet stays with the tab: a page
+// that is loaded again, or a login that ran out, brings it back. Kept by
+// the tab alone (sessionStorage), so it goes when the tab is closed.
+// Returns what to call when the script itself changes the text.
+function btDraft(text) {
+  var key = "draft:" + window.location.pathname;
+  try {
+    var kept = window.sessionStorage.getItem(key);
+    if (kept && !text.value) text.value = kept;
+  } catch (e) { /* not kept */ }
+  var keep = function () {
+    try {
+      if (text.value) window.sessionStorage.setItem(key, text.value);
+      else window.sessionStorage.removeItem(key);
+    } catch (e) { /* not kept */ }
+  };
+  text.addEventListener("input", keep);
+  return keep;
+}
+
 // The login page, which comes back to this one.
 function btLogin() {
   var l = window.location;
@@ -939,6 +959,8 @@ document.querySelectorAll("time[data-local]").forEach(function (t) {
     text.style.height = "auto";
     text.style.height = Math.min(text.scrollHeight, window.innerHeight * 0.4) + "px";
   };
+  var keep = btDraft(text);
+  if (text.value) grow();
   text.addEventListener("input", grow);
 
   // Files added to the next message, in order: { name, path (once saved),
@@ -958,6 +980,7 @@ document.querySelectorAll("time[data-local]").forEach(function (t) {
     post("send", { text: msg })
       .then(function () {
         text.value = "";
+        keep();
         files = [];
         drawFiles();
         grow();
@@ -984,6 +1007,7 @@ document.querySelectorAll("time[data-local]").forEach(function (t) {
     var before = text.value.slice(0, at);
     if (before && !/\s$/.test(before)) s = " " + s;
     text.value = before + s + text.value.slice(at);
+    keep();
     text.focus();
     grow();
   };
@@ -1133,7 +1157,7 @@ document.querySelectorAll("time[data-local]").forEach(function (t) {
     var b = e.target.closest("button");
     if (!b) return;
     var c = b.getAttribute("data-cmd") + " ";
-    if (/^\/[^\s]*$/.test(text.value) || !text.value) text.value = c;
+    if (/^\/[^\s]*$/.test(text.value) || !text.value) { text.value = c; keep(); }
     else insert(c);
     slash.hidden = true;
     text.focus();
@@ -1368,6 +1392,8 @@ function btModelPicker(root) {
     text.style.height = "auto";
     text.style.height = Math.min(text.scrollHeight, window.innerHeight * 0.4) + "px";
   };
+  var keep = btDraft(text);
+  if (text.value) grow();
   text.addEventListener("input", grow);
 
   var post = function (url, fields) {
@@ -1489,6 +1515,7 @@ function btModelPicker(root) {
     post(form.action, fields)
       .then(function () {
         text.value = "";
+        keep();
         files = [];
         if (attached) drawFiles();
         picker.sent();
