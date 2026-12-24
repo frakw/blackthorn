@@ -244,10 +244,29 @@ pub fn create_user(name: &str, home: &Path) -> Result<UserIds> {
 }
 
 pub fn delete_user(name: &str) -> Result<()> {
-    if lookup_user(name).is_some() {
-        run("userdel", &[name])?;
+    if lookup_user(name).is_none() {
+        return Ok(());
     }
-    Ok(())
+    // userdel refuses while anything runs as the user, and a unit just
+    // stopped may leave something for a moment: end it, and try again.
+    for _ in 0..5 {
+        let _ = Command::new("pkill")
+            .args(["-KILL", "-u", name])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        let gone = Command::new("userdel")
+            .arg(name)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success());
+        if gone || lookup_user(name).is_none() {
+            return Ok(());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(300));
+    }
+    run("userdel", &[name])
 }
 
 pub fn chown(path: &Path, uid: u32, gid: u32) -> Result<()> {

@@ -1440,6 +1440,14 @@ pub fn space_rm(name: &str, purge: bool, purge_data: bool) -> Result<Option<Path
         let _ = sys::systemctl(&["stop", &paths::agent_unit(&r.key)]);
         login_cancel(&r.key);
     }
+    // Its Unix users and their homes go while it is still listed: if that
+    // fails (something of theirs still runs, a full disk), deleting it
+    // again goes on from where this stopped. Listed no more, what was
+    // left could not be named.
+    let dest = Path::new(paths::ARCHIVE_DIR).join(format!("{name}-{}", s.key));
+    for r in &s.agents {
+        retire_run(r, if purge { None } else { Some(dest.as_path()) })?;
+    }
     ctx.state.spaces.remove(name);
     crate::logins::forget(&mut ctx.state, &s.key, purge_data, None);
     let hosts: Vec<String> = ctx
@@ -1459,13 +1467,7 @@ pub fn space_rm(name: &str, purge: bool, purge_data: bool) -> Result<Option<Path
     }
     // Its secrets' values; the machines lose theirs with its logins.
     crate::secrets::forget(&s.key);
-
-    let dest = Path::new(paths::ARCHIVE_DIR).join(format!("{name}-{}", s.key));
-    let mut kept = false;
-    for r in &s.agents {
-        kept |= retire_run(r, if purge { None } else { Some(dest.as_path()) })?;
-    }
-    Ok(kept.then_some(dest))
+    Ok((!purge && dest.exists()).then_some(dest))
 }
 
 /// An agent's Unix user goes; its home is deleted (`archive` None) or
@@ -1551,6 +1553,9 @@ pub fn agent_rm(name: &str, agent: &str, purge: bool) -> Result<Option<PathBuf>>
     let _ = sys::systemctl(&["disable", "--now", &paths::space_unit(&r.key)]);
     let _ = sys::systemctl(&["stop", &paths::agent_unit(&r.key)]);
     login_cancel(&r.key);
+    // Its user and home go while it is still listed, as in `space_rm`.
+    let dest = Path::new(paths::ARCHIVE_DIR).join(format!("{name}-{}", s.key));
+    let kept = retire_run(&r, if purge { None } else { Some(dest.as_path()) })?;
     ctx.state
         .spaces
         .get_mut(name)
@@ -1558,9 +1563,7 @@ pub fn agent_rm(name: &str, agent: &str, purge: bool) -> Result<Option<PathBuf>>
         .agents
         .retain(|x| x.key != r.key);
     ctx.commit()?;
-    drop(ctx);
-    let dest = Path::new(paths::ARCHIVE_DIR).join(format!("{name}-{}", s.key));
-    Ok(retire_run(&r, if purge { None } else { Some(dest.as_path()) })?.then_some(dest))
+    Ok(kept.then_some(dest))
 }
 
 /// The default Remote Control name of a space on a machine.
