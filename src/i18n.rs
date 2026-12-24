@@ -387,6 +387,15 @@ mod tests {
     /// Every file with marked messages.
     const MARKED: &[(&str, bool)] = &[
         (include_str!("web.rs"), true),
+        (include_str!("web/bridged.rs"), true),
+        (include_str!("web/chats.rs"), true),
+        (include_str!("web/claude_chat.rs"), true),
+        (include_str!("web/hosts.rs"), true),
+        (include_str!("web/login.rs"), true),
+        (include_str!("web/overview.rs"), true),
+        (include_str!("web/settings.rs"), true),
+        (include_str!("web/space.rs"), true),
+        (include_str!("web/space_post.rs"), true),
         (include_str!("map.rs"), true),
         (include_str!("ops.rs"), true),
         (include_str!("assets/app.js"), false),

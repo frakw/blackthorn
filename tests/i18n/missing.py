@@ -17,6 +17,10 @@ import tomllib
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 MARKED = [("src/web.rs", True), ("src/map.rs", True), ("src/ops.rs", True), ("src/assets/app.js", False),
           ("web/chat.jsx", False)]
+# The parts web.rs and ops.rs are split into (src/web/*.rs, src/ops/*.rs).
+for _d in ("src/web", "src/ops"):
+    if os.path.isdir(os.path.join(ROOT, _d)):
+        MARKED += [(f"{_d}/{_f}", True) for _f in sorted(os.listdir(os.path.join(ROOT, _d))) if _f.endswith(".rs")]
 
 
 def literal(src, at, rust):

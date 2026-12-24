@@ -316,13 +316,25 @@ mod tests {
         // Old pages and links say "codex" for a space's only bridged agent.
         let allowed = ["None if !strict && a == crate::config::CODEX && bridged.len() == 1"];
         let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = Vec::new();
+        let mut dirs = vec![src.clone()];
+        while let Some(d) = dirs.pop() {
+            for e in std::fs::read_dir(&d).unwrap().flatten() {
+                match e.path() {
+                    p if p.is_dir() => dirs.push(p),
+                    p if p.extension().is_some_and(|x| x == "rs") => files.push(p),
+                    _ => {}
+                }
+            }
+        }
+        assert!(files.len() > 40, "{files:?}");
         let mut found = Vec::new();
-        for e in std::fs::read_dir(&src).unwrap().flatten() {
-            let name = e.file_name().to_string_lossy().to_string();
-            if !name.ends_with(".rs") || name == "agents.rs" {
+        for file in files {
+            let name = file.strip_prefix(&src).unwrap().display().to_string();
+            if name == "agents.rs" {
                 continue;
             }
-            let text = std::fs::read_to_string(e.path()).unwrap();
+            let text = std::fs::read_to_string(&file).unwrap();
             for (n, line) in text.lines().enumerate() {
                 if allowed.iter().any(|a| line.contains(a)) {
                     continue;
