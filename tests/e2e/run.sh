@@ -1082,14 +1082,14 @@ thorn codex archive t1-codex "$cid" >/dev/null
 thorn codex chats t1-codex | grep -q "$cid" && fail "an archived chat is still listed" || ok "an archived chat leaves the list"
 thorn codex chats t1-codex --archived | grep -q "$cid" && ok "and is listed among the archived" || fail "codex chats --archived: $(thorn codex chats t1-codex --archived 2>&1)"
 web_get /space/t1-codex | grep -q 'name="archived"' && ok "the space's page offers to show archived chats" || fail "archived box"
-web_get /space/t1-codex | grep -q "codex/$cid/unarchive" && fail "archived chats show unasked" || ok "which stay out of sight until asked for"
-web_get '/space/t1-codex?archived=1' | grep -q "codex/$cid/unarchive" && ok "and lists them, each with a way back" || fail "archived list on the page"
+web_get /space/t1-codex | grep -q "codex/chat/$cid/unarchive" && fail "archived chats show unasked" || ok "which stay out of sight until asked for"
+web_get '/space/t1-codex?archived=1' | grep -q "codex/chat/$cid/unarchive" && ok "and lists them, each with a way back" || fail "archived list on the page"
 thorn codex unarchive t1-codex "${cid:0:8}" | grep -q "^brought back chat" && ok "thorn codex unarchive brings a chat back" || fail "codex unarchive"
 thorn codex chats t1-codex | grep -q "$cid" && ok "into the list" || fail "an unarchived chat is not listed"
 thorn codex archive t1-codex "$cid" >/dev/null
 out=$(thorn codex new t1-codex "say bye" --name "to delete" 2>&1)
 dc=$(echo "$out" | sed -n 's/^started chat //p')
-web_get "/space/t1-codex/codex/chat/$dc" | grep -q "codex/$dc/delete" && ok "a Codex chat's page offers Delete" || fail "codex delete button"
+web_get "/space/t1-codex/codex/chat/$dc" | grep -q "codex/chat/$dc/delete" && ok "a Codex chat's page offers Delete" || fail "codex delete button"
 thorn codex rm t1-codex "$dc" | grep -q "^deleted chat ${dc:0:8}" && ok "thorn codex rm deletes a chat" || fail "codex rm: $(thorn codex rm t1-codex "$dc" 2>&1)"
 thorn codex chats t1-codex | grep -q "$dc" && fail "a deleted chat is still listed" || ok "and it leaves the list"
 thorn log t1-codex | grep -q "deleted Codex chat ${dc:0:8}" && ok "deleting is in the space's log" || fail "codex rm log"
