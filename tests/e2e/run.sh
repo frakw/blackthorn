@@ -265,6 +265,11 @@ say "settings, from the web and the command line"
 web_get /settings | grep -q 'name="inbound.admin_from"' && ok "the settings page lists admin_from" || fail "settings page"
 web_get / | grep -q "v$(thorn --version | cut -d' ' -f2)<" && ok "the web UI shows its version" || fail "version in the web UI"
 admin curl -s "http://$HUB:7180/static/logo.svg" | grep -q "<svg" && ok "the logo is served" || fail "logo"
+# The hub's own files are asked for under an address that changes with them, and kept.
+src=$(web_get / | grep -o '/static/app\.js?v=[0-9a-f]*' | head -1)
+[ -n "$src" ] && admin curl -s -o /dev/null -D - "http://$HUB:7180$src" | grep -qi "^cache-control: .*immutable" && ok "a browser may keep the script" || fail "script cache: $src $(admin curl -s -o /dev/null -D - "http://$HUB:7180$src" | head -12)"
+admin curl -s -o /dev/null -D - "http://$HUB:7180/static/app.js" | grep -qi "^cache-control: no-store" && ok "but not under its bare address" || fail "bare script cache"
+web_get / | grep -q '/static/app\.css?v=[0-9a-f]' && ok "and the style sheet" || fail "css address"
 code=$(fresh_code $WEB_SECRET)
 r=$(web_post /settings --data-urlencode "csrf=$C" --data-urlencode "inbound.admin_from=192.0.2.77" --data-urlencode "code=$code")
 case "$r" in *"lock%20you%20out"*) ok "a setting that would lock you out is refused";; *) fail "lock-out guard: $r";; esac

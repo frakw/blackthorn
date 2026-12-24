@@ -225,6 +225,11 @@ fn handle(req: http::Request) -> http::Response {
         Reply::Picture(..) => "private, max-age=3600",
         // Large; its address changes with it (chat_script).
         _ if path == "/static/chat.js" => "private, max-age=604800",
+        // Asked for under an address that changes when the file does
+        // (`stamp`): kept for as long as the browser likes.
+        _ if path.starts_with("/static/") && query.contains_key("v") => {
+            "private, max-age=31536000, immutable"
+        }
         _ => "no-store",
     };
     let mut headers: Vec<(String, String)> = [
@@ -964,12 +969,13 @@ fn page_with(c: &Ctx, title: &str, body: &str, flash: &Flash, head: &str) -> Str
             crate::i18n::js_messages()
         )
     };
+    let (css, js, logo) = stamps();
     format!(
         "<!doctype html><html lang=\"{lang}\"><head><meta charset=\"utf-8\">\
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
-         <title>{} · blackthorn</title><link rel=\"stylesheet\" href=\"/static/app.css\">\
-         <link rel=\"icon\" href=\"/static/logo.svg\" type=\"image/svg+xml\">{head}{messages}\
-         <script src=\"/static/app.js\" defer></script></head><body{}>\
+         <title>{} · blackthorn</title><link rel=\"stylesheet\" href=\"/static/app.css?v={css}\">\
+         <link rel=\"icon\" href=\"/static/logo.svg?v={logo}\" type=\"image/svg+xml\">{head}{messages}\
+         <script src=\"/static/app.js?v={js}\" defer></script></head><body{}>\
          <header class=\"top\"><div class=\"bar\"><a class=\"brand\" href=\"/\">{LOGO}blackthorn</a>\
          <span class=\"version\" title=\"{}\">v{VERSION}</span></div>{nav}</header>\
          <main>{fl}{body}</main></body></html>",
@@ -7955,6 +7961,21 @@ fn codex_page(
         feed.title.clone()
     };
     Reply::Html(200, page(c, &title, &body, flash))
+}
+
+/// What the address of a file of the hub's own ends in: it changes when
+/// the file does, so a browser may keep the file and never ask again.
+fn stamp(body: &str) -> String {
+    let h = body.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+    });
+    format!("{:08x}", h as u32)
+}
+
+/// The stamps of the style sheet, the script and the logo.
+fn stamps() -> &'static (String, String, String) {
+    static S: std::sync::OnceLock<(String, String, String)> = std::sync::OnceLock::new();
+    S.get_or_init(|| (stamp(CSS), stamp(JS), stamp(LOGO_FILE)))
 }
 
 /// The new view's script, under an address that changes when it does.
