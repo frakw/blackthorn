@@ -133,7 +133,7 @@ it, and sign it in.
 Run the same line again to upgrade, or press **Update** on the web UI's
 Settings page when it says a new release is out (`sudo thorn update` does the
 same); your configuration stays as it is. Claude Code is updated from
-Settings too (`sudo thorn claude install`). Other options: `--claude` (install
+Settings too (`sudo thorn agent install claude`). Other options: `--claude` (install
 Claude Code at once), `--version v0.3.0`, `--no-web`, `--tailscale` /
 `--no-tailscale`, `--login-server URL` (your Headscale), and `--binary ./thorn` to
 install a binary you built yourself (`cargo build --release`; the hub needs
@@ -145,7 +145,7 @@ From the web UI, or the same from the command line:
 
 ```sh
 # 0. Install Claude Code on the hub (or press Install on Settings).
-sudo thorn claude install
+sudo thorn agent install claude
 
 # 1. Register a machine by IP. Confirm its host-key fingerprints when asked.
 sudo thorn host add fig root@100.80.0.3
@@ -311,13 +311,11 @@ restores the old settings at any time.
 | `thorn new HOST [--agent A[,B]] [--name N] [--access user\|read-only] [--root 8h\|forever\|no] [--single] [--local] [--arg A]...` | Create a space on a machine, with one agent or several (`--agent claude,codex`) |
 | `thorn agent ls SPACE` / `agent add SPACE AGENT` / `agent rm SPACE AGENT [--purge]` | A space's agents: list, add one, take one away (its sign-in and chats are archived unless `--purge`) |
 | `thorn login SPACE [--agent A] [--api-key]` | Sign a space's Claude, Codex or Antigravity in, then start it (Codex: a device code; Antigravity: a Google page and its code; either: an API key on standard input) |
-| `thorn codex status` / `install` | OpenAI's Codex on the hub: its version; install or update it |
-| `thorn codex chats\|show\|new\|send\|stop\|answer\|rename\|archive\|unarchive\|rm\|models SPACE ...` | A Codex space's chats: list (`--archived`: the archived ones), read, start, write (with `--file`, `--model`, `--effort`), stop, answer what Codex asks, archive a chat and bring it back, delete a chat; the models it offers |
+| `thorn agent status [AGENT]` / `agent install AGENT` | The agents' programs on the hub (`claude`, `codex`, `antigravity`): each one's version; install or update one with its maker's installer |
+| `thorn codex models SPACE` / `thorn antigravity models SPACE` | The models and efforts the space's agent offers |
 | `thorn codex remote SPACE [on\|off]` / `pair` / `devices` / `unpair SPACE DEVICE` | The Codex app's Remote Control of a space: on or off, a pairing code, the devices paired |
-| `thorn antigravity status` / `install` | Google's Antigravity CLI on the hub: its version; install or update it |
 | `thorn antigravity allow SPACE [ask\|ssh\|all]` | Which of its permission requests the hub allows by itself |
 | `thorn antigravity remote SPACE [on\|off] [--name NAME]` | Remote Control for the Antigravity app, and its name there |
-| `thorn antigravity chats\|show\|new\|send\|models\|stop\|resume\|unqueue\|answer\|rename\|archive\|unarchive\|rm SPACE ...` | An Antigravity (or other ACP agent's) space's chats, as for Codex (`thorn agy` for short) |
 | `thorn start\|stop\|restart SPACE... \| --all [--agent A]` | Control spaces (each of their agents, or one) |
 | `thorn connect SPACE HOST [--access read-only\|user]` / `thorn disconnect SPACE HOST` | Let a space work on one more machine (read-only by default); take one from it |
 | `thorn access SPACE user\|read-only [--host H]` | A space's usual login on one of its machines; applies at once |
@@ -328,10 +326,11 @@ restores the old settings at any time.
 | `thorn screen SPACE [--agent A]` / `thorn send SPACE [--agent A] TEXT` | Read or type into the terminal without attaching |
 | `thorn rename OLD NEW [--rc-name N]` | Rename; same chats |
 | `thorn share SPACE ACCOUNT view\|use\|manage\|none` / `thorn owner SPACE ACCOUNT` | Share a space; give it away |
-| `thorn chat ls SPACE` / `chat new SPACE [--name N]` / `chat send SPACE ID TEXT` / `chat stop SPACE ID` / `chat rm SPACE ID` | A space's Claude chats |
-| `thorn chat new SPACE [--name N]` / `chat open SPACE ID` | Start a new chat, or go back to one |
-| `thorn chat export SPACE ID [-f md\|html\|json\|openai] [-o FILE]` | Export a chat to one file (`thorn codex export` / `thorn antigravity export` for theirs) |
-| `thorn chat move SPACE ID TO` / `thorn codex move SPACE CHAT TO` / `thorn chat import SPACE FILE` | Move a chat to another space (whole, or carried over into a new chat); import one from a Claude Code, Codex or exported file |
+| `thorn chat ls\|show\|new\|send\|stop\|rm SPACE ... [--agent A]` | A space's chats, whichever agent's (`--agent`: which, where a space has several; default Claude, else its only agent with chats on the hub): list (`--archived`), read, start (`--name`, `--message`), write (Codex, Antigravity, ACP agents: with `--file`, `--model`, `--effort`), stop, delete |
+| `thorn chat answer\|resume\|unqueue\|rename\|archive\|unarchive SPACE ID ...` | For the chats of Codex, Antigravity and ACP agents: answer what the agent asks, send on or take back queued messages, name a chat, archive it and bring it back (Claude's: on the chat's page) |
+| `thorn chat open SPACE ID` | Go back to an earlier Claude chat |
+| `thorn chat export SPACE ID [-f md\|html\|json\|openai] [-o FILE]` | Export a chat to one file |
+| `thorn chat move SPACE ID TO` / `thorn chat import SPACE FILE` | Move a chat to another space (whole, or carried over into a new chat); import one from a Claude Code, Codex or exported file |
 | `thorn claude remote SPACE [on\|off]` | Claude's Remote Control (the Claude app, claude.ai/code): how it stands; on, or off: one local conversation, only from the hub (`thorn remote SPACE on\|off` does the same) |
 | `thorn rm SPACE [--purge] [--purge-data]` | Delete; files are archived unless `--purge`; its folder on the machine stays unless `--purge-data` |
 | `thorn host add NAME USER@IP [--port P]` | Register a machine and create its key |
@@ -368,7 +367,7 @@ sudo thorn new fig --arg=--permission-mode --arg=acceptEdits
 ```
 
 **Codex** (OpenAI's coding agent) runs in a space too: install it once
-(`sudo thorn codex install`, or Settings → Codex; OpenAI's installer, into
+(`sudo thorn agent install codex`, or Settings → Codex; OpenAI's installer, into
 `/opt/codex`, where spaces can run it but not change it), then
 
 ```sh
@@ -405,14 +404,14 @@ from your next message. A message sent while Codex works goes into what it
 is doing. The same from the command line:
 
 ```sh
-sudo thorn codex chats fig-codex
-sudo thorn codex new fig-codex "Why is nginx restarting?"
-sudo thorn codex show fig-codex 0199a2         # the start of a chat's id
-sudo thorn codex send fig-codex 0199a2 "Check the logs from last night too"
-sudo thorn codex send fig-codex 0199a2 "What is this?" --file shot.png
+sudo thorn chat ls fig-codex
+sudo thorn chat new fig-codex --message "Why is nginx restarting?"
+sudo thorn chat show fig-codex 0199a2          # the start of a chat's id
+sudo thorn chat send fig-codex 0199a2 "Check the logs from last night too"
+sudo thorn chat send fig-codex 0199a2 "What is this?" --file shot.png
 sudo thorn codex models fig-codex              # its models and efforts
-sudo thorn codex send fig-codex 0199a2 "Think harder" --model gpt-5.5 --effort high
-sudo thorn codex answer fig-codex 0199a2 1 accept
+sudo thorn chat send fig-codex 0199a2 "Think harder" --model gpt-5.5 --effort high
+sudo thorn chat answer fig-codex 0199a2 1 accept
 ```
 
 Behind the page, the space runs `codex app-server` (Codex's own interface
@@ -444,7 +443,7 @@ sudo thorn codex devices fig-codex
 
 **Antigravity** (Google's coding agent, the Antigravity CLI `agy`) runs in
 a space the same way, its chats on the web page: install it once (`sudo
-thorn antigravity install`, or Settings → Antigravity: Google's build,
+thorn agent install antigravity`, or Settings → Antigravity: Google's build,
 checked against the SHA-512 Google lists, into `/opt/antigravity`, where
 spaces can run it but not change it), then
 
@@ -452,8 +451,8 @@ spaces can run it but not change it), then
 sudo thorn new fig --agent antigravity        # creates "fig-antigravity"
 sudo thorn login fig-antigravity              # a Google page, then paste its code
 sudo thorn login fig-antigravity --api-key    # or a Gemini API key on standard input
-sudo thorn antigravity new fig-antigravity "Check the disk space on fig"
-sudo thorn antigravity chats fig-antigravity  # `thorn agy` works too
+sudo thorn chat new fig-antigravity --message "Check the disk space on fig"
+sudo thorn chat ls fig-antigravity
 ```
 
 A Google account signs in through `agy acp --login`, which the hub runs for
@@ -464,7 +463,7 @@ Gemini API key from Google AI Studio goes to the space's
 `~/.local/share/blackthorn-acp/env` (600), for Antigravity's environment.
 Antigravity reads its instructions from `AGENTS.md`, asks before what it is
 unsure of (the chat shows what and waits for your answer, as for Codex),
-and `thorn antigravity` has the same chat commands as `thorn codex`.
+and `thorn chat` works on its chats as on Codex's.
 Its chats are at `/space/SPACE/antigravity/ID` (older links that say
 `codex` lead there).
 
@@ -476,9 +475,9 @@ is left as the model has it.
 A message sent while it works is **queued**, up to 20 a chat, and goes when
 the message before is done. The page lists what waits; **Remove** takes one
 back. When you stop the work, when it fails, or when the space restarts,
-the queue waits for **Send now** (`thorn antigravity resume SPACE CHAT`;
-`unqueue SPACE CHAT NUMBER` takes one back), and a new message goes before
-it.
+the queue waits for **Send now** (`thorn chat resume SPACE CHAT`;
+`thorn chat unqueue SPACE CHAT NUMBER` takes one back), and a new message
+goes before it.
 
 Every command it runs here is a new `ssh ...`, so it asks often. The
 space's *Permission requests* card (or `sudo thorn antigravity allow SPACE
@@ -852,8 +851,7 @@ file, with the hub's secrets masked:
   fine-tuning data.
 
 From the hub: `sudo thorn chat export SPACE ID [-f md|html|json|openai]
-[-o FILE]` for Claude, `sudo thorn codex export` (or `thorn antigravity
-export`) for the others. A Claude chat longer than 64 MB, or a bridged
+[-o FILE]`, for any agent's chat. A Claude chat longer than 64 MB, or a bridged
 chat older than its 500 latest turns, loses its start (the file says so).
 
 **Move** (on a chat's page, for who may manage both spaces) takes a chat
@@ -863,7 +861,7 @@ its transcript goes there and leaves this space, and it goes on as it was
 to a space of another agent) it is *carried over*: the chat, as Markdown,
 is saved in the other space's `.uploads/`, and a new chat starts there that
 reads it and says where it left off; the old chat stays. `sudo thorn chat
-move SPACE ID TO`, `sudo thorn codex move SPACE CHAT TO`.
+move SPACE ID TO`.
 
 **Import a chat** (a card on the space's page, or `sudo thorn chat import
 SPACE FILE`) brings one in from a file:
@@ -954,7 +952,7 @@ address, set it again with `thorn config set`.
 | `inbound.ssh_port` | `22` | The hub's SSH port |
 | `inbound.deny_from` | `[]` | More addresses to drop (managed machines are always dropped) |
 | `web.listen` | `[]` | Where the web UI listens; empty: off |
-| `antigravity_bin` | `/usr/local/bin/agy` | Antigravity CLI binary Antigravity spaces run (`thorn antigravity install` links it) |
+| `antigravity_bin` | `/usr/local/bin/agy` | Antigravity CLI binary Antigravity spaces run (`thorn agent install antigravity` links it) |
 | `agents.<name>` | | Other agents: `bin`, `args`, `instructions`, `acp` (speaks ACP: chats on the web page) |
 
 ## With Tailscale or Headscale

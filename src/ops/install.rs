@@ -1,12 +1,40 @@
 //! The agents' programs on the hub: which version is there, and installing or updating each.
 
 use super::*;
+use crate::agents::Installer;
 
 pub const CODEX_UNIT: &str = "blackthorn-codex-install.service";
 pub(super) const CODEX_INSTALLER: &str = "https://chatgpt.com/codex/install.sh";
 /// Where OpenAI's installer puts Codex for the hub: root-owned, so spaces
 /// run it but cannot change it.
 pub(super) const CODEX_DIR: &str = "/opt/codex";
+
+/// The unit an agent's program is installed by.
+pub fn program_unit(which: Installer) -> &'static str {
+    match which {
+        Installer::Claude => CLAUDE_UNIT,
+        Installer::Codex => CODEX_UNIT,
+        Installer::Antigravity => ANTIGRAVITY_UNIT,
+    }
+}
+
+/// How an agent's program stands on the hub.
+pub fn program_view(which: Installer) -> Result<ProgramView> {
+    match which {
+        Installer::Claude => claude_view(),
+        Installer::Codex => codex_view(),
+        Installer::Antigravity => antigravity_view(),
+    }
+}
+
+/// Installs or updates an agent's program, in the background.
+pub fn program_install(which: Installer) -> Result<()> {
+    match which {
+        Installer::Claude => claude_install(),
+        Installer::Codex => codex_install(),
+        Installer::Antigravity => antigravity_install(),
+    }
+}
 
 /// One of the agents' programs on the hub (Claude Code, Codex, Antigravity),
 /// for the Settings page.

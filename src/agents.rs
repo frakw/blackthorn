@@ -81,6 +81,15 @@ pub enum Remote {
     Antigravity,
 }
 
+/// The hub's own way to put an agent's program in place and keep it up
+/// to date (Settings, `thorn agent install`): each maker's installer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Installer {
+    Claude,
+    Codex,
+    Antigravity,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct AgentSpec {
     /// "claude", "codex", "antigravity", or its name under `[agents]`.
@@ -103,6 +112,8 @@ pub struct AgentSpec {
     /// The variable an API key is given to it in (by the ACP bridge).
     pub key_env: Option<String>,
     pub remote: Option<Remote>,
+    /// None: put in place by hand, where config.toml says.
+    pub install: Option<Installer>,
     /// A folder under its home, and a file in it, for instructions that
     /// hold wherever a chat starts (chats begun in its maker's app need
     /// not start in the work folder).
@@ -125,10 +136,12 @@ pub fn built_in(id: &str) -> Option<AgentSpec> {
         credentials: None,
         key_env: None,
         remote: None,
+        install: None,
         global_rules: None,
     };
     Some(match id {
         CLAUDE => AgentSpec {
+            install: Some(Installer::Claude),
             instructions: "CLAUDE.md".into(),
             sign_in: SignIn::ClaudeLink,
             credentials: Some(".claude/.credentials.json".into()),
@@ -141,12 +154,14 @@ pub fn built_in(id: &str) -> Option<AgentSpec> {
             )
         },
         CODEX => AgentSpec {
+            install: Some(Installer::Codex),
             sign_in: SignIn::DeviceCode,
             credentials: Some(".codex/auth.json".into()),
             remote: Some(Remote::Codex),
             ..own("Codex", "Codex", Drive::CodexAppServer, CODEX_BIN)
         },
         ANTIGRAVITY => AgentSpec {
+            install: Some(Installer::Antigravity),
             args: vec!["acp".into()],
             sign_in: SignIn::GoogleLink,
             // A mark the hub's sign-in leaves once `agy acp --login`
@@ -214,6 +229,7 @@ impl Config {
             credentials: None,
             key_env: None,
             remote: None,
+            install: None,
             global_rules: None,
         })
     }

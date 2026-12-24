@@ -91,7 +91,7 @@ pub fn init(opts: InitOpts) -> Result<()> {
     crate::ca::ensure_hub_ca()?;
 
     // Claude Code is installed only when asked: here with --claude-from,
-    // or later under Settings (sudo thorn claude install).
+    // or later under Settings (sudo thorn agent install claude).
     if let Some(src) = opts.claude_from {
         let src = src
             .canonicalize()
@@ -106,7 +106,7 @@ pub fn init(opts: InitOpts) -> Result<()> {
     if !cfg.claude_bin.is_file() {
         println!(
             "Claude Code is not installed: install it under Settings in the web UI, or with \
-             sudo thorn claude install"
+             sudo thorn agent install claude"
         );
     }
 

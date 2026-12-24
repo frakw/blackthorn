@@ -118,7 +118,7 @@ thorn web disable >/dev/null
 install_from /opt/release >/dev/null || fail "upgrade install"
 [ "$(hub systemctl is-active blackthorn-web.service)" != active ] && ok "running it again upgrades without turning the web UI back on" || fail "upgrade kept web off"
 hub test -e /usr/local/bin/claude && fail "the installer installed Claude Code unasked" || ok "Claude Code is not installed unless asked"
-thorn claude status | grep -q "not installed (sudo thorn claude install)" && ok "thorn claude status says how to install it" || fail "claude status: $(thorn claude status 2>&1)"
+thorn agent status claude | grep -q "not installed (sudo thorn agent install claude)" && ok "thorn agent status says how to install it" || fail "claude status: $(thorn claude status 2>&1)"
 hub /usr/local/bin/thorn init --claude-from /root/fake-claude >/dev/null
 thorn claude status | grep -q "^installed: " && ok "thorn init --claude-from installs a given one" || fail "claude status after init: $(thorn claude status 2>&1)"
 
@@ -957,14 +957,16 @@ docker exec "$P-t1" test -e /srv/t1-dev && fail "/srv/t1-dev stayed" || ok "and 
 say "codex spaces"
 hub mv /usr/local/bin/claude /usr/local/bin/claude.off
 out=$(thorn new t1 --name t1-noclaude 2>&1) && fail "a Claude space before Claude Code is installed: $out" || ok "no Claude space before Claude Code is installed"
-echo "$out" | grep -q "thorn claude install" && ok "and it says how to install it" || fail "claude hint: $out"
+echo "$out" | grep -q "thorn agent install claude" && ok "and it says how to install it" || fail "claude hint: $out"
 hub mv /usr/local/bin/claude.off /usr/local/bin/claude
 web_get /settings | grep -q 'action="/claude/install"' && ok "Settings offers to update Claude Code" || fail "claude card"
 out=$(thorn new t1 --agent codex 2>&1) && fail "a Codex space before Codex is installed: $out" || ok "no Codex space before Codex is installed"
-echo "$out" | grep -q "thorn codex install" && ok "and it says how to install it" || fail "codex hint: $out"
+echo "$out" | grep -q "thorn agent install codex" && ok "and it says how to install it" || fail "codex hint: $out"
 docker cp "$HERE/fake-codex" "$P-hub:/usr/local/bin/codex"
 hub chmod 755 /usr/local/bin/codex
-thorn codex status | grep -q "installed: codex-cli 0.0.0" && ok "thorn codex status shows its version" || fail "codex status: $(thorn codex status)"
+thorn agent status | grep -q "^Codex: installed: codex-cli 0.0.0" && ok "thorn agent status lists every program" || fail "agent status: $(thorn agent status 2>&1)"
+thorn agent status aider 2>&1 | grep -q "put in place by hand" && ok "and says which it does not install" || fail "agent status aider: $(thorn agent status aider 2>&1)"
+thorn codex status | grep -q "installed: codex-cli 0.0.0" && ok "thorn codex status (the old spelling) shows its version" || fail "codex status: $(thorn codex status)"
 web_get /settings | grep -q 'action="/codex/install"' && ok "Settings offers to update Codex" || fail "codex card"
 thorn new t1 --agent codex --root no | grep -q "created space t1-codex" && ok "thorn new t1 --agent codex creates t1-codex" || fail "codex space"
 kc=$(key_of t1-codex)
@@ -988,6 +990,14 @@ hub grep -q "thread/start approvalPolicy=on-request sandbox=danger-full-access" 
 for _ in $(seq 10); do thorn codex show t1-codex "$cid" | grep -q "You said" && break; sleep 1; done
 thorn codex show t1-codex "${cid%%-*}" | grep -q "You said: \*\*hello codex\*\*" && ok "and shows Codex's answer (by the start of its id too)" || fail "codex show: $(thorn codex show t1-codex "$cid" 2>&1)"
 thorn codex show t1-codex "$cid" | grep -q "sent by hub:" && ok "with who sent the message" || fail "codex sender: $(thorn codex show t1-codex "$cid" 2>&1)"
+# The same under `thorn chat`, whichever agent's.
+[ -n "$(thorn chat ls t1-codex)" ] && [ "$(thorn chat ls t1-codex)" = "$(thorn codex chats t1-codex)" ] && ok "thorn chat ls lists a Codex space's chats" || fail "chat ls for codex: $(thorn chat ls t1-codex 2>&1)"
+thorn chat show t1-codex "${cid%%-*}" --agent codex | grep -q "You said: \*\*hello codex\*\*" && ok "thorn chat show prints one, with --agent too" || fail "chat show for codex: $(thorn chat show t1-codex "$cid" --agent codex 2>&1)"
+thorn chat ls t1-codex --agent claude 2>&1 | grep -q "runs no claude; it runs codex" && ok "an agent the space does not run is said so" || fail "chat --agent claude: $(thorn chat ls t1-codex --agent claude 2>&1)"
+thorn chat new t1-codex 2>&1 | grep -q "starts with a message" && ok "a chat of a bridged agent needs its first message" || fail "chat new without a message: $(thorn chat new t1-codex 2>&1)"
+thorn chat open t1-codex "$cid" 2>&1 | grep -q "open is for Claude's chats" && ok "what only Claude's chats have says so" || fail "chat open for codex: $(thorn chat open t1-codex "$cid" 2>&1)"
+thorn chat rename t1-claude 00000000 x 2>&1 | grep -q "not renamed from the command line" && ok "and what Claude's chats do not have here" || fail "chat rename for claude: $(thorn chat rename t1-claude 00000000 x 2>&1)"
+thorn chat --help | grep -q "answer" && ! thorn codex --help | grep -q "^  chats " && ok "thorn chat lists every verb; thorn codex keeps the old ones out of sight" || fail "help: $(thorn codex --help)"
 md=$(thorn codex export t1-codex "${cid%%-*}" 2>&1)
 echo "$md" | grep -q "^## Codex" && echo "$md" | grep -q "You said: \*\*hello codex\*\*" && ok "thorn codex export writes the chat as Markdown" || fail "codex export: $md"
 admin curl -s -b /tmp/jar "http://$HUB:7180/space/t1-codex/codex/$cid/export?format=openai" | grep -q '"role": "assistant"' && ok "and the web as chat messages" || fail "codex web export: $(admin curl -s -b /tmp/jar "http://$HUB:7180/space/t1-codex/codex/$cid/export?format=openai" | head -c 500)"
@@ -1118,11 +1128,11 @@ thorn codex remote t1-codex | grep -q "Remote Control off" && ok "and Codex runs
 
 say "antigravity (ACP) spaces"
 out=$(thorn new t1 --agent antigravity 2>&1) && fail "an Antigravity space before Antigravity is installed: $out" || ok "no Antigravity space before Antigravity is installed"
-echo "$out" | grep -q "thorn antigravity install" && ok "and it says how to install it" || fail "antigravity hint: $out"
+echo "$out" | grep -q "thorn agent install antigravity" && ok "and it says how to install it" || fail "antigravity hint: $out"
 web_get /settings | grep -q 'action="/antigravity/install"' && ok "Settings offers to install Antigravity" || fail "antigravity card"
 docker cp "$HERE/fake-acp" "$P-hub:/usr/local/bin/agy"
 hub chmod 755 /usr/local/bin/agy
-thorn antigravity status | grep -q "installed: 0.0.0-fake" && ok "thorn antigravity status shows its version" || fail "antigravity status: $(thorn antigravity status 2>&1)"
+thorn agent status antigravity | grep -q "installed: 0.0.0-fake" && ok "thorn agent status antigravity shows its version" || fail "antigravity status: $(thorn antigravity status 2>&1)"
 thorn new t1 --agent codex,antigravity --root no --name t1-two >/dev/null && ok "Codex and Antigravity share a space" || fail "codex and antigravity in one space"
 page=$(web_get /space/t1-two)
 echo "$page" | grep -q 'id="codex-chats"' && echo "$page" | grep -q 'id="antigravity-chats"' && ok "each with its chats" || fail "chats of two agents"

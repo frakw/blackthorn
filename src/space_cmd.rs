@@ -70,6 +70,32 @@ pub fn new(o: NewSpace) -> Result<()> {
     Ok(())
 }
 
+/// Whose chats `thorn chat` is about: `agent` if named, else the space's
+/// Claude, else its only agent behind a bridge. None: Claude's, which the
+/// hub reads off its transcripts and terminal; Some: that bridged agent's.
+pub fn chat_agent(space: &str, agent: Option<&str>) -> Result<Option<String>> {
+    let (cfg, state) = ctx::read_only()?;
+    let s = state.space(space)?;
+    let claude = |a: &str| cfg.drive(a) == crate::agents::Drive::ClaudeTmux;
+    match agent {
+        Some(a) if !s.has(a) => bail!(
+            "space {space} runs no {a}; it runs {}",
+            s.agents
+                .iter()
+                .map(|r| r.agent.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        Some(a) if claude(a) => Ok(None),
+        Some(a) if cfg.bridged(a) => Ok(Some(a.to_string())),
+        Some(a) => bail!(
+            "{a} has no chats on the hub: it works in its terminal (sudo thorn attach {space} --agent {a})"
+        ),
+        None if s.agents.iter().any(|r| claude(&r.agent)) => Ok(None),
+        None => Ok(Some(crate::bridge::only(space)?)),
+    }
+}
+
 /// How one of a space's agents is signed in (the hub signs in its own
 /// agents alone).
 fn sign_in(r: &crate::state::Run) -> SignIn {
@@ -751,7 +777,7 @@ fn codex_chat(at: At, chat: &str) -> Result<String> {
     }
 }
 
-/// thorn chat move / thorn codex move
+/// thorn chat move
 pub fn chat_move(at: At, chat: &str, bridged: bool, to: &str) -> Result<()> {
     sys::require_root()?;
     let id = if bridged {
@@ -795,7 +821,7 @@ fn print_moved(m: &crate::migrate::Moved) {
     }
 }
 
-/// thorn chat export / thorn codex export
+/// thorn chat export
 pub fn chat_export(
     at: At,
     chat: &str,
@@ -842,7 +868,7 @@ pub fn codex_chats(at: At, archived: bool) -> Result<()> {
         println!("no archived chats in {}", at.space);
     } else if chats.is_empty() {
         println!(
-            "no chats in {0} yet: thorn {1} new {0} MESSAGE",
+            "no chats in {0} yet: thorn chat new {0} --agent {1} --message TEXT",
             at.space,
             at.agent.unwrap_or(crate::config::CODEX)
         );
@@ -926,7 +952,7 @@ pub fn codex_show(at: At, chat: &str, turns: u32) -> Result<()> {
             p!("  {}: {} [{}]", q.id, q.question, opts.join(" / "));
         }
         p!(
-            "answer: sudo thorn {} answer {} {} {} accept|session|decline|cancel",
+            "answer: sudo thorn chat answer {1} {2} {3} accept|session|decline|cancel --agent {0}",
             f.agent,
             at.space,
             crate::bridge::short_id(&id),

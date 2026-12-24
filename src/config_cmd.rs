@@ -274,87 +274,64 @@ pub fn tailscale_status() -> Result<()> {
     Ok(())
 }
 
-pub fn claude_status() -> Result<()> {
-    let v = ops::claude_view()?;
-    match &v.version {
-        Some(ver) => println!("installed: {ver}"),
-        None => println!("not installed (sudo thorn claude install)"),
+/// The agents whose programs the hub installs, as (what the table says
+/// of each, its installer): the one named, or all.
+fn programs(
+    name: Option<&str>,
+) -> Result<Vec<(crate::agents::AgentSpec, crate::agents::Installer)>> {
+    let all = crate::agents::BUILT_IN
+        .iter()
+        .filter_map(|id| crate::agents::built_in(id))
+        .filter_map(|a| Some((a.clone(), a.install?)));
+    let Some(name) = name else {
+        return Ok(all.collect());
+    };
+    let found: Vec<_> = all.filter(|(a, _)| a.id == name).collect();
+    if found.is_empty() {
+        anyhow::bail!(
+            "blackthorn installs {}; {name} is put in place by hand, where bin under [agents.{name}] \
+             in {} says",
+            crate::agents::BUILT_IN.join(", "),
+            crate::paths::CONFIG_FILE
+        );
     }
-    if v.running {
-        println!(
-            "an install is running: journalctl -u {} -f",
-            ops::CLAUDE_UNIT
-        );
-    } else if v.failed {
-        println!(
-            "the last install failed: journalctl -u {}",
-            ops::CLAUDE_UNIT
-        );
+    Ok(found)
+}
+
+/// `thorn agent status [NAME]`: each program's version, and whether an
+/// install is running.
+pub fn agent_status(name: Option<&str>) -> Result<()> {
+    for (a, which) in programs(name)? {
+        let v = ops::program_view(which)?;
+        let unit = ops::program_unit(which);
+        let head = if name.is_some() {
+            String::new()
+        } else {
+            format!("{}: ", a.product)
+        };
+        match &v.version {
+            Some(ver) => println!("{head}installed: {ver}"),
+            None => println!("{head}not installed (sudo thorn agent install {})", a.id),
+        }
+        if v.running {
+            println!("{head}an install is running: journalctl -u {unit} -f");
+        } else if v.failed {
+            println!("{head}the last install failed: journalctl -u {unit}");
+        }
     }
     Ok(())
 }
 
-pub fn claude_install() -> Result<()> {
-    ops::claude_install()?;
-    println!(
-        "installing Claude Code; follow it with: journalctl -u {} -f",
-        ops::CLAUDE_UNIT
-    );
-    Ok(())
-}
-
-pub fn antigravity_status() -> Result<()> {
-    let v = ops::antigravity_view()?;
-    match &v.version {
-        Some(ver) => println!("installed: {ver}"),
-        None => println!("not installed (sudo thorn antigravity install)"),
-    }
-    if v.running {
+/// `thorn agent install NAME`: installs or updates it, in the background.
+pub fn agent_install(name: &str) -> Result<()> {
+    for (a, which) in programs(Some(name))? {
+        ops::program_install(which)?;
         println!(
-            "an install is running: journalctl -u {} -f",
-            ops::ANTIGRAVITY_UNIT
-        );
-    } else if v.failed {
-        println!(
-            "the last install failed: journalctl -u {}",
-            ops::ANTIGRAVITY_UNIT
+            "installing {}; follow it with: journalctl -u {} -f",
+            a.product,
+            ops::program_unit(which)
         );
     }
-    Ok(())
-}
-
-pub fn antigravity_install() -> Result<()> {
-    ops::antigravity_install()?;
-    println!(
-        "installing Antigravity; follow it with: journalctl -u {} -f",
-        ops::ANTIGRAVITY_UNIT
-    );
-    Ok(())
-}
-
-pub fn codex_status() -> Result<()> {
-    let v = ops::codex_view()?;
-    match &v.version {
-        Some(ver) => println!("installed: {ver}"),
-        None => println!("not installed (sudo thorn codex install)"),
-    }
-    if v.running {
-        println!(
-            "an install is running: journalctl -u {} -f",
-            ops::CODEX_UNIT
-        );
-    } else if v.failed {
-        println!("the last install failed: journalctl -u {}", ops::CODEX_UNIT);
-    }
-    Ok(())
-}
-
-pub fn codex_install() -> Result<()> {
-    ops::codex_install()?;
-    println!(
-        "installing Codex; follow it with: journalctl -u {} -f",
-        ops::CODEX_UNIT
-    );
     Ok(())
 }
 

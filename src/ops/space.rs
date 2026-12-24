@@ -453,7 +453,7 @@ pub(super) fn check_agent(cfg: &Config, agent: &str) -> Result<()> {
     if let Some(a) = cfg.spec(agent).filter(|a| a.built_in && !a.bin.is_file()) {
         bail!(
             "{} is not installed on the hub yet: install it under Settings, or with \
-             sudo thorn {} install",
+             sudo thorn agent install {}",
             a.product,
             a.id
         );

@@ -4,7 +4,7 @@
 //! as the space user, starts the agent with its standard input and output
 //! as the connection (JSON-RPC, a message a line), and answers the hub on
 //! the same socket, with the same requests, as the Codex bridge: so the
-//! hub's chat pages, Approvals and `thorn codex`-style commands work alike.
+//! hub's chat pages, Approvals and `thorn chat` work alike.
 //!
 //! The bridge is the agent's only client, so it keeps the chats itself, in
 //! the space's home (STORE): an index, and each chat's items a line each.

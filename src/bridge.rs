@@ -756,6 +756,11 @@ pub fn prefer(space: &str, want: &str) -> Result<String> {
     Ok(find(At::new(space, None), true)?.run.agent)
 }
 
+/// A space's only agent behind a bridge.
+pub fn only(space: &str) -> Result<String> {
+    Ok(find(At::new(space, None), true)?.run.agent)
+}
+
 pub(crate) const QUICK: Duration = Duration::from_secs(20);
 const SLOW: Duration = Duration::from_secs(90);
 

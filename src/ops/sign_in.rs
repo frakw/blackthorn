@@ -110,7 +110,7 @@ pub(super) fn login_session(s: &Run, bin: &Path, args: &[&str]) -> Result<PathBu
 pub(super) fn antigravity_login_start(cfg: &Config, s: &Run) -> Result<LoginStarted> {
     if !cfg.antigravity_bin.is_file() {
         bail!(
-            "Antigravity is not installed on the hub (Settings, or sudo thorn antigravity install)"
+            "Antigravity is not installed on the hub (Settings, or sudo thorn agent install antigravity)"
         );
     }
     let (dir, file) = render::ANTIGRAVITY_SETTINGS;
@@ -167,7 +167,7 @@ pub(super) fn antigravity_login_start(cfg: &Config, s: &Run) -> Result<LoginStar
 /// finishes by itself once the code is entered there.
 pub(super) fn codex_login_start(cfg: &Config, s: &Run) -> Result<LoginStarted> {
     if !cfg.codex_bin.is_file() {
-        bail!("Codex is not installed on the hub (Settings, or sudo thorn codex install)");
+        bail!("Codex is not installed on the hub (Settings, or sudo thorn agent install codex)");
     }
     let sock = login_session(s, &cfg.codex_bin, &["login", "--device-auth"])?;
     for _ in 0..60 {
@@ -252,7 +252,7 @@ pub fn login_api_key(name: &str, agent: Option<&str>, api_key: &str) -> Result<(
         bail!("that does not look like an OpenAI API key");
     }
     if !cfg.codex_bin.is_file() {
-        bail!("Codex is not installed on the hub (Settings, or sudo thorn codex install)");
+        bail!("Codex is not installed on the hub (Settings, or sudo thorn agent install codex)");
     }
     login_cancel(&s.key);
     let user = paths::unix_user(&s.key);

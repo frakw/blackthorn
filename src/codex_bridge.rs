@@ -288,7 +288,7 @@ pub fn run(key: &str) -> Result<()> {
         std::fs::set_permissions(&sock, std::fs::Permissions::from_mode(0o600))?;
     }
     log(&format!(
-        "Codex is ready: start and continue its chats on the hub's web page, or with thorn codex (in {})",
+        "Codex is ready: start and continue its chats on the hub's web page, or with thorn chat (in {})",
         bridge.workdir
     ));
     for conn in listener.incoming() {

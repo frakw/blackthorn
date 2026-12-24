@@ -10,7 +10,7 @@
 # terminal, when it is missing), and runs `thorn init`, which turns the web UI
 # on and (at a terminal) asks which devices may administer the hub and for
 # your first web account. Claude Code and Codex are installed afterwards,
-# from the web UI's Settings (or `sudo thorn claude install`). Running it
+# from the web UI's Settings (or `sudo thorn agent install claude`). Running it
 # again upgrades `thorn` and leaves your configuration alone.
 #
 # Options, given as  ... | sh -s -- OPTIONS

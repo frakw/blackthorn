@@ -72,7 +72,7 @@ enum Cmd {
     /// Set up this machine: directories, systemd units, firewall.
     Init {
         /// Copy this Claude Code binary to where spaces run it from
-        /// (e.g. ~/.local/bin/claude). `thorn claude install` downloads
+        /// (e.g. ~/.local/bin/claude). `thorn agent install claude` downloads
         /// and installs it instead.
         #[arg(long, value_name = "PATH")]
         claude_from: Option<PathBuf>,
@@ -295,10 +295,16 @@ enum Cmd {
         #[arg(long)]
         hub: bool,
     },
-    /// A space's Claude chats: list, start (named, with a first message),
-    /// continue, send to, stop, delete. Codex chats: thorn codex.
-    #[command(subcommand)]
-    Chat(ChatCmd),
+    /// A space's chats, whichever agent's: list, show, start, send to,
+    /// stop, answer, rename, archive, delete, export, move.
+    Chat {
+        /// Which of the space's agents (default: Claude where the space
+        /// runs it, else its only agent with chats on the hub).
+        #[arg(long, global = true)]
+        agent: Option<String>,
+        #[command(subcommand)]
+        cmd: ChatCmd,
+    },
     /// Let a space work on one more machine (default: read-only there).
     Connect {
         name: String,
@@ -513,24 +519,87 @@ enum AgentCmd {
         #[arg(long)]
         purge: bool,
     },
+    /// The agents' programs on the hub (claude, codex, antigravity), or
+    /// the one named: its version, and whether an install is running.
+    Status { agent: Option<String> },
+    /// Install or update an agent's program on the hub with its maker's
+    /// installer: claude (to /usr/local/bin/claude), codex (into
+    /// /opt/codex), antigravity (the newest build Google lists, checked
+    /// against its SHA-512, into /opt/antigravity). Spaces use the new
+    /// version once restarted; new Claude chats at once.
+    #[command(alias = "update")]
+    Install { agent: String },
 }
 
 #[derive(Subcommand)]
 enum ChatCmd {
-    /// List a space's chats, newest first.
-    Ls { space: String },
-    /// Delete a chat's transcript from the hub (one started from the hub is
-    /// stopped first).
+    /// List a space's chats, newest first. ID below may be the start of
+    /// a chat's id.
+    Ls {
+        space: String,
+        /// The archived chats instead (Codex, Antigravity, ACP agents).
+        #[arg(long)]
+        archived: bool,
+    },
+    /// Print a chat: its messages, commands and what the agent waits on.
+    Show {
+        space: String,
+        id: String,
+        /// How many of its latest turns (Codex, Antigravity, ACP agents;
+        /// Claude's is printed whole).
+        #[arg(long, default_value_t = 20)]
+        turns: u32,
+    },
+    /// Delete a chat for good (Claude's: its transcript on the hub, and
+    /// one started from the hub is stopped first; Codex's: in the Codex
+    /// app too).
     Rm { space: String, id: String },
-    /// Stop a chat started from the hub in a Remote Control space.
+    /// Stop what the agent is doing in a chat (Claude: a chat started
+    /// from the hub in a Remote Control space is closed).
     Stop { space: String, id: String },
-    /// Type a message into a chat the hub runs, and send it (as the chat
-    /// page does). Not while Claude asks a question.
+    /// Send a message to a chat (as the chat page does). Claude: one the
+    /// hub runs, and not while it asks a question. While another agent
+    /// works: more for what it is doing (Codex), or queued until that
+    /// ends (the others).
     Send {
         space: String,
         id: String,
         text: String,
+        #[command(flatten)]
+        with: CodexWith,
     },
+    /// Send on the messages queued in a chat, held after a stop or an
+    /// error (not Claude's).
+    Resume { space: String, id: String },
+    /// Take a queued message back (see `show` for its number; not
+    /// Claude's).
+    Unqueue {
+        space: String,
+        id: String,
+        message: u64,
+    },
+    /// Answer what the agent asks (see `show` for its number): accept,
+    /// session (and the same again in this chat), decline, or cancel (and
+    /// stop). Not Claude's: answer those on the chat's page.
+    Answer {
+        space: String,
+        id: String,
+        ask: u64,
+        decision: String,
+        /// For questions: ID=ANSWER, repeated.
+        #[arg(long = "answer")]
+        answers: Vec<String>,
+    },
+    /// Name a chat (not Claude's).
+    Rename {
+        space: String,
+        id: String,
+        name: String,
+    },
+    /// Archive a chat: kept, out of the list (not Claude's).
+    Archive { space: String, id: String },
+    /// Bring an archived chat back into the list (see ls --archived).
+    Unarchive { space: String, id: String },
     /// Start a new chat. A one-conversation space (single mode, Remote
     /// Control off) restarts into it; a Remote Control space runs it in a
     /// window of its own, shown in the Claude app.
@@ -540,10 +609,13 @@ enum ChatCmd {
         /// start and the name: `9cf982e0 NAME`.
         #[arg(long)]
         name: Option<String>,
-        /// Its first message, typed in once Claude is ready (a chat in a
-        /// window of its own, on a Remote Control space).
+        /// Its first message. Claude: typed in once it is ready (a chat
+        /// in a window of its own, on a Remote Control space). Any other
+        /// agent's chat starts with one.
         #[arg(long)]
         message: Option<String>,
+        #[command(flatten)]
+        with: CodexWith,
     },
     /// Go back to an earlier chat, the same way.
     Open { space: String, id: String },
@@ -587,9 +659,11 @@ struct ExportTo {
 #[derive(Subcommand)]
 enum ClaudeCmd {
     /// Its version, and whether an install is running.
+    #[command(hide = true)]
     Status,
     /// Install or update it with Anthropic's installer (to
     /// /usr/local/bin/claude). New Claude sessions use the new version.
+    #[command(hide = true)]
     Install,
     /// Remote Control: the space's Claude in the Claude app and on
     /// claude.ai/code, through Anthropic. Off, it is one local conversation,
@@ -604,9 +678,11 @@ enum ClaudeCmd {
 #[derive(Subcommand)]
 enum CodexCmd {
     /// Its version, and whether an install is running.
+    #[command(hide = true)]
     Status,
     /// Install or update it with OpenAI's installer (into /opt/codex).
     /// Codex spaces use the new version once restarted.
+    #[command(hide = true)]
     Install,
     #[command(flatten)]
     Chat(BridgeChatCmd),
@@ -632,10 +708,12 @@ enum CodexCmd {
 #[derive(Subcommand)]
 enum AntigravityCmd {
     /// Its version, and whether an install is running.
+    #[command(hide = true)]
     Status,
     /// Install or update it: the newest build Google lists, checked
     /// against its SHA-512, into /opt/antigravity. Antigravity spaces use
     /// the new version once restarted.
+    #[command(hide = true)]
     Install,
     /// Which of its permission requests the hub allows by itself: ask
     /// (none; each waits for an answer on the hub), ssh (commands that
@@ -673,6 +751,7 @@ enum AntigravityCmd {
 enum BridgeChatCmd {
     /// List a space's chats, latest first. CHAT below may be the start of
     /// a chat's id.
+    #[command(hide = true)]
     Chats {
         space: String,
         /// The archived chats instead.
@@ -680,6 +759,7 @@ enum BridgeChatCmd {
         archived: bool,
     },
     /// Print a chat: its messages, commands and what the agent waits on.
+    #[command(hide = true)]
     Show {
         space: String,
         chat: String,
@@ -688,6 +768,7 @@ enum BridgeChatCmd {
         turns: u32,
     },
     /// Start a chat with its first message.
+    #[command(hide = true)]
     New {
         space: String,
         text: String,
@@ -699,6 +780,7 @@ enum BridgeChatCmd {
     },
     /// Send a message to a chat. While the agent works: more for what it is
     /// doing (Codex), or queued until that ends (the others).
+    #[command(hide = true)]
     Send {
         space: String,
         chat: String,
@@ -707,11 +789,14 @@ enum BridgeChatCmd {
         with: CodexWith,
     },
     /// Stop what the agent is doing in a chat.
+    #[command(hide = true)]
     Stop { space: String, chat: String },
     /// Send on the messages queued in a chat, held after a stop or an
     /// error.
+    #[command(hide = true)]
     Resume { space: String, chat: String },
     /// Take a queued message back (see `show` for its number).
+    #[command(hide = true)]
     Unqueue {
         space: String,
         chat: String,
@@ -720,6 +805,7 @@ enum BridgeChatCmd {
     /// Answer what the agent asks (see `show` for its number): accept,
     /// session (and the same again in this chat), decline, or cancel (and
     /// stop).
+    #[command(hide = true)]
     Answer {
         space: String,
         chat: String,
@@ -730,19 +816,24 @@ enum BridgeChatCmd {
         answers: Vec<String>,
     },
     /// Name a chat.
+    #[command(hide = true)]
     Rename {
         space: String,
         chat: String,
         name: String,
     },
     /// Archive a chat: kept, out of the list.
+    #[command(hide = true)]
     Archive { space: String, chat: String },
     /// Bring an archived chat back into the list (see chats --archived).
+    #[command(hide = true)]
     Unarchive { space: String, chat: String },
     /// Delete a chat for good (Codex: in the Codex app too).
+    #[command(hide = true)]
     Rm { space: String, chat: String },
     /// Export a chat to one file (or print it): md (Markdown), html, json
     /// (all of it), openai (the messages, in OpenAI's chat format).
+    #[command(hide = true)]
     Export {
         space: String,
         chat: String,
@@ -751,6 +842,7 @@ enum BridgeChatCmd {
     },
     /// Carry a chat over to another space: a new chat there gets all of
     /// it as a file and goes on from it; this one stays.
+    #[command(hide = true)]
     Move {
         space: String,
         chat: String,
@@ -1088,6 +1180,107 @@ fn main() {
     }
 }
 
+impl ChatCmd {
+    fn space(&self) -> &str {
+        match self {
+            ChatCmd::Ls { space, .. }
+            | ChatCmd::Show { space, .. }
+            | ChatCmd::Rm { space, .. }
+            | ChatCmd::Stop { space, .. }
+            | ChatCmd::Send { space, .. }
+            | ChatCmd::Resume { space, .. }
+            | ChatCmd::Unqueue { space, .. }
+            | ChatCmd::Answer { space, .. }
+            | ChatCmd::Rename { space, .. }
+            | ChatCmd::Archive { space, .. }
+            | ChatCmd::Unarchive { space, .. }
+            | ChatCmd::New { space, .. }
+            | ChatCmd::Open { space, .. }
+            | ChatCmd::Export { space, .. }
+            | ChatCmd::Move { space, .. }
+            | ChatCmd::Import { space, .. } => space,
+        }
+    }
+
+    /// The same command for an agent behind a bridge.
+    fn bridged(self) -> Result<BridgeChatCmd> {
+        Ok(match self {
+            ChatCmd::Ls { space, archived } => BridgeChatCmd::Chats { space, archived },
+            ChatCmd::Show { space, id, turns } => BridgeChatCmd::Show {
+                space,
+                chat: id,
+                turns,
+            },
+            ChatCmd::Rm { space, id } => BridgeChatCmd::Rm { space, chat: id },
+            ChatCmd::Stop { space, id } => BridgeChatCmd::Stop { space, chat: id },
+            ChatCmd::Send {
+                space,
+                id,
+                text,
+                with,
+            } => BridgeChatCmd::Send {
+                space,
+                chat: id,
+                text,
+                with,
+            },
+            ChatCmd::Resume { space, id } => BridgeChatCmd::Resume { space, chat: id },
+            ChatCmd::Unqueue { space, id, message } => BridgeChatCmd::Unqueue {
+                space,
+                chat: id,
+                message,
+            },
+            ChatCmd::Answer {
+                space,
+                id,
+                ask,
+                decision,
+                answers,
+            } => BridgeChatCmd::Answer {
+                space,
+                chat: id,
+                ask,
+                decision,
+                answers,
+            },
+            ChatCmd::Rename { space, id, name } => BridgeChatCmd::Rename {
+                space,
+                chat: id,
+                name,
+            },
+            ChatCmd::Archive { space, id } => BridgeChatCmd::Archive { space, chat: id },
+            ChatCmd::Unarchive { space, id } => BridgeChatCmd::Unarchive { space, chat: id },
+            ChatCmd::New {
+                space,
+                name,
+                message,
+                with,
+            } => BridgeChatCmd::New {
+                space,
+                text: message.ok_or_else(|| {
+                    anyhow::anyhow!("a chat of this agent starts with a message: --message TEXT")
+                })?,
+                name,
+                with,
+            },
+            ChatCmd::Export { space, id, to } => BridgeChatCmd::Export {
+                space,
+                chat: id,
+                to,
+            },
+            ChatCmd::Move { space, id, to } => BridgeChatCmd::Move {
+                space,
+                chat: id,
+                to,
+            },
+            ChatCmd::Open { .. } => anyhow::bail!(
+                "open is for Claude's chats; another agent's chat goes on when you send to it"
+            ),
+            ChatCmd::Import { .. } => unreachable!("import is not about one agent"),
+        })
+    }
+}
+
 impl BridgeChatCmd {
     fn space(&self) -> &str {
         match self {
@@ -1172,6 +1365,70 @@ fn chat_cmd(c: BridgeChatCmd, agent: &str) -> Result<()> {
     }
 }
 
+/// The chat commands for Claude's chats, which the hub reads off its
+/// transcripts and types into its windows.
+fn claude_chat_cmd(c: ChatCmd) -> Result<()> {
+    use space_cmd as s;
+    let no_with = |with: &CodexWith| {
+        if with.files.is_empty() && with.model.is_none() && with.effort.is_none() {
+            Ok(())
+        } else {
+            anyhow::bail!(
+                "--file, --model and --effort are not for Claude's chats here: send /model or \
+                 /effort as a message, and files from the chat's page"
+            )
+        }
+    };
+    let elsewhere = |what: &str| -> Result<()> {
+        anyhow::bail!("Claude's chats are not {what} from the command line: use the chat's page")
+    };
+    match c {
+        ChatCmd::Ls { archived: true, .. } => elsewhere("listed archived"),
+        ChatCmd::Ls { space, .. } => s::chat_ls(&space),
+        ChatCmd::Show { space, id, .. } => {
+            s::chat_export(bridge::At::new(&space, None), &id, false, "md", None)
+        }
+        ChatCmd::Rm { space, id } => s::chat_rm(&space, &id),
+        ChatCmd::Stop { space, id } => s::chat_stop(&space, &id),
+        ChatCmd::Send {
+            space,
+            id,
+            text,
+            with,
+        } => {
+            no_with(&with)?;
+            s::chat_send(&space, &id, &text)
+        }
+        ChatCmd::New {
+            space,
+            name,
+            message,
+            with,
+        } => {
+            no_with(&with)?;
+            s::chat_new(&space, name.as_deref(), message.as_deref())
+        }
+        ChatCmd::Open { space, id } => s::chat_open(&space, Some(&id), None),
+        ChatCmd::Move { space, id, to } => {
+            s::chat_move(bridge::At::new(&space, None), &id, false, &to)
+        }
+        ChatCmd::Import { space, file } => s::chat_import(&space, &file),
+        ChatCmd::Export { space, id, to } => s::chat_export(
+            bridge::At::new(&space, None),
+            &id,
+            false,
+            &to.format,
+            to.output.as_deref(),
+        ),
+        ChatCmd::Resume { .. } | ChatCmd::Unqueue { .. } => {
+            anyhow::bail!("Claude's chats keep no queue on the hub")
+        }
+        ChatCmd::Answer { .. } => elsewhere("answered"),
+        ChatCmd::Rename { .. } => elsewhere("renamed"),
+        ChatCmd::Archive { .. } | ChatCmd::Unarchive { .. } => elsewhere("archived"),
+    }
+}
+
 fn run(cli: Cli) -> Result<()> {
     use space_cmd as s;
     match cli.cmd {
@@ -1215,6 +1472,8 @@ fn run(cli: Cli) -> Result<()> {
         Cmd::Agent(c) => match c {
             AgentCmd::Ls { space } => s::agent_ls(&space),
             AgentCmd::Add { space, agent } => s::agent_add(&space, &agent),
+            AgentCmd::Status { agent } => config_cmd::agent_status(agent.as_deref()),
+            AgentCmd::Install { agent } => config_cmd::agent_install(&agent),
             AgentCmd::Rm {
                 space,
                 agent,
@@ -1287,29 +1546,16 @@ fn run(cli: Cli) -> Result<()> {
         Cmd::Owner { name, account, hub } => {
             s::owner(&name, if hub { None } else { account.as_deref() })
         }
-        Cmd::Chat(c) => match c {
-            ChatCmd::Ls { space } => s::chat_ls(&space),
-            ChatCmd::Rm { space, id } => s::chat_rm(&space, &id),
-            ChatCmd::Stop { space, id } => s::chat_stop(&space, &id),
-            ChatCmd::Send { space, id, text } => s::chat_send(&space, &id, &text),
-            ChatCmd::New {
-                space,
-                name,
-                message,
-            } => s::chat_new(&space, name.as_deref(), message.as_deref()),
-            ChatCmd::Open { space, id } => s::chat_open(&space, Some(&id), None),
-            ChatCmd::Move { space, id, to } => {
-                s::chat_move(bridge::At::new(&space, None), &id, false, &to)
-            }
-            ChatCmd::Import { space, file } => s::chat_import(&space, &file),
-            ChatCmd::Export { space, id, to } => s::chat_export(
-                bridge::At::new(&space, None),
-                &id,
-                false,
-                &to.format,
-                to.output.as_deref(),
-            ),
+        // Any agent's: it starts a chat that reads the file.
+        Cmd::Chat {
+            cmd: ChatCmd::Import { space, file },
+            ..
+        } => s::chat_import(&space, &file),
+        Cmd::Chat { agent, cmd } => match (s::chat_agent(cmd.space(), agent.as_deref())?, cmd) {
+            (Some(agent), c) => chat_cmd(c.bridged()?, &agent),
+            (None, c) => claude_chat_cmd(c),
         },
+
         Cmd::Export {
             file,
             password,
@@ -1448,13 +1694,13 @@ fn run(cli: Cli) -> Result<()> {
             }
         },
         Cmd::Claude(c) => match c {
-            ClaudeCmd::Status => config_cmd::claude_status(),
-            ClaudeCmd::Install => config_cmd::claude_install(),
+            ClaudeCmd::Status => config_cmd::agent_status(Some(config::CLAUDE)),
+            ClaudeCmd::Install => config_cmd::agent_install(config::CLAUDE),
             ClaudeCmd::Remote { space, state } => s::claude_remote(&space, state.as_deref()),
         },
         Cmd::Codex(c) => match c {
-            CodexCmd::Status => config_cmd::codex_status(),
-            CodexCmd::Install => config_cmd::codex_install(),
+            CodexCmd::Status => config_cmd::agent_status(Some(config::CODEX)),
+            CodexCmd::Install => config_cmd::agent_install(config::CODEX),
             CodexCmd::Chat(c) => chat_cmd(c, config::CODEX),
             CodexCmd::Models { space } => {
                 let agent = bridge::prefer(&space, config::CODEX)?;
@@ -1466,8 +1712,8 @@ fn run(cli: Cli) -> Result<()> {
             CodexCmd::Unpair { space, device } => s::codex_unpair(&space, &device),
         },
         Cmd::Antigravity(c) => match c {
-            AntigravityCmd::Status => config_cmd::antigravity_status(),
-            AntigravityCmd::Install => config_cmd::antigravity_install(),
+            AntigravityCmd::Status => config_cmd::agent_status(Some(config::ANTIGRAVITY)),
+            AntigravityCmd::Install => config_cmd::agent_install(config::ANTIGRAVITY),
             AntigravityCmd::Allow { space, level } => s::auto_allow(&space, level.as_deref()),
             AntigravityCmd::Remote { space, state, name } => {
                 s::antigravity_remote(&space, state.as_deref(), name.as_deref())

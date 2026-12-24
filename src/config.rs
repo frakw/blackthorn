@@ -15,7 +15,7 @@ pub struct Config {
     pub claude_bin: PathBuf,
     /// Arguments added to every Claude Code start, before per-space ones.
     pub claude_args: Vec<String>,
-    /// The Codex binary Codex spaces run (`thorn codex install` puts it
+    /// The Codex binary Codex spaces run (`thorn agent install codex` puts it
     /// there). Spaces do not update it themselves.
     pub codex_bin: PathBuf,
     /// The Antigravity CLI Antigravity spaces run (`thorn antigravity
