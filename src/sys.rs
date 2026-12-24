@@ -281,6 +281,26 @@ fn replaced_thorn(exe: &str) -> bool {
     })
 }
 
+/// A line for the system's journal (`journalctl -t blackthorn-space`),
+/// beside wherever it is printed: what a space's `thorn _run` and its
+/// bridge say is otherwise in the space's terminal alone, which keeps a
+/// few screens of it. Only blackthorn's own lines go here, nothing an
+/// agent wrote.
+pub fn journal(key: &str, msg: &str) {
+    if let Ok(s) = std::os::unix::net::UnixDatagram::unbound() {
+        let line = format!(
+            "<30>blackthorn-space[{}]: {key}: {}",
+            std::process::id(),
+            msg.lines().next().unwrap_or("")
+        );
+        // A unit with a /dev of its own has the link too; the socket
+        // itself, should it not.
+        if s.send_to(line.as_bytes(), "/dev/log").is_err() {
+            let _ = s.send_to(line.as_bytes(), "/run/systemd/journal/dev-log");
+        }
+    }
+}
+
 /// For a service of several threads that share locks: a panic in one
 /// thread ends the whole process (after saying where), so that what runs
 /// it starts it again. Left running, every later use of a lock the thread

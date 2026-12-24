@@ -45,6 +45,7 @@ pub fn run(key: &str) -> Result<()> {
         }
 
         println!("blackthorn: starting space {}", launch.name);
+        crate::sys::journal(key, &format!("starting space {}", launch.name));
         let started = Instant::now();
         // The unit starts in the home; the work folder is named after the
         // Remote Control name (spaces from before v0.6: "work").
@@ -92,8 +93,14 @@ pub fn run(key: &str) -> Result<()> {
                 );
                 return Ok(());
             }
-            Ok(s) => eprintln!("blackthorn: {prog} exited with {s}"),
-            Err(e) => eprintln!("blackthorn: could not run {prog}: {e}"),
+            Ok(s) => {
+                eprintln!("blackthorn: {prog} exited with {s}");
+                crate::sys::journal(key, &format!("{prog} exited with {s}"));
+            }
+            Err(e) => {
+                eprintln!("blackthorn: could not run {prog}: {e}");
+                crate::sys::journal(key, &format!("could not run {prog}: {e}"));
+            }
         }
         if started.elapsed() > Duration::from_secs(600) {
             failures = 0;

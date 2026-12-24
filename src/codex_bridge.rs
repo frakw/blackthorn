@@ -178,13 +178,20 @@ fn pass_stderr(err: impl std::io::Read) {
     }
 }
 
+/// The space this bridge serves, for the journal's lines.
+static SPACE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
 fn log(msg: &str) {
     let now = humantime::format_rfc3339_seconds(std::time::SystemTime::now());
     println!("{now} {msg}");
+    if let Some(key) = SPACE.get() {
+        crate::sys::journal(key, msg);
+    }
 }
 
 pub fn run(key: &str) -> Result<()> {
     crate::sys::die_on_panic();
+    let _ = SPACE.set(key.to_string());
     let text = std::fs::read_to_string(paths::launch_file(key))?;
     let launch: Launch = toml::from_str(&text)?;
     let home = paths::space_home(key);

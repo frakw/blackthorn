@@ -1327,6 +1327,8 @@ thorn antigravity stop t1-antigravity "$gid8" >/dev/null
 sleep 17
 for _ in $(seq 30); do thorn antigravity chats t1-antigravity >/dev/null 2>&1 && break; sleep 1; done
 thorn antigravity chats t1-antigravity | grep "$gid8" | grep -q "working" && fail "a turn that ignores the stop goes on: $(thorn antigravity chats t1-antigravity)" || ok "a turn that ignores the stop is ended"
+j=$(hub journalctl -t blackthorn-space --no-pager 2>&1)
+echo "$j" | grep -q "starting space t1-antigravity" && echo "$j" | grep -q "_acp exited with\|thorn exited with" && ok "the journal keeps when a space started and how its agent ended" || fail "journal of spaces: $(echo "$j" | tail -8)"
 thorn antigravity show t1-antigravity "$gid8" 2>&1 | grep -q "\[note\] cut short" && ok "and says how it ended" || fail "stubborn: $(thorn antigravity show t1-antigravity "$gid8" 2>&1 | tail -6)"
 thorn antigravity send t1-antigravity "$gid8" "hello again" >/dev/null 2>&1
 for _ in $(seq 15); do thorn antigravity show t1-antigravity "$gid8" | grep -q 'You said: \*\*hello again' && break; sleep 1; done

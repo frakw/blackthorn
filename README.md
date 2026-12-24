@@ -1025,7 +1025,10 @@ since the key lines depend on it. To move to a tailnet later:
 | `/etc/systemd/system/blackthorn-*` | Units installed by `thorn init` |
 
 The web API logs every action (who, from where, what, result) to the
-journal: `journalctl -u blackthorn-api`.
+journal: `journalctl -u blackthorn-api`. When each space's agent started,
+how it ended, and what the Codex and ACP bridges report are there too:
+`journalctl -t blackthorn-space` (a space's terminal keeps only its last
+screens).
 
 ## Hardening the hub
 
