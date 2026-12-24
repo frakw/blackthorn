@@ -518,7 +518,14 @@ pub fn overview(with_version: bool) -> Result<Overview> {
         hub,
         spaces,
         hosts,
-        agents: cfg.agent_names(),
+        // Those a space can be given now: Claude (the form's own choice),
+        // the others blackthorn knows once their program is installed
+        // (Settings), and those of config.toml.
+        agents: cfg
+            .agent_names()
+            .into_iter()
+            .filter(|a| a == CLAUDE || cfg.spec(a).is_some_and(|s| !s.built_in || s.bin.is_file()))
+            .collect(),
     })
 }
 
