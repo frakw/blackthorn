@@ -395,11 +395,19 @@ pub fn grok_install() -> Result<()> {
     let script = format!(
         "set -eu; umask 022; t=$(mktemp -d); trap 'rm -rf \"$t\"' EXIT; \
          curl -fsSL --proto '=https' -o \"$t/install.sh\" {GROK_INSTALLER}; \
+         touch \"$t/began\"; \
          HOME=\"$t\" bash \"$t/install.sh\" </dev/null; \
-         src=$(find \"$t\" \\( -type f -o -type l \\) -name grok | head -1); test -n \"$src\"; \
+         src=$(find \"$t\" \\( -type f -o -type l \\) -name grok | head -1); \
+         if [ -z \"$src\" ]; then \
+           src=$(command -v grok || true); \
+           if [ -z \"$src\" ] || [ ! \"$src\" -nt \"$t/began\" ]; then \
+             echo 'the installer ended without a grok program this could find' >&2; exit 1; fi; fi; \
          src=$(readlink -f \"$src\"); test -x \"$src\"; \
          HOME=\"$t\" timeout 60 \"$src\" --version; \
-         install -o root -g root -m 755 \"$src\" '{bin}.new'; mv -Tf '{bin}.new' '{bin}'"
+         if [ \"$src\" != \"$(readlink -f '{bin}' 2>/dev/null || true)\" ]; then \
+           install -o root -g root -m 755 \"$src\" '{bin}.new'; mv -Tf '{bin}.new' '{bin}'; fi; \
+         HOME=\"$t\" timeout 60 '{bin}' --version >/dev/null || {{ \
+           echo 'grok does not run from {bin} by itself: it needs more than its one file' >&2; exit 1; }}"
     );
     run_installer(GROK_UNIT, "blackthorn: install Grok Build", &script)
 }
