@@ -1029,6 +1029,16 @@ for _ in $(seq 10); do web_get "/space/t1-codex/codex/chat/$cid2" | grep -q "Cod
 page=$(web_get "/space/t1-codex/codex/chat/$cid2")
 echo "$page" | grep -q "Codex asks to run" && echo "$page" | grep -q "ssh t1 uptime" && ok "what Codex asks to run shows" || fail "codex ask: $(echo "$page" | grep -o 'id="chat-state".\{0,1500\}')"
 echo "$page" | grep -q "Allow once" && ok "with buttons to answer" || fail "codex ask buttons"
+# A chat that waits for an answer is said to the ntfy topic, once.
+thorn notify set "http://$ADMIN:8099/bt-e2e-topic" >/dev/null
+thorn _tick >/dev/null 2>&1 || true
+got=""
+for _ in $(seq 20); do admin grep -q "t1-codex: a chat of Codex waits for your answer" /tmp/ntfy.req && { got=1; break; }; sleep 0.5; done
+[ -n "$got" ] && ok "a chat waiting for an answer is notified" || fail "chat notice: $(admin tail -c 1500 /tmp/ntfy.req)"
+thorn _tick >/dev/null 2>&1 || true
+sleep 1
+[ "$(admin grep -c "t1-codex: a chat of Codex waits for your answer" /tmp/ntfy.req)" = 1 ] && ok "and only once" || fail "chat notice repeated: $(admin grep -c "waits for your answer" /tmp/ntfy.req)"
+thorn notify off >/dev/null
 thorn codex chats t1-codex | grep -q "(waiting for you)" && ok "the list says it waits" || fail "codex waiting: $(thorn codex chats t1-codex)"
 ask=$(echo "$page" | grep -o 'name="ask" value="[0-9]*"' | head -1 | cut -d'"' -f4)
 r=$(web_post "/space/t1-codex/codex/chat/$cid2/answer" --data-urlencode "csrf=$C" --data-urlencode "ask=$ask" --data-urlencode "decision=accept")

@@ -228,7 +228,8 @@ The web UI is the everyday way to run blackthorn, on a laptop or a phone:
 - **Notifications** (on the Settings page): pushed to your phone through
   [ntfy](https://ntfy.sh) (ntfy.sh or your own server) when a managed
   machine tries to connect to the hub, a space fails or must sign in again,
-  a block or root time ends, the hub's disk is getting full (under 10%
+  a chat's agent asks something and waits for your answer (over HTTPS the
+  notice opens that chat), a block or root time ends, the hub's disk is getting full (under 10%
   free, and again under 3%), or a new release is out.
 - **Account**: rename it, change your password, or move to a new
   authenticator app; see where it is logged in (browser, system, address,

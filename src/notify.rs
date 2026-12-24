@@ -118,10 +118,15 @@ pub fn set(url: &str, token: Option<&str>) -> Result<()> {
 
 /// Sends one message now.
 pub fn send(n: &Notify, title: &str, body: &str, tags: &str) -> Result<()> {
+    send_linked(n, title, body, tags, "")
+}
+
+/// Sends one message now; tapping it opens `click` (when not empty).
+pub fn send_linked(n: &Notify, title: &str, body: &str, tags: &str, click: &str) -> Result<()> {
     if !n.on() {
         bail!("notifications are off");
     }
-    let cfg = curl_config(n, title, body, tags);
+    let cfg = curl_config(n, title, body, tags, click);
     let mut child = Command::new("curl")
         .args([
             "-sS",
@@ -164,7 +169,7 @@ fn one_line(s: &str) -> String {
 /// in `ps`). The body goes as data-raw: as data-binary, a body starting
 /// with @ (a command a space asks root for, say) names a file for curl,
 /// root here, to read and send.
-fn curl_config(n: &Notify, title: &str, body: &str, tags: &str) -> String {
+fn curl_config(n: &Notify, title: &str, body: &str, tags: &str, click: &str) -> String {
     let mut cfg = format!(
         "url = {}\nheader = {}\ndata-raw = {}\n",
         quote(&n.url),
@@ -173,6 +178,12 @@ fn curl_config(n: &Notify, title: &str, body: &str, tags: &str) -> String {
     );
     if !tags.is_empty() {
         cfg.push_str(&format!("header = {}\n", quote(&format!("Tags: {tags}"))));
+    }
+    if !click.is_empty() {
+        cfg.push_str(&format!(
+            "header = {}\n",
+            quote(&format!("Click: {}", one_line(click)))
+        ));
     }
     if !n.token.is_empty() {
         cfg.push_str(&format!(
@@ -229,6 +240,10 @@ struct Seen {
     /// The hub's own clock was said to be out of sync.
     #[serde(default)]
     hub_clock: bool,
+    /// Chats said to wait for an answer ("space/agent/id"): each is said
+    /// once, and again when it asks anew after an answer.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    chats: std::collections::BTreeSet<String>,
     /// Notices that could not be sent: tried again each minute, for a day.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     unsent: Vec<Unsent>,
@@ -414,6 +429,39 @@ pub fn tick(
         }
     }
     seen.spaces.retain(|n, _| state.spaces.contains_key(n));
+    // A chat whose agent asks something (may it run this, which of
+    // these) and waits: the thing a phone in a pocket should hear of.
+    let (waiting, unknown) = chats_waiting(cfg, state);
+    let new: Vec<&Waiting> = waiting
+        .iter()
+        .filter(|w| seen.chats.insert(w.key()))
+        .collect();
+    let body = "Its agent asks something and goes on once you answer: open the chat in the web UI.";
+    if new.len() > MANY_CHATS {
+        // Not one notice each (after a night, or the first time).
+        msgs.push((
+            format!("{} chats wait for your answer", new.len()),
+            "Their agents ask something and go on once you answer: see Chats in the web UI.".into(),
+            "raised_hand",
+        ));
+    } else {
+        for w in new {
+            let title = format!(
+                "{}: a chat of {} waits for your answer",
+                w.space,
+                crate::agents::title(&w.agent)
+            );
+            // With its link at once; if that fails, without it, in line
+            // with the rest (which is tried again for a day).
+            let click = chat_link(&cfg.web, w);
+            if send_linked(&n, &format!("{host}: {title}"), body, "raised_hand", &click).is_err() {
+                msgs.push((title, body.into(), "raised_hand"));
+            }
+        }
+    }
+    seen.chats.retain(|k| {
+        waiting.iter().any(|w| &w.key() == k) || unknown.iter().any(|u| k.starts_with(u.as_str()))
+    });
     let clocks = crate::clock::load();
     for name in state.hosts.keys() {
         let off = crate::clock::offset_in(&clocks, name, crate::state::now());
@@ -497,6 +545,100 @@ pub fn tick(
     if let Ok(text) = toml::to_string(&seen) {
         let _ = sys::write_file(Path::new(paths::NOTIFY_SEEN_FILE), &text, 0o600, None);
     }
+}
+
+/// More chats than this starting to wait in one minute are said in one
+/// notice.
+const MANY_CHATS: usize = 3;
+
+/// A chat whose agent waits for an answer.
+#[derive(Debug, Clone, PartialEq)]
+struct Waiting {
+    space: String,
+    agent: String,
+    id: String,
+}
+
+impl Waiting {
+    fn key(&self) -> String {
+        format!("{}/{}/{}", self.space, self.agent, self.id)
+    }
+}
+
+/// The chats that wait for an answer now, and the agents whose chats
+/// could not be asked for (as "space/agent/": what was said of theirs
+/// stays said).
+fn chats_waiting(cfg: &crate::config::Config, state: &State) -> (Vec<Waiting>, Vec<String>) {
+    let (mut waiting, mut unknown) = (Vec::new(), Vec::new());
+    for (name, _, r) in state.runs() {
+        if sys::unit_state(&paths::space_unit(&r.key)) != "active" {
+            continue;
+        }
+        let mut found = |id: String| {
+            waiting.push(Waiting {
+                space: name.to_string(),
+                agent: r.agent.clone(),
+                id,
+            })
+        };
+        if cfg.bridged(&r.agent) {
+            let list = crate::bridge::call(
+                &r.key,
+                serde_json::json!({"op": "list"}),
+                std::time::Duration::from_secs(5),
+            )
+            .ok()
+            .and_then(|v| serde_json::from_value::<Vec<crate::bridge::Chat>>(v).ok());
+            match list {
+                Some(chats) => chats
+                    .into_iter()
+                    .filter(|c| c.state == "waiting")
+                    .for_each(|c| found(c.id)),
+                None => unknown.push(format!("{name}/{}/", r.agent)),
+            }
+        } else if r.agent == crate::config::CLAUDE {
+            // Claude's chats started from the hub each have a window,
+            // named after the start of the chat's id.
+            let windows = ops::chat_windows(&r.key);
+            if windows.is_empty() {
+                continue;
+            }
+            let files = ops::chat_files(&r.key);
+            for w in windows {
+                if crate::chat::window_asks(r, &w) {
+                    let id = files
+                        .iter()
+                        .map(|(id, _)| id)
+                        .find(|id| id.starts_with(w.as_str()))
+                        .cloned()
+                        .unwrap_or(w);
+                    found(id);
+                }
+            }
+        }
+    }
+    (waiting, unknown)
+}
+
+/// Where the chat is in the web UI, for a notice to open: known when the
+/// web UI has a name (HTTPS); its bare addresses may be ones a phone
+/// cannot reach.
+fn chat_link(web: &crate::config::Web, w: &Waiting) -> String {
+    if !web.https() {
+        return String::new();
+    }
+    let enc = crate::webauth::url_encode;
+    crate::tls::origins(web)
+        .first()
+        .map(|o| {
+            format!(
+                "{o}/space/{}/{}/chat/{}",
+                enc(&w.space),
+                enc(&w.agent),
+                enc(&w.id)
+            )
+        })
+        .unwrap_or_default()
 }
 
 /// Addresses the firewall saw trying to open connections to the hub since
@@ -675,12 +817,50 @@ mod tests {
     }
 
     #[test]
+    fn a_notice_of_a_chat_opens_it() {
+        let w = Waiting {
+            space: "web".into(),
+            agent: "codex".into(),
+            id: "0199 a/b".into(),
+        };
+        assert_eq!(w.key(), "web/codex/0199 a/b");
+        let mut web = crate::config::Web::default();
+        // Without a name there is no address a phone is known to reach.
+        assert_eq!(chat_link(&web, &w), "");
+        web.name = "hub.example.com".into();
+        web.tls_tailscale = true;
+        web.listen = vec!["100.72.0.6:443".parse().unwrap()];
+        assert_eq!(
+            chat_link(&web, &w),
+            "https://hub.example.com/space/web/codex/chat/0199%20a%2Fb"
+        );
+        web.listen = vec!["100.72.0.6:7180".parse().unwrap()];
+        assert!(chat_link(&web, &w).starts_with("https://hub.example.com:7180/space/web/"));
+        let n = Notify {
+            url: "https://ntfy.sh/x".into(),
+            ..Default::default()
+        };
+        let c = curl_config(
+            &n,
+            "t",
+            "b",
+            "raised_hand",
+            "https://hub.example.com/space/web\nX-Evil: 1",
+        );
+        assert!(
+            c.contains("header = \"Click: https://hub.example.com/space/web X-Evil: 1\"\n"),
+            "{c}"
+        );
+        assert!(!curl_config(&n, "t", "b", "", "").contains("Click"));
+    }
+
+    #[test]
     fn a_body_never_names_a_file_for_curl() {
         let n = Notify {
             url: "https://ntfy.sh/x".into(),
             ..Default::default()
         };
-        let c = curl_config(&n, "t", "@/etc/shadow\n\nApprove it", "");
+        let c = curl_config(&n, "t", "@/etc/shadow\n\nApprove it", "", "");
         assert!(
             c.contains("data-raw = \"@/etc/shadow\\n\\nApprove it\""),
             "{c}"
