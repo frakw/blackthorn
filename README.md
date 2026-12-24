@@ -132,7 +132,11 @@ it, and sign it in.
 
 Run the same line again to upgrade, or press **Update** on the web UI's
 Settings page when it says a new release is out (`sudo thorn update` does the
-same); your configuration stays as it is. Claude Code is updated from
+same); your configuration stays as it is. An update keeps the version it
+replaces, checks at its end that the hub answers, and goes back by itself if
+it does not; `sudo thorn update --rollback` says what going back by hand
+means, and `--yes` does it. What each version changed is in
+[CHANGELOG.md](CHANGELOG.md). Claude Code is updated from
 Settings too (`sudo thorn agent install claude`). Other options: `--claude` (install
 Claude Code at once), `--version v0.3.0`, `--no-web`, `--tailscale` /
 `--no-tailscale`, `--login-server URL` (your Headscale), and `--binary ./thorn` to
@@ -348,6 +352,7 @@ restores the old settings at any time.
 | `thorn firewall show [--planned]` / `firewall apply` | Inspect or reload the rules |
 | `thorn apply` | Rewrite all generated files and reload everything |
 | `thorn update [--check]` | Install the latest release (settings, accounts and spaces stay) |
+| `thorn update --rollback [--yes]` | Go back to the version the last update replaced, with spaces, machines and settings as they were then |
 | `thorn export FILE [--password]` / `thorn import FILE [--replace]` | Save everything to one file (with a password if you like); bring it back with the same version or a later one |
 | `thorn tailscale status` / `install` / `up` / `web on\|off` | Tailscale on the hub |
 

@@ -1,0 +1,89 @@
+# Changelog
+
+What changed for someone who runs a hub, newest first. Versions before
+0.34 are in the tags' commits (`git log v0.32.0..v0.33.0`).
+
+Updating: the Settings page's **Update** button, or `sudo thorn update`.
+An update keeps the version it replaces, checks at its end that the hub
+answers and goes back by itself if it does not; `sudo thorn update
+--rollback` says what going back by hand means, and `--yes` does it. An
+export from an older version can be
+imported into a newer one.
+
+## Not released yet
+
+### 0.40
+
+- `thorn doctor` checks what the hub needs to work and says what to do
+  about each finding; `thorn doctor --report` adds what someone helping
+  you needs to see, with e-mail addresses and long keys cut short.
+
+### 0.39
+
+- **OpenCode** and **Grok Build** are agents blackthorn knows by itself:
+  Settings installs them, a space can be given them.
+- Any ACP agent can sign in from the hub: its own sign-in command runs in
+  a terminal the space's page shows (or at yours, with `thorn login`).
+  `[agents.NAME]` in `config.toml` takes `login` (the command) and
+  `key_env` (the variable an API key reaches it in).
+- A space whose agent answers that it must be signed in says "needs
+  login" instead of failing.
+- The forms offer only the agents whose program is installed.
+- The terminal view of a bridged agent shows no e-mail address.
+- `thorn init` names missing packages for apt, dnf or pacman.
+
+### 0.38
+
+- Every chat is at `/space/NAME/AGENT/chat/ID`; the old addresses lead
+  there.
+- `thorn chat …` works on every agent's chats (`--agent`), and `thorn
+  agent status|install` on every agent's program. The old spellings
+  (`thorn codex …`, `thorn antigravity …`) still work.
+
+### 0.37
+
+- Nothing to see: one table now says how each agent is driven, signed in
+  and reached, and the code is in files by what it is for.
+
+## 0.36.0 (2026-12-25)
+
+- Updates are safe to try: the replaced version is kept, the last step
+  checks that the hub answers, and a failed update goes back to the
+  version it started from. `thorn update --rollback`.
+- `[keep]` in `config.toml`: idle Claude chats' windows, what deleted
+  spaces left behind and sent files go after a time you set (off unless
+  set).
+- An agent still running the thorn from before an update says so, with
+  the restart that ends it.
+- When an agent started, how it ended and what its bridge reports are in
+  the journal; web requests that failed or took over a second too.
+- A panic ends the API service and the bridges, and systemd starts them
+  again, instead of leaving them half alive.
+- ACP bridge (Antigravity): a message for a chat that must be loaded
+  first waits its turn and stays saved until it is in the chat; an agent
+  that goes on when told to stop is not waited on for ever; a turn that
+  ends badly keeps what was said; a chat list cut short is not taken for
+  an empty one.
+- A notice that could not be sent is tried again, for a day.
+- `thorn rm` can be run again after a delete that failed, and takes the
+  space's activity log with it.
+- An export from an older version is taken, and checked whole before
+  anything is touched.
+- No page scrolls sideways on a phone.
+
+## 0.35.0 (2026-12-25)
+
+- A space's state is what its terminal shows: one stuck at a question of
+  Claude's own (a login, a trust prompt) says "waiting for you" instead
+  of "running", and a message Claude did not take is said so.
+- Enter confirms a dialog in a space's terminal only if it is still the
+  same question.
+- No page scrolls sideways on a laptop.
+
+## 0.34.0 (2026-12-25)
+
+- Codes from an authenticator app: a code that was used already says so
+  (a code is accepted once, and its second use looked like a wrong code);
+  one code logs in and unlocks chats.
+- Chat view: what the agent did between two answers is one closed line;
+  a sent message keeps its files under its text.

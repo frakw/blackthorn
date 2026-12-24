@@ -1,0 +1,32 @@
+name: Something does not work
+description: A hub, a space, an agent or a page that does not do what it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        blackthorn sends nothing home, so what you write here is all there is to go on.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+      description: What you did, step by step, and what you saw. The exact words of an error help most.
+    validations:
+      required: true
+  - type: input
+    id: where
+    attributes:
+      label: Where
+      description: The page's address without your host name (e.g. /space/NAME/codex/chat/…), or the command you ran.
+  - type: textarea
+    id: report
+    attributes:
+      label: Output of `sudo thorn doctor --report`
+      description: >
+        Read it before you paste it: it names your spaces and machines and shows the last lines of the hub's log.
+        E-mail addresses and long keys are cut short; take out anything else you would not publish.
+      render: text
+  - type: input
+    id: browser
+    attributes:
+      label: Browser and device, if a page is involved
