@@ -385,10 +385,7 @@ impl Bridge {
         let Ok(text) = serde_json::to_string_pretty(&list) else {
             return;
         };
-        let tmp = self.dir.join("sessions.json.new");
-        let res = std::fs::write(&tmp, text)
-            .and_then(|_| std::fs::rename(&tmp, self.dir.join("sessions.json")));
-        if let Err(e) = res {
+        if let Err(e) = write_kept(&self.dir.join(LIST_FILE), text.as_bytes()) {
             log(&format!("saving the chat list: {e}"));
         }
     }
@@ -424,6 +421,75 @@ fn now() -> u64 {
 
 fn short(id: &str) -> &str {
     id.get(..8).unwrap_or(id)
+}
+
+/// The list of an agent's chats, in its directory.
+const LIST_FILE: &str = "sessions.json";
+
+/// Writes a file so that a crash or a full disk leaves a whole one: the
+/// new one is on the disk before it takes the name, and the one it
+/// replaces stays as NAME.bak.
+fn write_kept(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let tmp = path.with_file_name(format!("{name}.new"));
+    let bak = path.with_file_name(format!("{name}.bak"));
+    let mut f = std::fs::File::create(&tmp)?;
+    f.write_all(data)?;
+    f.sync_all()?;
+    drop(f);
+    if path.exists() {
+        let _ = std::fs::remove_file(&bak);
+        std::fs::hard_link(path, &bak)?;
+    }
+    std::fs::rename(&tmp, path)?;
+    if let Some(dir) = path.parent().and_then(|d| std::fs::File::open(d).ok()) {
+        let _ = dir.sync_all();
+    }
+    Ok(())
+}
+
+/// The chats listed in `dir`. A list that cannot be read is set aside
+/// (as sessions.json.bad) and the one before it read; with neither, an
+/// error rather than no chats at all, which the next save would make so.
+fn load_list(dir: &Path) -> Result<Vec<Session>> {
+    let main = dir.join(LIST_FILE);
+    let bak = dir.join(format!("{LIST_FILE}.bak"));
+    // None: no such file.
+    let read = |p: &Path| -> Option<std::result::Result<Vec<Session>, String>> {
+        match std::fs::read_to_string(p) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => Some(Err(e.to_string())),
+            Ok(text) => Some(serde_json::from_str(&text).map_err(|e| e.to_string())),
+        }
+    };
+    let why = match read(&main) {
+        Some(Ok(list)) => return Ok(list),
+        Some(Err(e)) => e,
+        None => match read(&bak) {
+            None => return Ok(Vec::new()),
+            Some(Ok(list)) => return Ok(list),
+            Some(Err(e)) => bail!(
+                "the list of chats is gone and the one before it, {}, cannot be read: {e}",
+                bak.display()
+            ),
+        },
+    };
+    match read(&bak) {
+        Some(Ok(list)) => {
+            log(&format!(
+                "the list of chats could not be read ({why}): using the one before it"
+            ));
+            std::fs::rename(&main, dir.join(format!("{LIST_FILE}.bad")))
+                .context("setting the unreadable list aside")?;
+            Ok(list)
+        }
+        _ => bail!(
+            "the list of chats, {}, cannot be read ({why}), and there is none before it. \
+             The chats themselves are the .jsonl files beside it; move the list away to start \
+             with an empty one",
+            main.display()
+        ),
+    }
 }
 
 pub fn run(key: &str) -> Result<()> {
@@ -476,14 +542,18 @@ pub fn run(key: &str) -> Result<()> {
         .spawn()
         .with_context(|| format!("starting {}", launch.bin))?;
     let mut state = State::default();
-    if let Ok(text) = std::fs::read_to_string(dir.join("sessions.json")) {
-        let list: Vec<Session> = serde_json::from_str(&text).unwrap_or_default();
-        for mut s in list.into_iter().filter(|s| codex::id_ok(&s.id)) {
-            s.held = !s.queue.is_empty();
-            let last = s.queue.iter().map(|q| q.key).max().unwrap_or(0);
-            state.next_item = state.next_item.max(last);
-            state.sessions.insert(s.id.clone(), s);
+    let list = match load_list(&dir) {
+        Ok(l) => l,
+        Err(e) => {
+            let _ = child.kill();
+            return Err(e);
         }
+    };
+    for mut s in list.into_iter().filter(|s| codex::id_ok(&s.id)) {
+        s.held = !s.queue.is_empty();
+        let last = s.queue.iter().map(|q| q.key).max().unwrap_or(0);
+        state.next_item = state.next_item.max(last);
+        state.sessions.insert(s.id.clone(), s);
     }
     if let Ok(text) = std::fs::read_to_string(dir.join(OFFER_FILE)) {
         state.offer = serde_json::from_str(&text).unwrap_or_default();
@@ -2385,6 +2455,41 @@ fn feed(b: &Bridge, req: &Value) -> Result<Feed> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_broken_chat_list_is_not_an_empty_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        let list = d.join(LIST_FILE);
+        let one = r#"[{"id":"11111111-1111-4111-8111-111111111111"}]"#;
+        let two = r#"[{"id":"11111111-1111-4111-8111-111111111111"},{"id":"22222222-2222-4222-8222-222222222222"}]"#;
+        assert!(load_list(d).unwrap().is_empty());
+        write_kept(&list, one.as_bytes()).unwrap();
+        assert!(!d.join("sessions.json.bak").exists());
+        write_kept(&list, two.as_bytes()).unwrap();
+        assert_eq!(load_list(d).unwrap().len(), 2);
+        assert_eq!(
+            std::fs::read_to_string(d.join("sessions.json.bak")).unwrap(),
+            one
+        );
+        // Cut short, as a full disk leaves it: the one before it serves,
+        // and the next save does not make the broken one the spare.
+        std::fs::write(&list, &two[..40]).unwrap();
+        assert_eq!(load_list(d).unwrap().len(), 1);
+        assert!(d.join("sessions.json.bad").exists() && !list.exists());
+        assert_eq!(load_list(d).unwrap().len(), 1);
+        write_kept(&list, two.as_bytes()).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(d.join("sessions.json.bak")).unwrap(),
+            one
+        );
+        // Both broken: an error, not "no chats".
+        std::fs::write(&list, "[{").unwrap();
+        std::fs::write(d.join("sessions.json.bak"), "").unwrap();
+        assert!(load_list(d).is_err());
+        std::fs::remove_file(&list).unwrap();
+        assert!(load_list(d).is_err());
+    }
 
     #[test]
     fn ssh_alone_is_allowed() {
