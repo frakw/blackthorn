@@ -105,8 +105,9 @@ enum Cmd {
     New {
         /// The machine it works on.
         host: String,
-        /// claude (default), codex, or an agent from config.toml; several
-        /// with --agent claude --agent codex (or claude,codex).
+        /// claude (default), codex, antigravity, opencode, grok, or an
+        /// agent from config.toml; several with --agent claude --agent
+        /// codex (or claude,codex).
         #[arg(long = "agent")]
         agents: Vec<String>,
         /// Default: <host>-<agent>.
@@ -536,14 +537,18 @@ enum AgentCmd {
         #[arg(long)]
         purge: bool,
     },
-    /// The agents' programs on the hub (claude, codex, antigravity), or
-    /// the one named: its version, and whether an install is running.
+    /// The agents' programs on the hub (claude, codex, antigravity,
+    /// opencode, grok), or the one named: its version, and whether an
+    /// install is running.
     Status { agent: Option<String> },
     /// Install or update an agent's program on the hub with its maker's
     /// installer: claude (to /usr/local/bin/claude), codex (into
     /// /opt/codex), antigravity (the newest build Google lists, checked
-    /// against its SHA-512, into /opt/antigravity). Spaces use the new
-    /// version once restarted; new Claude chats at once.
+    /// against its SHA-512, into /opt/antigravity), opencode (the build
+    /// the ACP registry lists, checked against its SHA-256, into
+    /// /opt/opencode), grok (xAI's installer, to /usr/local/bin/grok).
+    /// Spaces use the new version once restarted; new Claude chats at
+    /// once.
     #[command(alias = "update")]
     Install { agent: String },
 }

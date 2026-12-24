@@ -343,6 +343,10 @@ restores the old settings at any time.
 | `thorn host setup NAME [--print \| --verify]` | Set a Linux machine up for logins of each space's own, and log their commands there |
 | `thorn host set-address NAME USER@IP [--port P]` | Move a machine to a new address (e.g. LAN to tailnet); its spaces stay |
 | `thorn host block NAME [--for 30m] [--reason R]` / `host unblock` | Cut a machine off from every space |
+| `thorn host drop-key NAME` | Once the machine takes blackthorn's certificates: check that one alone logs in, then remove blackthorn's key line from it |
+| `thorn host limit NAME on\|off` | Whether blackthorn's key lines on a machine work only from the hub's addresses (on by default) |
+| `thorn ca status` / `ca recovery [--replace]` / `ca rotate [--recovery-key FILE]` / `ca push --recovery-key FILE` | The hub's certificate authority for logins: how it stands, its recovery key, a new CA after a break-in |
+| `thorn secret ls [SPACE]` / `secret set SPACE NAME [--url U] [--note N]` / `secret rm SPACE NAME` | Keys a space's work needs (an API key of a service), kept by the hub and put on its machines; the value is read from standard input |
 | `thorn web enable\|disable` / `web user add [--admin]\|admin\|rm\|ls\|rename\|passwd\|totp-reset` | The web UI and its accounts |
 | `thorn web https [--cert C --key K --name N \| --tailscale \| --off]` | HTTPS for the web UI (needed for passkeys) |
 | `thorn web user passkey-rm NAME PASSKEY` | Remove a lost passkey |
