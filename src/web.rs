@@ -219,7 +219,9 @@ fn handle(req: http::Request) -> http::Response {
         HashMap::new()
     };
 
+    let began = std::time::Instant::now();
     let reply = route(method, path, &query, &form, token, client);
+    let took = began.elapsed();
     // A chat is redrawn often; a picture sent in it never changes.
     let cache = match reply {
         Reply::Picture(..) => "private, max-age=3600",
@@ -294,6 +296,15 @@ fn handle(req: http::Request) -> http::Response {
             (303, Vec::new())
         }
     };
+    // What went wrong or took long, for the journal: the path alone (no
+    // query, nothing of what was sent or answered).
+    if status >= 500 || took.as_millis() >= 1000 {
+        eprintln!(
+            "web: {method} {path}: {status}, {} ms, {} bytes",
+            took.as_millis(),
+            body.len()
+        );
+    }
     http::Response {
         status,
         headers,
