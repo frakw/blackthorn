@@ -890,3 +890,4 @@
 "Billed to the key's account. Give the space a key of its own, so it can be revoked alone." = "Abgerechnet wird über das Konto des Schlüssels. Geben Sie dem Space einen eigenen Schlüssel, damit er einzeln widerrufen werden kann."
 "Sign in to {agent}" = "Bei {agent} anmelden"
 "{agent} asks to be signed in. Start, and answer its own sign-in on the page that opens." = "{agent} verlangt eine Anmeldung. Starten Sie sie und beantworten Sie auf der Seite, die sich öffnet, die Anmeldung des Agenten."
+"Agents not listed here (Codex, Antigravity, OpenCode, Grok) are installed on <a href=\"/settings\">Settings</a> first." = "Hier nicht aufgeführte Agenten (Codex, Antigravity, OpenCode, Grok) werden zuerst unter <a href=\"/settings\">Einstellungen</a> installiert."

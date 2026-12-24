@@ -461,6 +461,26 @@ pub(super) fn new_space_form(c: &Ctx, o: &Overview) -> String {
         })
         .collect();
     let taken: Vec<&str> = o.spaces.iter().map(|s| s.name.as_str()).collect();
+    let agents_hint =
+        format!(
+        "{}{}",
+        t("Each runs as a user of its own on this hub (none reads another's sign-in or chats) \
+           and works on the machines as the space does. More can be added later."),
+        // Those blackthorn installs and has not yet are not listed:
+        // say where they come from.
+        if crate::agents::BUILT_IN
+            .iter()
+            .all(|a| o.agents.iter().any(|b| b == a))
+        {
+            String::new()
+        } else {
+            format!(
+                " {}",
+                t("Agents not listed here (Codex, Antigravity, OpenCode, Grok) are installed on \
+                   <a href=\"/settings\">Settings</a> first.")
+            )
+        }
+    );
     format!(
         "<details class=\"card add\"{open}><summary>{new_space}</summary>\
          <form method=\"post\" action=\"/spaces\" class=\"stack\" data-offers data-new-space>{csrf}\
@@ -486,8 +506,6 @@ pub(super) fn new_space_form(c: &Ctx, o: &Overview) -> String {
         ),
         machine = t("Machine"),
         agents_word = t("Agents"),
-        agents_hint = t("Each runs as a user of its own on this hub (none reads another's sign-in or chats) \
-                         and works on the machines as the space does. More can be added later."),
         login_word = t("Login on the machine"),
         then = t("Then"),
         user_word = t("user"),
