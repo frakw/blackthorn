@@ -1,6 +1,7 @@
 //! thorn new / rm / rename / start / stop / restart / attach / login / ls /
 //! connect / disconnect: the CLI side of the space operations in `ops`.
 
+use crate::agents::SignIn;
 use crate::codex::At;
 use crate::ops::{self, Action, NewSpace};
 use crate::{ctx, paths, sys};
@@ -49,12 +50,12 @@ pub fn new(o: NewSpace) -> Result<()> {
                 "{} is running; open it with: sudo thorn attach {name}{flag}",
                 r.agent
             );
-        } else if r.agent == crate::config::CODEX {
+        } else if sign_in(r) == SignIn::DeviceCode {
             println!("\nnext: sign Codex in (once; it starts right after), with a device code:");
             println!("  sudo thorn login {name}{flag}");
             println!("or an OpenAI API key, read from standard input:");
             println!("  sudo thorn login {name}{flag} --api-key");
-        } else if r.agent == crate::config::ANTIGRAVITY {
+        } else if sign_in(r) == SignIn::GoogleLink {
             println!(
                 "\nnext: sign Antigravity in (once; it starts right after), with a Google account:"
             );
@@ -69,6 +70,14 @@ pub fn new(o: NewSpace) -> Result<()> {
     Ok(())
 }
 
+/// How one of a space's agents is signed in (the hub signs in its own
+/// agents alone).
+fn sign_in(r: &crate::state::Run) -> SignIn {
+    crate::agents::built_in(&r.agent)
+        .map(|a| a.sign_in)
+        .unwrap_or_default()
+}
+
 pub fn login(name: &str, agent: Option<&str>, api_key: bool) -> Result<()> {
     sys::require_root()?;
     let (cfg, state) = ctx::read_only()?;
@@ -77,20 +86,20 @@ pub fn login(name: &str, agent: Option<&str>, api_key: bool) -> Result<()> {
     let keyed = sp
         .agents
         .iter()
-        .find(|r| r.agent == crate::config::CODEX || r.agent == crate::config::ANTIGRAVITY)
+        .find(|r| sign_in(r).api_key())
         .map(|r| r.agent.as_str());
     let agent = agent.or(if api_key { keyed } else { None });
     let s = sp.pick(agent)?.clone();
-    if s.agent == crate::config::CODEX {
+    if sign_in(&s) == SignIn::DeviceCode {
         return codex_login(name, &s, &cfg, api_key);
     }
-    if s.agent == crate::config::ANTIGRAVITY {
+    if sign_in(&s) == SignIn::GoogleLink {
         return antigravity_login(name, api_key);
     }
     if api_key {
         bail!("only Codex and Antigravity sign in with an API key");
     }
-    if s.agent != crate::config::CLAUDE {
+    if !sign_in(&s).by_hub() {
         bail!(
             "{} signs in on its own terminal: sudo thorn attach {name} --agent {}",
             s.agent,

@@ -172,10 +172,15 @@ pub fn run_files(
     }
     // Antigravity's chats from its app need not start in the work folder:
     // its global rules have the same.
-    if r.agent == config::ANTIGRAVITY {
-        if let Some(gemini) = sys::dir_in(&home, ".gemini")? {
-            if let Err(e) = sys::write_file_at(&gemini, "GEMINI.md", &text, 0o644) {
-                eprintln!("warning: Antigravity's global rules for space {name}: {e:#}");
+    if let Some(a) = cfg.spec(&r.agent) {
+        if let Some((dir, file)) = &a.global_rules {
+            if let Some(dir) = sys::dir_in(&home, dir)? {
+                if let Err(e) = sys::write_file_at(&dir, file, &text, 0o644) {
+                    eprintln!(
+                        "warning: {}'s global rules for space {name}: {e:#}",
+                        a.title
+                    );
+                }
             }
         }
     }

@@ -8,7 +8,7 @@
 //! a transcript that shrinks is noted as such. The machines themselves keep
 //! their own record (see `remote`).
 
-use crate::config::{CLAUDE, CODEX};
+use crate::agents::Drive;
 use crate::paths;
 use crate::state::{now, State};
 use anyhow::{Context, Result};
@@ -97,13 +97,17 @@ fn copy_all(state: &State) -> Result<()> {
     // Secrets are looked for in what the chats wrote.
     let scanner = crate::secrets::Scanner::load(state, now());
     let mut leaks = Vec::new();
-    for (space_name, s, r) in state
-        .runs()
-        .filter(|(_, _, r)| r.agent == CLAUDE || r.agent == CODEX || acp_dir(&r.key).is_dir())
-    {
+    for (space_name, s, r) in state.runs() {
+        // Those with chats: Claude Code's transcripts, Codex's, and what
+        // the ACP bridge kept.
+        let kept = acp_dir(&r.key).is_dir();
+        let drive = crate::agents::drive_of(&r.agent, kept);
+        if drive == Drive::Command || (drive == Drive::Acp && !kept) {
+            continue;
+        }
         let space_name = space_name.to_string();
-        let codex = r.agent == CODEX;
-        let acp = !codex && r.agent != CLAUDE;
+        let codex = drive == Drive::CodexAppServer;
+        let acp = drive == Drive::Acp;
         let Ok(uid) = crate::ops::space_uid(&r.key) else {
             continue;
         };

@@ -3,7 +3,8 @@
 //! things. Functions that change state open (and lock) the context
 //! themselves and never print; they return what happened.
 
-use crate::config::{Config, ANTIGRAVITY, CLAUDE, CODEX};
+use crate::agents::{Drive, SignIn};
+use crate::config::{Config, CLAUDE};
 use crate::ctx::{self, Ctx};
 use crate::state::{
     now, validate_name, validate_rc_name, Access, Block, Host, Level, Mode, Os, Run, Space, State,
@@ -139,6 +140,12 @@ pub struct AgentView {
     pub acp: bool,
     #[serde(default)]
     pub auto_allow: String,
+    /// How it is signed in, and its maker's app that reaches its chats
+    /// (see agents::AgentSpec).
+    #[serde(default)]
+    pub sign_in: SignIn,
+    #[serde(default)]
+    pub remote: Option<crate::agents::Remote>,
 }
 
 impl SpaceView {
@@ -297,6 +304,7 @@ pub fn overview(with_version: bool) -> Result<Overview> {
                 .iter()
                 .map(|r| {
                     let unit = paths::space_unit(&r.key);
+                    let spec = cfg.spec(&r.agent);
                     AgentView {
                         agent: r.agent.clone(),
                         state: agent_state(&cfg, r),
@@ -313,6 +321,8 @@ pub fn overview(with_version: bool) -> Result<Overview> {
                             || r.auto_allow == crate::state::AutoAllow::All,
                         acp: cfg.acp(&r.agent),
                         auto_allow: r.auto_allow.word().to_string(),
+                        sign_in: spec.as_ref().map(|a| a.sign_in).unwrap_or_default(),
+                        remote: spec.as_ref().and_then(|a| a.remote),
                     }
                 })
                 .collect();
@@ -1048,12 +1058,14 @@ pub fn rename_in_shares(old: &str, new: &str) -> Result<()> {
 }
 
 pub fn logged_in(r: &Run) -> bool {
-    // Antigravity: a Google account, or a Gemini API key.
-    if r.agent == ANTIGRAVITY
-        && std::fs::read_to_string(r.home().join(acp_bridge::STORE).join(acp_bridge::ENV_FILE))
-            .is_ok_and(|t| t.contains("GEMINI_API_KEY="))
-    {
-        return true;
+    // An API key the hub's bridge gives it (Antigravity: a Gemini API
+    // key, in place of a Google account).
+    if let Some(var) = crate::agents::built_in(&r.agent).and_then(|a| a.key_env) {
+        if std::fs::read_to_string(r.home().join(acp_bridge::STORE).join(acp_bridge::ENV_FILE))
+            .is_ok_and(|t| t.contains(&format!("{var}=")))
+        {
+            return true;
+        }
     }
     match credentials_file(r) {
         Some(f) => f.exists(),
@@ -1066,18 +1078,13 @@ pub fn logged_in(r: &Run) -> bool {
 /// hub's sign-in leaves once `agy acp --login` succeeds, as Antigravity
 /// keeps its own in the system keyring or where it likes).
 fn credentials_file(r: &Run) -> Option<PathBuf> {
-    let home = r.home();
-    match r.agent.as_str() {
-        CLAUDE => Some(home.join(".claude/.credentials.json")),
-        CODEX => Some(home.join(".codex/auth.json")),
-        ANTIGRAVITY => Some(home.join(acp_bridge::STORE).join(GOOGLE_MARK)),
-        _ => None,
-    }
+    let file = crate::agents::built_in(&r.agent)?.credentials?;
+    Some(r.home().join(file))
 }
 
 /// The mark of an Antigravity space signed in with Google, in the
 /// bridge's folder.
-const GOOGLE_MARK: &str = "google";
+pub(crate) const GOOGLE_MARK: &str = "google";
 
 /// Writes a file in a space's home as the space's user, so a link it put
 /// there leads nowhere it may not write: `dir` (made if missing) and
@@ -1362,22 +1369,12 @@ fn check_agent(cfg: &Config, agent: &str) -> Result<()> {
             paths::CONFIG_FILE
         );
     }
-    if agent == CLAUDE && !cfg.claude_bin.is_file() {
+    if let Some(a) = cfg.spec(agent).filter(|a| a.built_in && !a.bin.is_file()) {
         bail!(
-            "Claude Code is not installed on the hub yet: install it under Settings, or with \
-             sudo thorn claude install"
-        );
-    }
-    if agent == CODEX && !cfg.codex_bin.is_file() {
-        bail!(
-            "Codex is not installed on the hub yet: install it under Settings, or with \
-             sudo thorn codex install"
-        );
-    }
-    if agent == ANTIGRAVITY && !cfg.antigravity_bin.is_file() {
-        bail!(
-            "Antigravity is not installed on the hub yet: install it under Settings, or with \
-             sudo thorn antigravity install"
+            "{} is not installed on the hub yet: install it under Settings, or with \
+             sudo thorn {} install",
+            a.product,
+            a.id
         );
     }
     Ok(())
@@ -1413,7 +1410,8 @@ fn make_run(agent: &str, key: &str, dir: &str) -> Result<Run> {
     let workdir = r.workdir();
     sys::mkdir(&workdir, 0o755)?;
     sys::chown(&workdir, ids.uid, ids.gid)?;
-    if agent == CLAUDE {
+    let drive = crate::agents::drive_of(agent, false);
+    if drive == Drive::ClaudeTmux {
         sys::write_file(
             &home.join(".claude.json"),
             &render::initial_claude_json(workdir.to_str().context("workdir path")?),
@@ -1421,7 +1419,7 @@ fn make_run(agent: &str, key: &str, dir: &str) -> Result<Run> {
             Some((ids.uid, ids.gid)),
         )?;
     }
-    if agent == CODEX {
+    if drive == Drive::CodexAppServer {
         let dir = home.join(".codex");
         sys::mkdir(&dir, 0o700)?;
         sys::chown(&dir, ids.uid, ids.gid)?;
@@ -3301,13 +3299,14 @@ pub fn login_start(name: &str, agent: Option<&str>) -> Result<LoginStarted> {
     sys::require_root()?;
     let (cfg, state) = ctx::read_only()?;
     let s = state.space(name)?.pick(agent)?.clone();
-    if s.agent == CODEX {
+    let how = cfg.spec(&s.agent).map(|a| a.sign_in).unwrap_or_default();
+    if how == SignIn::DeviceCode {
         return codex_login_start(&cfg, &s);
     }
-    if s.agent == ANTIGRAVITY {
+    if how == SignIn::GoogleLink {
         return antigravity_login_start(&cfg, &s);
     }
-    if s.agent != CLAUDE {
+    if how != SignIn::ClaudeLink {
         bail!(
             "space {name} runs {}, which signs in on its own terminal",
             s.agent
@@ -3505,21 +3504,30 @@ pub fn login_api_key(name: &str, agent: Option<&str>, api_key: &str) -> Result<(
     sys::require_root()?;
     let (cfg, state) = ctx::read_only()?;
     let space = state.space(name)?.clone();
-    let has = |a: &str| space.run(a).is_some();
-    if agent.is_none() && has(ANTIGRAVITY) && has(CODEX) {
-        bail!("space {name} runs Codex and Antigravity: say which the key is for");
+    // The space's agents that a key signs in: the one named, or its only one.
+    let keyed: Vec<(Run, SignIn)> = space
+        .agents
+        .iter()
+        .filter(|r| agent.map_or(true, |a| a == r.agent))
+        .filter_map(|r| Some((r.clone(), cfg.spec(&r.agent)?.sign_in)))
+        .filter(|(_, how)| how.api_key())
+        .collect();
+    if keyed.len() > 1 {
+        let titles: Vec<String> = keyed
+            .iter()
+            .map(|(r, _)| crate::agents::title(&r.agent))
+            .collect();
+        bail!(
+            "space {name} runs {}: say which the key is for",
+            titles.join(" and ")
+        );
     }
-    if let Some(g) = space
-        .run(ANTIGRAVITY)
-        .filter(|_| agent != Some(CODEX))
-        .cloned()
-    {
-        return antigravity_api_key(name, &g, api_key);
-    }
-    let codex = space.run(CODEX).filter(|_| agent != Some(ANTIGRAVITY));
-    let Some(s) = codex.cloned() else {
+    let Some((s, how)) = keyed.into_iter().next() else {
         bail!("only Codex and Antigravity sign in with an API key, and space {name} runs neither");
     };
+    if how == SignIn::GoogleLink {
+        return antigravity_api_key(name, &s, api_key);
+    }
     let api_key = api_key.trim();
     if api_key.len() < 20 || api_key.len() > 512 || !api_key.chars().all(|c| c.is_ascii_graphic()) {
         bail!("that does not look like an OpenAI API key");
@@ -3554,7 +3562,7 @@ pub fn login_api_key(name: &str, agent: Option<&str>, api_key: &str) -> Result<(
             String::from_utf8_lossy(&out.stderr).trim()
         );
     }
-    start_after_login(name, CODEX)?;
+    start_after_login(name, &s.agent)?;
     Ok(())
 }
 
@@ -3582,7 +3590,7 @@ fn antigravity_api_key(name: &str, r: &Run, api_key: &str) -> Result<()> {
     )?;
     let (dir, file) = render::ANTIGRAVITY_SETTINGS;
     write_as_space(&r.key, dir, file, &render::antigravity_settings(true))?;
-    start_after_login(name, ANTIGRAVITY)?;
+    start_after_login(name, &r.agent)?;
     Ok(())
 }
 
@@ -3867,9 +3875,12 @@ pub fn login_finish(name: &str, agent: Option<&str>, code: &str) -> Result<()> {
         bail!("no sign-in is in progress for {name}; start one first");
     }
     let creds = credentials_file(&s).context("this agent signs in on its own terminal")?;
+    let how = crate::agents::built_in(&s.agent)
+        .map(|a| a.sign_in)
+        .unwrap_or_default();
     // Codex finishes by itself once its code is entered on the page; the
     // hub only waits for it.
-    if s.agent != CODEX {
+    if how != SignIn::DeviceCode {
         let code = code.trim();
         if code.is_empty() || code.len() > 512 || !code.chars().all(|c| c.is_ascii_graphic()) {
             bail!("that does not look like a sign-in code");
@@ -3883,7 +3894,7 @@ pub fn login_finish(name: &str, agent: Option<&str>, code: &str) -> Result<()> {
     let written = || {
         let at = std::fs::metadata(&creds).and_then(|m| m.modified()).ok();
         match (at, begun) {
-            (Some(at), Some(begun)) if s.agent != ANTIGRAVITY => at >= begun,
+            (Some(at), Some(begun)) if how != SignIn::GoogleLink => at >= begun,
             (at, _) => at.is_some(),
         }
     };
@@ -3895,7 +3906,7 @@ pub fn login_finish(name: &str, agent: Option<&str>, code: &str) -> Result<()> {
             return Ok(());
         }
         // `agy acp --login` says so when the code is refused, and stops.
-        if s.agent == ANTIGRAVITY {
+        if how == SignIn::GoogleLink {
             let screen = capture(&s.key, &sock).unwrap_or_default();
             if let Some(l) = screen.lines().find(|l| l.contains("couldn't log in")) {
                 let l = l.trim().to_string();

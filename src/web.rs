@@ -7,6 +7,7 @@
 //! refreshes the map and the terminal view. Strict CSP, no inline script or
 //! style, no third-party anything.
 
+use crate::agents::{Remote, SignIn};
 use crate::api::{self, Op, Request, Response};
 use crate::http;
 use crate::i18n::{nt, t, tr, trt};
@@ -1575,10 +1576,10 @@ fn reach_badge(s: &SpaceView) -> String {
             t("Codex app")
         ));
     }
-    if s.bridged
-        .iter()
-        .any(|a| a != crate::config::CODEX || !s.codex_remote)
-    {
+    // (Codex with its app on has that badge.)
+    let by_app =
+        |a: &String| s.codex_remote && s.agent(a).is_some_and(|v| v.remote == Some(Remote::Codex));
+    if s.bridged.iter().any(|a| !by_app(a)) {
         b.push(format!(
             "<span class=\"badge\">{}</span>",
             t("chats on the hub")
@@ -2180,7 +2181,7 @@ fn space_page(c: &Ctx, name: &str, archived: bool, flash: &Flash) -> Reply {
         } else {
             String::new()
         };
-        if a.agent == crate::config::CODEX {
+        if a.sign_in == SignIn::DeviceCode {
             b.push_str(&format!(
                 "<section class=\"card attention\" id=\"login\"><h2>{}</h2><p>{}</p><h3>{}</h3><p class=\"hint\">{}</p>\
                  {}<h3>{}</h3><p class=\"hint\">{}</p><form method=\"post\" action=\"/space/{n}/login-key\" class=\"stack\">{}{}\
@@ -2200,7 +2201,7 @@ fn space_page(c: &Ctx, name: &str, archived: bool, flash: &Flash) -> Reply {
                 t("API key"),
                 t("Sign in with the key"),
             ));
-        } else if a.agent == crate::config::ANTIGRAVITY {
+        } else if a.sign_in == SignIn::GoogleLink {
             b.push_str(&format!(
                 "<section class=\"card attention\" id=\"login\"><h2>{}</h2><p>{}</p><h3>{}</h3><p class=\"hint\">{}</p>\
                  {}<h3>{}</h3><p class=\"hint\">{}</p><form method=\"post\" action=\"/space/{n}/login-key\" \
@@ -2432,11 +2433,11 @@ fn space_page(c: &Ctx, name: &str, archived: bool, flash: &Flash) -> Reply {
             )
         ));
     }
-    if s.has(crate::config::CODEX) {
+    if s.agents.iter().any(|a| a.remote == Some(Remote::Codex)) {
         b.push_str(&codex_remote_card(c, s));
     }
     for a in s.agents.iter().filter(|a| a.acp) {
-        b.push_str(&if a.agent == crate::config::ANTIGRAVITY {
+        b.push_str(&if a.remote == Some(Remote::Antigravity) {
             antigravity_space_card(c, s, a)
         } else {
             auto_allow_card(c, s, a)

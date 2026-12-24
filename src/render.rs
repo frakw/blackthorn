@@ -1,7 +1,8 @@
 //! Files generated for each space: ssh_config, known_hosts, the
 //! instructions file and the launch file. Pure functions; `apply` writes them.
 
-use crate::config::{Config, CLAUDE};
+use crate::agents::{Drive, Remote};
+use crate::config::Config;
 use crate::paths;
 use crate::state::{Login, Mode, Run, Space, State, Unavailable};
 use serde::{Deserialize, Serialize};
@@ -442,43 +443,24 @@ pub enum LaunchKind {
 
 /// The launch file of one of a space's agents.
 pub fn launch(name: &str, space: &Space, run: &Run, cfg: &Config) -> Launch {
-    let (kind, bin, mut args) = if run.agent == CLAUDE {
-        let kind = match space.mode {
-            Mode::Server => LaunchKind::ClaudeServer,
-            Mode::Single => LaunchKind::ClaudeSingle,
-        };
-        (
-            kind,
-            cfg.claude_bin.display().to_string(),
-            cfg.claude_args.clone(),
-        )
-    } else if run.agent == crate::config::CODEX {
-        (
-            LaunchKind::Codex,
-            cfg.codex_bin.display().to_string(),
-            Vec::new(),
-        )
-    } else if run.agent == crate::config::ANTIGRAVITY {
-        (
-            LaunchKind::Acp,
-            cfg.antigravity_bin.display().to_string(),
-            vec!["acp".to_string()],
-        )
-    } else {
-        match cfg.agents.get(&run.agent) {
-            Some(a) => (
-                if a.acp {
-                    LaunchKind::Acp
-                } else {
-                    LaunchKind::Command
+    let spec = cfg.spec(&run.agent);
+    let (kind, bin, mut args) = match &spec {
+        Some(a) => (
+            match a.drive {
+                Drive::ClaudeTmux => match space.mode {
+                    Mode::Server => LaunchKind::ClaudeServer,
+                    Mode::Single => LaunchKind::ClaudeSingle,
                 },
-                a.bin.display().to_string(),
-                a.args.clone(),
-            ),
-            // The agent was removed from config.toml: run nothing useful
-            // rather than something unexpected.
-            None => (LaunchKind::Command, "/bin/false".into(), Vec::new()),
-        }
+                Drive::CodexAppServer => LaunchKind::Codex,
+                Drive::Acp => LaunchKind::Acp,
+                Drive::Command => LaunchKind::Command,
+            },
+            a.bin.display().to_string(),
+            a.args.clone(),
+        ),
+        // The agent was removed from config.toml: run nothing useful
+        // rather than something unexpected.
+        None => (LaunchKind::Command, "/bin/false".into(), Vec::new()),
     };
     args.extend(run.args.iter().cloned());
     Launch {
@@ -488,7 +470,8 @@ pub fn launch(name: &str, space: &Space, run: &Run, cfg: &Config) -> Launch {
         rc_name: space.rc_name.clone(),
         remote_control: space.remote_control,
         codex_remote: space.codex_remote && kind == LaunchKind::Codex,
-        antigravity_remote: space.antigravity_remote && run.agent == crate::config::ANTIGRAVITY,
+        antigravity_remote: space.antigravity_remote
+            && spec.is_some_and(|a| a.remote == Some(Remote::Antigravity)),
         antigravity_name: space.antigravity_name.clone().unwrap_or_default(),
         auto_allow: if kind == LaunchKind::Acp {
             run.auto_allow

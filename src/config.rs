@@ -206,72 +206,11 @@ impl Default for Egress {
     }
 }
 
-/// Built-in and configured agents.
-pub const CLAUDE: &str = "claude";
-/// OpenAI's Codex CLI, built in since v0.14: run in a terminal, signed in
-/// from the web UI (a device code or an API key).
-pub const CODEX: &str = "codex";
-pub const CODEX_BIN: &str = "/usr/local/bin/codex";
-/// Google's Antigravity CLI (`agy acp`), built in since v0.26 in place of
-/// Gemini CLI, which Google stopped serving to personal accounts: behind
-/// the hub's ACP bridge, signed in with a Google account or a Gemini API
-/// key.
-pub const ANTIGRAVITY: &str = "antigravity";
-pub const ANTIGRAVITY_BIN: &str = "/usr/local/bin/agy";
-
-impl Config {
-    pub fn agent_exists(&self, name: &str) -> bool {
-        Self::built_in(name) || self.agents.contains_key(name)
-    }
-
-    /// Whether an agent is one of blackthorn's own (Claude Code, Codex,
-    /// Antigravity), rather than one configured under [agents].
-    pub fn built_in(agent: &str) -> bool {
-        agent == CLAUDE || agent == CODEX || agent == ANTIGRAVITY
-    }
-
-    /// Whether an agent speaks ACP behind the hub's bridge (`thorn _acp`).
-    pub fn acp(&self, agent: &str) -> bool {
-        agent == ANTIGRAVITY
-            || (!Self::built_in(agent) && self.agents.get(agent).is_some_and(|a| a.acp))
-    }
-
-    /// Whether an agent's chats are on the hub's web page, behind a bridge:
-    /// Codex, or an ACP agent.
-    pub fn bridged(&self, agent: &str) -> bool {
-        agent == CODEX || self.acp(agent)
-    }
-
-    /// The file an agent reads its instructions from.
-    pub fn instructions_file(&self, agent: &str) -> String {
-        match self.agents.get(agent) {
-            _ if agent == CLAUDE => "CLAUDE.md".into(),
-            _ if agent == CODEX => "AGENTS.md".into(),
-            _ if agent == ANTIGRAVITY => "AGENTS.md".into(),
-            Some(a) => a.instructions.clone(),
-            None => "CLAUDE.md".into(),
-        }
-    }
-
-    pub fn agent_names(&self) -> Vec<String> {
-        let mut v = vec![
-            CLAUDE.to_string(),
-            CODEX.to_string(),
-            ANTIGRAVITY.to_string(),
-        ];
-        v.extend(self.agents.keys().filter(|k| !Self::built_in(k)).cloned());
-        v
-    }
-}
+pub use crate::agents::{ANTIGRAVITY, ANTIGRAVITY_BIN, CLAUDE, CODEX, CODEX_BIN};
 
 /// An agent's name to show: "Claude", "Codex", "Antigravity", or its own.
 pub fn agent_title(agent: &str) -> String {
-    match agent {
-        CLAUDE => "Claude".into(),
-        CODEX => "Codex".into(),
-        ANTIGRAVITY => "Antigravity".into(),
-        other => other.to_string(),
-    }
+    crate::agents::title(agent)
 }
 
 impl Config {

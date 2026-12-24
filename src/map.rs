@@ -1063,6 +1063,8 @@ mod tests {
                 model: (n == "fig-claude").then(|| "Opus 5.5".to_string()),
                 dir: n.into(),
                 unattended: false,
+                sign_in: crate::agents::SignIn::ClaudeLink,
+                remote: Some(crate::agents::Remote::Claude),
                 acp: false,
                 auto_allow: String::new(),
             }],

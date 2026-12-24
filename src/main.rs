@@ -2,6 +2,7 @@
 
 mod acp_bridge;
 mod activity;
+mod agents;
 mod api;
 mod apply;
 mod asks;
