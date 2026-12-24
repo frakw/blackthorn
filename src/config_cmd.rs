@@ -31,6 +31,80 @@ pub fn show() -> Result<()> {
     Ok(())
 }
 
+/// Goes back to the thorn the last update replaced: its state and
+/// settings from then take the place of today's (kept beside them), and
+/// it sets itself up as an installer would.
+pub fn rollback(yes: bool) -> Result<()> {
+    use crate::{paths, sys};
+    use std::path::Path;
+    sys::require_root()?;
+    let dir = Path::new(paths::PREVIOUS_DIR);
+    let bin = dir.join("thorn");
+    if !bin.is_file() {
+        anyhow::bail!(
+            "there is no version to go back to: one is kept when an update replaces it (from v0.36 on)"
+        );
+    }
+    let version = std::fs::read_to_string(dir.join("version"))
+        .map(|v| v.trim().to_string())
+        .ok()
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| "the version before".into());
+    let when = std::fs::metadata(&bin)
+        .and_then(|m| m.modified())
+        .map(|t| humantime::format_rfc3339_seconds(t).to_string())
+        .unwrap_or_default();
+    if !yes {
+        println!(
+            "This hub runs thorn {}. Kept from before the last update ({when}): {version}.",
+            env!("CARGO_PKG_VERSION")
+        );
+        println!(
+            "Going back puts that program in place again, with the spaces, machines, accounts and \
+             settings as they were at the update. What changed since is not in them: a space made \
+             since keeps its files and its user on the hub but is listed no more, and one deleted \
+             since is listed without its files. Chats are not touched."
+        );
+        println!(
+            "Today's state and settings are kept as {0}/state.toml.newer and {0}/config.toml.newer.",
+            dir.display()
+        );
+        println!("Go back with: sudo thorn update --rollback --yes");
+        return Ok(());
+    }
+    if ops::update_running() {
+        anyhow::bail!("an update is running; wait for it to end");
+    }
+    {
+        // Under the state's lock: nothing writes it meanwhile.
+        let _ctx = crate::ctx::Ctx::open()?;
+        for (file, name) in [
+            (paths::STATE_FILE, "state.toml"),
+            (paths::CONFIG_FILE, "config.toml"),
+        ] {
+            if let Ok(now) = std::fs::read_to_string(file) {
+                sys::write_file(&dir.join(format!("{name}.newer")), &now, 0o600, None)?;
+            }
+            if let Ok(then) = std::fs::read_to_string(dir.join(name)) {
+                sys::write_file(Path::new(file), &then, 0o600, None)?;
+            }
+        }
+    }
+    println!("setting up {version}");
+    let done = std::process::Command::new(&bin)
+        .arg("init")
+        .stdin(std::process::Stdio::null())
+        .status()?;
+    if !done.success() {
+        anyhow::bail!(
+            "{version} did not set itself up. Today's state and settings are in {}/*.newer",
+            dir.display()
+        );
+    }
+    println!("this hub is back on {version}");
+    Ok(())
+}
+
 pub fn update(check: bool) -> Result<()> {
     let info = ops::update_check();
     if let Some(e) = &info.error {

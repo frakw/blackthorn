@@ -50,6 +50,7 @@ pub fn init(opts: InitOpts) -> Result<()> {
     let me = std::env::current_exe()?.canonicalize()?;
     let target = Path::new(paths::THORN_BIN);
     if target.canonicalize().ok().as_deref() != Some(me.as_path()) {
+        keep_previous(target);
         install_file(&me, target)?;
         println!("installed {}", target.display());
     }
@@ -402,6 +403,52 @@ fn web_urls(listen: &[SocketAddr]) -> Vec<String> {
 
 /// Claude Code installed the usual way, in the home of whoever ran sudo, or
 /// root's.
+/// Before this thorn takes the place of another version: that one, and
+/// the state and settings as it wrote them, are kept to go back to
+/// (`thorn update --rollback`). An older thorn does not read what a newer
+/// one wrote, so the program alone would not do. Installing the same
+/// version again keeps what is there.
+fn keep_previous(target: &Path) {
+    if !target.is_file() {
+        return;
+    }
+    let version = std::process::Command::new(target)
+        .arg("--version")
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .unwrap_or_default();
+    if version == format!("thorn {}", env!("CARGO_PKG_VERSION")) {
+        return;
+    }
+    let dir = Path::new(paths::PREVIOUS_DIR);
+    let keep = || -> Result<()> {
+        sys::mkdir(dir, 0o700)?;
+        install_file(target, &dir.join("thorn"))?;
+        for (file, name) in [
+            (paths::STATE_FILE, "state.toml"),
+            (paths::CONFIG_FILE, "config.toml"),
+        ] {
+            if let Ok(text) = std::fs::read_to_string(file) {
+                sys::write_file(&dir.join(name), &text, 0o600, None)?;
+            }
+        }
+        sys::write_file(&dir.join("version"), &format!("{version}\n"), 0o600, None)
+    };
+    match keep() {
+        Ok(()) => println!(
+            "kept {} to go back to (sudo thorn update --rollback)",
+            if version.is_empty() {
+                "the version before"
+            } else {
+                &version
+            }
+        ),
+        Err(e) => eprintln!("keeping the version before this one: {e:#}"),
+    }
+}
+
 fn install_file(src: &Path, dest: &Path) -> Result<()> {
     let tmp = dest.with_extension("thorn-new");
     std::fs::copy(src, &tmp)

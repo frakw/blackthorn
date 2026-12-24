@@ -1554,5 +1554,20 @@ echo "$out" | grep -q "imported blackthorn" && ok "imported with the password" |
 [ "$(hub cat "/var/lib/blackthorn/spaces/$kr/marker")" = mine ] && ok "with the spaces' files" || fail "marker after sealed import"
 thorn status
 
+say "going back to the version before an update"
+thorn update --rollback 2>&1 | grep -q "no version to go back to" && ok "with nothing kept, it says so" || fail "rollback with nothing kept: $(thorn update --rollback 2>&1)"
+# As an update leaves it: the thorn it replaced, with the state and settings of then.
+hub sh -c 'mkdir -p -m 700 /var/lib/blackthorn/previous && cd /var/lib/blackthorn/previous && cp /usr/local/bin/thorn thorn && cp ../state.toml state.toml && cp /etc/blackthorn/config.toml config.toml && echo "thorn 0.0.1" > version'
+thorn new t1 --name t1-later >/dev/null
+out=$(thorn update --rollback 2>&1)
+echo "$out" | grep -q "Kept from before the last update.*thorn 0.0.1" && echo "$out" | grep -q -- "--rollback --yes" && ok "it says what going back means, and does nothing yet" || fail "rollback said: $out"
+thorn ls | grep -q "^t1-later " || fail "the dry run changed something"
+out=$(thorn update --rollback --yes 2>&1) || fail "rollback: $out"
+echo "$out" | grep -q "back on thorn 0.0.1" && ok "thorn update --rollback --yes goes back" || fail "rollback: $out"
+thorn ls | grep -q "^t1-main " && ! thorn ls | grep -q "^t1-later " && ok "to the spaces as they were then" || fail "spaces after going back: $(thorn ls)"
+hub grep -q "t1-later" /var/lib/blackthorn/previous/state.toml.newer && ok "and today's state is kept beside" || fail "no state.toml.newer"
+for _ in $(seq 20); do hub systemctl is-active --quiet blackthorn-api && break; sleep 1; done
+thorn status >/dev/null && ok "and the hub runs" || fail "status after going back: $(thorn status 2>&1 | tail -5)"
+
 pass_all=1
 printf '\nall %d checks passed\n' "$pass"

@@ -336,6 +336,13 @@ enum Cmd {
         /// Only say whether there is a newer release.
         #[arg(long)]
         check: bool,
+        /// Go back to the version the last update replaced, with the
+        /// spaces, machines and settings as they were then (says what
+        /// that means; --yes does it).
+        #[arg(long, conflicts_with = "check")]
+        rollback: bool,
+        #[arg(long, requires = "rollback")]
+        yes: bool,
     },
     /// Push notifications (ntfy): a machine trying to connect back, a space
     /// failing or needing login, blocks and root time ending, new releases.
@@ -1346,7 +1353,12 @@ fn run(cli: Cli) -> Result<()> {
             }
             Ok(())
         }
-        Cmd::Update { check } => config_cmd::update(check),
+        Cmd::Update {
+            rollback: true,
+            yes,
+            ..
+        } => config_cmd::rollback(yes),
+        Cmd::Update { check, .. } => config_cmd::update(check),
         Cmd::Secret(c) => match c {
             SecretCmd::Ls { space } => secret_ls(space.as_deref()),
             SecretCmd::Set {
