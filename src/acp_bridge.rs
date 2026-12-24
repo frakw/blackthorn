@@ -2116,14 +2116,22 @@ fn deliver(b: &Arc<Bridge>, id: &str, msg: &Queued) -> Result<()> {
             Some(l) if !l.stopped => {}
             _ => bail!("stopped before it was sent"),
         }
+        // One that waited its turn (`go_on`) and was taken back meanwhile.
+        let waited = msg.key != 0;
+        let still = |s: &Session| s.queue.iter().any(|q| q.key == msg.key);
+        if waited && !st.sessions.get(id).is_some_and(still) {
+            bail!("taken back before it was sent");
+        }
         let n = next_item(&mut st);
         if let Some(s) = st.sessions.get_mut(id) {
             s.updated = now();
             if s.title.is_empty() {
                 s.title = one_line(&msg.text, 80);
             }
+            // It leaves the saved queue only now, as it enters the chat's
+            // file: a bridge that ends before this still has it waiting.
+            s.queue.retain(|q| q.key != msg.key || !waited);
         }
-        b.save(&st);
         b.append(
             id,
             &[Line {
@@ -2137,6 +2145,7 @@ fn deliver(b: &Arc<Bridge>, id: &str, msg: &Queued) -> Result<()> {
                 },
             }],
         );
+        b.save(&st);
         st.live(id);
     }
     let b2 = b.clone();
@@ -2161,24 +2170,36 @@ fn go_on(b: &Arc<Bridge>, id: &str) {
         if !st.sessions.get(id).is_some_and(ready) || !claim(&mut st, id) {
             return;
         }
-        let Some(s) = st.sessions.get_mut(id) else {
+        // It stays in the queue until `deliver` has put it in the chat.
+        let Some(msg) = st.sessions.get(id).and_then(|s| s.queue.first().cloned()) else {
             return;
         };
-        let msg = s.queue.remove(0);
-        b.save(&st);
         msg
     };
     if let Err(e) = deliver(b, id, &msg) {
         log(&format!("chat {}: a queued message: {e:#}", short(id)));
-        {
+        // Still waiting: held, with why. Taken back meanwhile: nothing
+        // to say.
+        let waits = {
             let mut st = b.state.lock().expect("lock");
-            if let Some(s) = st.sessions.get_mut(id).filter(|s| !s.archived) {
-                s.queue.insert(0, msg);
-                s.held = true;
-            }
+            let waits = st
+                .sessions
+                .get_mut(id)
+                .filter(|s| s.queue.iter().any(|q| q.key == msg.key))
+                .map(|s| s.held = true)
+                .is_some();
             b.save(&st);
-        }
-        release(b, id, &format!("{e:#}"));
+            waits
+        };
+        release(
+            b,
+            id,
+            &if waits {
+                format!("{e:#}")
+            } else {
+                String::new()
+            },
+        );
     }
 }
 
