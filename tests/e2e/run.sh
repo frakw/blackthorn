@@ -1008,7 +1008,7 @@ C=$(csrf)
 r=$(web_post /space/t1-codex/codex-unlock --data-urlencode "csrf=$C" --data-urlencode "password=$PASSWORD" --data-urlencode "code=$(fresh_code $WEB_SECRET)")
 case "$r" in *"ok=unlocked"*) ok "the space page unlocks this browser for Codex";; *) fail "codex unlock: $r";; esac
 r=$(web_post /space/t1-codex/codex-new --data-urlencode "csrf=$C" --data-urlencode "text=run uptime on t1")
-cid2=${r##*/codex/}
+cid2=${r##*/chat/}
 case "$r" in */space/t1-codex/codex/chat/*) ok "a chat started on the web opens its page";; *) fail "codex web new: $r";; esac
 for _ in $(seq 10); do web_get "/space/t1-codex/codex/chat/$cid2" | grep -q "Codex asks to run" && break; sleep 1; done
 page=$(web_get "/space/t1-codex/codex/chat/$cid2")
@@ -1192,7 +1192,7 @@ web_get "/space/t1-antigravity/antigravity/chat/$gid" | grep -q 'class="codex-pa
 web_get /chats | grep -q "/space/t1-antigravity/antigravity/chat/$gid" && web_get /chats | grep -q "Antigravity · ready" && ok "the Chats page lists Antigravity chats" || fail "antigravity on chats page"
 C=$(csrf)
 r=$(web_post /space/t1-antigravity/codex-new --data-urlencode "csrf=$C" --data-urlencode "agent=antigravity" --data-urlencode "text=run uptime on t1")
-gid2=${r##*/antigravity/}
+gid2=${r##*/chat/}
 case "$r" in */space/t1-antigravity/antigravity/chat/*) ok "an Antigravity chat started on the web opens its page";; *) fail "antigravity web new: $r";; esac
 for _ in $(seq 10); do web_get "/space/t1-antigravity/antigravity/chat/$gid2" | grep -q "Antigravity asks to run" && break; sleep 1; done
 page=$(web_get "/space/t1-antigravity/antigravity/chat/$gid2")
@@ -1353,7 +1353,7 @@ thorn antigravity send t1-antigravity "$gid8" "hello again" >/dev/null 2>&1
 for _ in $(seq 15); do thorn antigravity show t1-antigravity "$gid8" | grep -q 'You said: \*\*hello again' && break; sleep 1; done
 thorn antigravity show t1-antigravity "$gid8" | grep -q 'You said: \*\*hello again' && ok "and the chat goes on" || fail "after the stubborn turn: $(thorn antigravity show t1-antigravity "$gid8" 2>&1 | tail -6)"
 r=$(admin curl -s -o /dev/null -w '%{redirect_url}' "http://$HUB:7180$agy?turns=9")
-case "$r" in */login\?next=%2Fspace%2Ft1-antigravity%2Fantigravity%2F"$gid"%3Fturns%3D9) ok "logged out, the chat's page leads to the login, which knows where to go back to";; *) fail "login next: $r";; esac
+case "$r" in */login\?next=%2Fspace%2Ft1-antigravity%2Fantigravity%2Fchat%2F"$gid"%3Fturns%3D9) ok "logged out, the chat's page leads to the login, which knows where to go back to";; *) fail "login next: $r";; esac
 admin curl -s "$r" | grep -q "name=\"next\" value=\"$agy?turns=9\"" && ok "and keeps it in its form" || fail "login form next"
 echo "AIzaSyNotARealKeyButLongEnough0123456" | thorni login t1-antigravity --api-key >/dev/null && ok "thorn login --api-key signs Antigravity in with a key" || fail "antigravity api key"
 A="$GH/.local/share/blackthorn-acp"; hub grep -q '^GEMINI_API_KEY=AIzaSyNotARealKey' "$A/env" && [ "$(hub stat -c '%U %a' "$A/env")" = "bt-$kg 600" ] && ok "kept for its environment, the space's own, 600" || fail "antigravity env: $(hub ls -l "$A" 2>&1)"
