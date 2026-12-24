@@ -386,8 +386,10 @@ pub fn hub_tools() -> Vec<&'static str> {
 }
 
 /// What `thorn _run` reads to start the agent. Root-owned, world-readable.
+/// A field it does not know is passed over: after an update the file is
+/// written by the new version while `thorn _run` and the bridges of
+/// spaces at work are still the one before, until they are restarted.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(deny_unknown_fields)]
 pub struct Launch {
     pub name: String,
     pub kind: LaunchKind,
