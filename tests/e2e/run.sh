@@ -1293,6 +1293,19 @@ shown=$(thorn antigravity show t1-antigravity "$gid9" 2>&1)
 echo "$shown" | grep -q "\[note\] cut short" && ok "a turn the bridge ended in is marked as cut short" || fail "cut short: $shown"
 hub grep -q "working slowly" "$GH/.local/share/blackthorn-acp/$gid9.jsonl" && ok "with what Antigravity had said" || fail "turn lost: $(hub cat "$GH/.local/share/blackthorn-acp/$gid9.jsonl" 2>&1 | tail -5)"
 hub test -e "$GH/.local/share/blackthorn-acp/$gid9.turn.json" && fail "the kept turn stayed" || ok "and is kept once"
+# An agent that goes on when told to stop is not waited on for ever.
+out=$(thorn antigravity new t1-antigravity "stubborn work")
+gid8=$(echo "$out" | awk '/started chat/{print $3}')
+for _ in $(seq 10); do thorn antigravity chats t1-antigravity | grep "$gid8" | grep -q "working" && break; sleep 1; done
+sleep 4
+thorn antigravity stop t1-antigravity "$gid8" >/dev/null
+sleep 17
+for _ in $(seq 30); do thorn antigravity chats t1-antigravity >/dev/null 2>&1 && break; sleep 1; done
+thorn antigravity chats t1-antigravity | grep "$gid8" | grep -q "working" && fail "a turn that ignores the stop goes on: $(thorn antigravity chats t1-antigravity)" || ok "a turn that ignores the stop is ended"
+thorn antigravity show t1-antigravity "$gid8" 2>&1 | grep -q "\[note\] cut short" && ok "and says how it ended" || fail "stubborn: $(thorn antigravity show t1-antigravity "$gid8" 2>&1 | tail -6)"
+thorn antigravity send t1-antigravity "$gid8" "hello again" >/dev/null 2>&1
+for _ in $(seq 15); do thorn antigravity show t1-antigravity "$gid8" | grep -q 'You said: \*\*hello again' && break; sleep 1; done
+thorn antigravity show t1-antigravity "$gid8" | grep -q 'You said: \*\*hello again' && ok "and the chat goes on" || fail "after the stubborn turn: $(thorn antigravity show t1-antigravity "$gid8" 2>&1 | tail -6)"
 r=$(admin curl -s -o /dev/null -w '%{redirect_url}' "http://$HUB:7180$agy?turns=9")
 case "$r" in */login\?next=%2Fspace%2Ft1-antigravity%2Fantigravity%2F"$gid"%3Fturns%3D9) ok "logged out, the chat's page leads to the login, which knows where to go back to";; *) fail "login next: $r";; esac
 admin curl -s "$r" | grep -q "name=\"next\" value=\"$agy?turns=9\"" && ok "and keeps it in its form" || fail "login form next"

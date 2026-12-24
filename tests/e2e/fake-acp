@@ -9,6 +9,7 @@ ACP=$(cat <<'PY'
 #   "run ..."   asks permission to run `ssh t1 uptime` ("run: CMD": CMD), then
 #               "runs" it or not;
 #   "slow ..."  works until cancelled;
+#   "stubborn ..." works, and goes on when cancelled;
 #   "pause ..." works three seconds, then answers;
 #   "name ..."  names the chat (session_info_update);
 #   anything else is answered at once ("You said: ...").
@@ -29,6 +30,7 @@ def load():
 
 sessions = load()  # id -> [[role, text], ...]
 waiting = {}  # session -> (prompt request id, what)
+stubborn = set()  # sessions that go on when cancelled
 asked = {}  # our request id -> session
 next_id = [1000]
 
@@ -119,6 +121,10 @@ def prompt(rid, p):
     if text.startswith("slow"):
         note(sid, {"sessionUpdate": "agent_thought_chunk", "content": {"type": "text", "text": "working slowly"}})
         return
+    if text.startswith("stubborn"):
+        note(sid, {"sessionUpdate": "agent_thought_chunk", "content": {"type": "text", "text": "not listening"}})
+        stubborn.add(sid)
+        return
     if text.startswith("pause"):
         def done():
             if sid in waiting:
@@ -168,7 +174,7 @@ def handle(m):
     if method == "session/cancel":
         sid = p.get("sessionId")
         record("session/cancel")
-        if sid in waiting:
+        if sid in waiting and sid not in stubborn:
             end(sid, "cancelled")
         return
     if mid is None:

@@ -50,6 +50,8 @@ const MAX_DIFF: usize = 30_000;
 const MAX_PICTURE: u64 = 8 << 20;
 const QUICK: Duration = Duration::from_secs(15);
 const SLOW: Duration = Duration::from_secs(90);
+/// How long an agent has to stop a turn it was told to stop.
+const STOP_WAIT: Duration = Duration::from_secs(15);
 /// A turn may go on a long time; the bridge waits.
 const TURN: Duration = Duration::from_secs(48 * 3600);
 /// The most messages that wait their turn in a chat.
@@ -2226,7 +2228,7 @@ fn deliver(b: &Arc<Bridge>, id: &str, msg: &Queued) -> Result<()> {
             msg.with.effort
         ));
     }
-    {
+    let turn = {
         let mut st = b.state.lock().expect("lock");
         match st.live.get(id) {
             Some(l) if !l.stopped => {}
@@ -2262,8 +2264,8 @@ fn deliver(b: &Arc<Bridge>, id: &str, msg: &Queued) -> Result<()> {
             }],
         );
         b.save(&st);
-        st.live(id);
-    }
+        st.live(id).turn
+    };
     let b2 = b.clone();
     let id2 = id.to_string();
     std::thread::spawn(move || {
@@ -2272,7 +2274,7 @@ fn deliver(b: &Arc<Bridge>, id: &str, msg: &Queued) -> Result<()> {
             json!({"sessionId": id2, "prompt": prompt}),
             TURN,
         );
-        finish(&b2, &id2, r);
+        finish(&b2, &id2, turn, r);
         go_on(&b2, &id2);
     });
     Ok(())
@@ -2320,9 +2322,13 @@ fn go_on(b: &Arc<Bridge>, id: &str) {
 }
 
 /// A turn ended: what it said goes to the chat's file, with how it ended
-/// if not well.
-fn finish(b: &Bridge, id: &str, r: std::result::Result<Value, RpcError>) {
+/// if not well. `turn`: which one; one given up already (`stop`) ends
+/// once only, whatever the agent answers later.
+fn finish(b: &Bridge, id: &str, turn: u64, r: std::result::Result<Value, RpcError>) {
     let mut st = b.state.lock().expect("lock");
+    if !st.live.get(id).is_some_and(|l| l.working && l.turn == turn) {
+        return;
+    }
     let n = next_item(&mut st);
     let Some(l) = st.live.get_mut(id) else {
         return;
@@ -2386,21 +2392,61 @@ fn finish(b: &Bridge, id: &str, r: std::result::Result<Value, RpcError>) {
 }
 
 /// Stops a turn: the agent is told, and what it waits on is cancelled.
-fn stop(b: &Bridge, id: &str) -> Result<()> {
-    let waiting: Vec<Pending> = {
+fn stop(b: &Arc<Bridge>, id: &str) -> Result<()> {
+    let (waiting, turn): (Vec<Pending>, u64) = {
         let mut st = b.state.lock().expect("lock");
         let (mine, rest): (Vec<Pending>, Vec<Pending>) = std::mem::take(&mut st.pending)
             .into_iter()
             .partition(|p| p.session == id);
         st.pending = rest;
-        st.live(id).stopped = true;
-        mine
+        let l = st.live(id);
+        l.stopped = true;
+        (mine, l.turn)
     };
     for p in waiting {
         let _ = b.write(&json!({"jsonrpc": "2.0", "id": p.rpc,
             "result": {"outcome": {"outcome": "cancelled"}}}));
     }
-    b.notify("session/cancel", json!({"sessionId": id}))
+    b.notify("session/cancel", json!({"sessionId": id}))?;
+    // An agent that does not answer the stop is not waited on for ever.
+    let (b, id) = (b.clone(), id.to_string());
+    std::thread::spawn(move || {
+        std::thread::sleep(STOP_WAIT);
+        let (stuck, others) = {
+            let st = b.state.lock().expect("lock");
+            let at_work = |l: &Live| l.working;
+            (
+                st.live
+                    .get(&id)
+                    .is_some_and(|l| l.working && l.turn == turn),
+                st.live.iter().any(|(k, l)| *k != id && at_work(l)),
+            )
+        };
+        if !stuck {
+            return;
+        }
+        log(&format!(
+            "chat {}: {} did not stop when told",
+            short(&id),
+            b.who
+        ));
+        if others {
+            // It is at work in other chats: this one is given up, for a
+            // person to go on in.
+            let message = format!(
+                "{} did not stop when told. It may still be at this: restart the space to end it for sure.",
+                b.who
+            );
+            finish(&b, &id, turn, Err(RpcError { code: 0, message }));
+        } else {
+            // Nothing else to lose: it is ended, and started anew. The
+            // turn is kept, marked as cut short (`recover_turns`).
+            log(&format!("ending {}, to start it anew", b.who));
+            keep_turns(&b);
+            std::process::exit(1);
+        }
+    });
+    Ok(())
 }
 
 /// The option of the first kind the agent offers.
@@ -2415,7 +2461,7 @@ fn option_of(params: &Value, kinds: &[&str]) -> Option<String> {
 
 /// Answers a permission request: accept (once), session (always, in this
 /// chat as the agent sees it), decline, or cancel (and stop the turn).
-fn answer(b: &Bridge, id: &str, req: &Value) -> Result<()> {
+fn answer(b: &Arc<Bridge>, id: &str, req: &Value) -> Result<()> {
     let key = req["ask"].as_u64().unwrap_or(0);
     let decision = req["decision"].as_str().unwrap_or("");
     let p = {
