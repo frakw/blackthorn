@@ -1537,7 +1537,8 @@ fn map_page(c: &Ctx, flash: &Flash) -> Reply {
         t("Drag boxes to arrange them; drag the background to pan."),
         map::svg(&o),
         t("running"),
-        t("needs login"),
+        // One colour for both: each waits for a person.
+        format_args!("{} / {}", t("needs login"), t("waiting for you")),
         t("stopped"),
         t("failed"),
         t("read-only login"),
