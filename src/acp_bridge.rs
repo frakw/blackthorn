@@ -1889,7 +1889,13 @@ fn handle(b: &Arc<Bridge>, req: &Value) -> Result<Value> {
                 // Not past those about to go, between two turns.
                 let others = |s: &Session| !s.held && !s.queue.is_empty();
                 let wait = st.sessions.get(&id).is_some_and(others);
-                if wait || !claim(&mut st, &id) {
+                // A chat from before the agent last started is loaded
+                // first, which can take minutes: the message waits its
+                // turn meanwhile, so that this answers at once. Kept
+                // waiting for an answer, the hub gave up and said it had
+                // failed; sent again, it went twice.
+                let cold = !st.open.contains(&id);
+                if wait || cold || !claim(&mut st, &id) {
                     msg.key = next_item(&mut st);
                     let s = st.sessions.get_mut(&id).context("no such chat")?;
                     if s.queue.len() >= MAX_QUEUE {
