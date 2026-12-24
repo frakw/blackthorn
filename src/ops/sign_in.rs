@@ -683,6 +683,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_bridges_terminal_names_no_account() {
+        assert_eq!(
+            hide_emails("remote control: signed in as jane.doe+x@example.co.uk, ready"),
+            "remote control: signed in as j…@example.co.uk, ready"
+        );
+        assert_eq!(
+            hide_emails("a@b.io and <Bob_1@mail.example.com>."),
+            "a…@b.io and <B…@mail.example.com>."
+        );
+        // What is no address stays as it is.
+        for same in [
+            "git@github.com:me/repo.git is an address too",
+            "user@host",
+            "@mention and 5 @ 3",
+            "ssh t1 uptime",
+            "",
+            "名前@例え",
+        ] {
+            let hidden = hide_emails(same);
+            if same.starts_with("git@") {
+                assert_eq!(hidden, "g…@github.com:me/repo.git is an address too");
+            } else {
+                assert_eq!(hidden, same);
+            }
+        }
+    }
+
+    #[test]
     fn the_link_a_sign_in_shows() {
         let screen = "To sign in, open this page and enter the code:\n\n  https://accounts.x.ai/device\n\n  Code: WXYZ-1234\n";
         assert_eq!(

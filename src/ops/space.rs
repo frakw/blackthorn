@@ -1094,13 +1094,59 @@ pub fn space_disconnect(name: &str, host: &str) -> Result<String> {
 /// The text on the space's terminal right now.
 pub fn space_screen(name: &str, agent: Option<&str>) -> Result<String> {
     sys::require_root()?;
-    let (_, state) = ctx::read_only()?;
+    let (cfg, state) = ctx::read_only()?;
     let s = state.space(name)?.pick(agent)?;
     let sock = paths::tmux_socket(&s.key);
     if !sock.exists() {
         bail!("space {name} is not running");
     }
-    capture(&s.key, &sock)
+    let screen = capture(&s.key, &sock)?;
+    // A bridge's terminal is its log: what the agent's own programs say
+    // there can name the account it is signed in with (Antigravity's
+    // Remote Control does), and the page is also for those a space is
+    // shared with.
+    Ok(if cfg.bridged(&s.agent) {
+        hide_emails(&screen)
+    } else {
+        screen
+    })
+}
+
+/// `text` with each e-mail address down to its first letter and its
+/// domain ("j…@example.com").
+pub fn hide_emails(text: &str) -> String {
+    let b = text.as_bytes();
+    let local = |c: u8| c.is_ascii_alphanumeric() || b"._%+-".contains(&c);
+    let domain = |c: u8| c.is_ascii_alphanumeric() || b".-".contains(&c);
+    let mut out = String::with_capacity(text.len());
+    let mut done = 0;
+    for (at, _) in text.match_indices('@') {
+        if at < done {
+            continue;
+        }
+        let mut start = at;
+        while start > done && local(b[start - 1]) {
+            start -= 1;
+        }
+        let mut end = at + 1;
+        while end < b.len() && domain(b[end]) {
+            end += 1;
+        }
+        let host = text[at + 1..end].trim_end_matches(['.', '-']);
+        let tld = host.rsplit('.').next().unwrap_or("");
+        if start == at
+            || !host.contains('.')
+            || tld.len() < 2
+            || !tld.bytes().all(|c| c.is_ascii_alphabetic())
+        {
+            continue;
+        }
+        out.push_str(&text[done..start + 1]);
+        out.push('…');
+        done = at;
+    }
+    out.push_str(&text[done..]);
+    out
 }
 
 /// The text on a tmux pane of the space with this key (its own server, or
