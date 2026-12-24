@@ -229,6 +229,55 @@ struct Seen {
     /// The hub's own clock was said to be out of sync.
     #[serde(default)]
     hub_clock: bool,
+    /// Notices that could not be sent: tried again each minute, for a day.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    unsent: Vec<Unsent>,
+}
+
+/// A notice waiting to be sent.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct Unsent {
+    title: String,
+    body: String,
+    tags: String,
+    /// Unix seconds of the first try.
+    since: u64,
+}
+
+/// How long a notice that cannot be sent is kept, and how many of them.
+const UNSENT_FOR: u64 = 24 * 3600;
+const UNSENT_MOST: usize = 50;
+
+/// Sends the notices still waiting, then the new ones; those that fail
+/// wait for the next minute (a day at most). What still waits.
+fn deliver(
+    waiting: Vec<Unsent>,
+    new: Vec<(String, String, &str)>,
+    now: u64,
+    mut send: impl FnMut(&str, &str, &str) -> Result<()>,
+) -> Vec<Unsent> {
+    let all = waiting
+        .into_iter()
+        .filter(|u| now.saturating_sub(u.since) < UNSENT_FOR)
+        .chain(new.into_iter().map(|(title, body, tags)| Unsent {
+            title,
+            body,
+            tags: tags.to_string(),
+            since: now,
+        }));
+    let mut left = Vec::new();
+    for u in all {
+        if let Err(e) = send(&u.title, &u.body, &u.tags) {
+            // Said once, not every minute of a day.
+            if u.since == now {
+                eprintln!("{e:#}; trying again each minute, for a day");
+            }
+            left.push(u);
+        }
+    }
+    let over = left.len().saturating_sub(UNSENT_MOST);
+    left.drain(..over);
+    left
 }
 
 /// How full a disk is, from the share of it still free: "" (fine), "low"
@@ -435,11 +484,16 @@ pub fn tick(
             ));
         }
     }
-    for (title, body, tags) in msgs {
-        if let Err(e) = send(&n, &format!("{host}: {title}"), &body, tags) {
-            eprintln!("{e:#}");
-        }
-    }
+    let msgs = msgs
+        .into_iter()
+        .map(|(title, body, tags)| (format!("{host}: {title}"), body, tags))
+        .collect();
+    seen.unsent = deliver(
+        std::mem::take(&mut seen.unsent),
+        msgs,
+        t,
+        |title, body, tags| send(&n, title, body, tags),
+    );
     if let Ok(text) = toml::to_string(&seen) {
         let _ = sys::write_file(Path::new(paths::NOTIFY_SEEN_FILE), &text, 0o600, None);
     }
@@ -551,6 +605,48 @@ pub fn cmd_test() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_notice_that_failed_is_sent_later_once() {
+        let mut sent: Vec<String> = Vec::new();
+        let new = vec![(
+            "a: space x failed".to_string(),
+            "body".to_string(),
+            "rotating_light",
+        )];
+        // The service is down.
+        let left = deliver(Vec::new(), new, 1000, |_, _, _| bail!("down"));
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].since, 1000);
+        // Still down a minute on; then up.
+        let left = deliver(left, Vec::new(), 1060, |_, _, _| bail!("down"));
+        assert_eq!(left.len(), 1);
+        let left = deliver(left, Vec::new(), 1120, |t, _, tags| {
+            sent.push(format!("{t} [{tags}]"));
+            Ok(())
+        });
+        assert!(left.is_empty());
+        let left = deliver(left, Vec::new(), 1180, |t, _, _| {
+            sent.push(t.to_string());
+            Ok(())
+        });
+        assert!(left.is_empty());
+        assert_eq!(sent, ["a: space x failed [rotating_light]"]);
+        // After a day it is given up, and the oldest go first when many wait.
+        let old = vec![Unsent {
+            title: "t".into(),
+            body: "b".into(),
+            tags: "x".into(),
+            since: 0,
+        }];
+        assert!(deliver(old, Vec::new(), UNSENT_FOR, |_, _, _| bail!("down")).is_empty());
+        let many: Vec<_> = (0..60)
+            .map(|i| (format!("n{i}"), String::new(), "x"))
+            .collect();
+        let left = deliver(Vec::new(), many, 5, |_, _, _| bail!("down"));
+        assert_eq!(left.len(), UNSENT_MOST);
+        assert_eq!(left[0].title, "n10");
+    }
 
     #[test]
     fn a_fuller_disk_is_said_once_and_again_only_when_fuller() {
