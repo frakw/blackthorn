@@ -221,6 +221,10 @@ The web UI is the everyday way to run blackthorn, on a laptop or a phone:
   whether they are online; Tailscale on the hub (install, sign in, its
   state, its own web interface); and the blackthorn version, with one-click
   updates.
+- **On a phone's home screen**: the hub names itself, its icon and how it
+  opens to the browser. *Add to Home Screen* (in Safari's Share menu, or
+  Chrome's menu) puts it there, and it opens in a window of its own.
+  Chrome installs a site as an app only over HTTPS (`thorn web https`).
 - **Notifications** (on the Settings page): pushed to your phone through
   [ntfy](https://ntfy.sh) (ntfy.sh or your own server) when a managed
   machine tries to connect to the hub, a space fails or must sign in again,

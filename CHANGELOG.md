@@ -17,6 +17,10 @@ imported into a newer one.
 - `thorn doctor` checks what the hub needs to work and says what to do
   about each finding; `thorn doctor --report` adds what someone helping
   you needs to see, with e-mail addresses and long keys cut short.
+- The web UI can be put on a phone's home screen: it has a manifest and
+  icons, and opens there in a window of its own.
+- A page for a space, a machine or an address that is not there leads to
+  where such things are listed.
 
 ### 0.39
 

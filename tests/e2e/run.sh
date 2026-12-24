@@ -265,6 +265,12 @@ say "settings, from the web and the command line"
 web_get /settings | grep -q 'name="inbound.admin_from"' && ok "the settings page lists admin_from" || fail "settings page"
 web_get / | grep -q "v$(thorn --version | cut -d' ' -f2)<" && ok "the web UI shows its version" || fail "version in the web UI"
 admin curl -s "http://$HUB:7180/static/logo.svg" | grep -q "<svg" && ok "the logo is served" || fail "logo"
+# What a phone needs to put the hub on its home screen, reachable before a
+# login (a browser fetches a manifest without the page's cookies).
+m=$(admin curl -s -D - "http://$HUB:7180/static/app.webmanifest")
+echo "$m" | grep -qi "^content-type: application/manifest+json" && echo "$m" | grep -q '"display": "standalone"' && ok "the web app manifest is served" || fail "manifest: $m"
+[ "$(admin curl -s "http://$HUB:7180/static/icon-512.png" | head -c 4 | tail -c 3)" = PNG ] && [ "$(admin curl -s "http://$HUB:7180/static/apple-touch-icon.png" | head -c 4 | tail -c 3)" = PNG ] && ok "with its icons" || fail "icons"
+admin curl -s "http://$HUB:7180/login" | grep -q '<link rel="manifest" href="/static/app.webmanifest">' && admin curl -sI "http://$HUB:7180/login" | grep -qi "content-security-policy:.*manifest-src 'self'" && ok "and pages name it, as the policy lets them" || fail "manifest link"
 # The hub's own files are asked for under an address that changes with them, and kept.
 src=$(web_get / | grep -o '/static/app\.js?v=[0-9a-f]*' | head -1)
 [ -n "$src" ] && admin curl -s -o /dev/null -D - "http://$HUB:7180$src" | grep -qi "^cache-control: .*immutable" && ok "a browser may keep the script" || fail "script cache: $src $(admin curl -s -o /dev/null -D - "http://$HUB:7180$src" | head -12)"

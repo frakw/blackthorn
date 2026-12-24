@@ -255,7 +255,7 @@ fn handle(req: http::Request) -> http::Response {
         _ => "no-store",
     };
     let mut headers: Vec<(String, String)> = [
-        ("Content-Security-Policy", "default-src 'none'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"),
+        ("Content-Security-Policy", "default-src 'none'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; manifest-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"),
         ("X-Content-Type-Options", "nosniff"),
         ("Referrer-Policy", "no-referrer"),
         ("X-Frame-Options", "DENY"),
@@ -433,6 +433,17 @@ fn route(
         }
         ("GET", "/static/chat-licenses.txt") => return Reply::Text(CHAT_LICENSES.into()),
         ("GET", "/static/logo.svg") => return Reply::Asset("image/svg+xml", LOGO_FILE),
+        // For a phone's home screen ("Add to Home Screen" makes the hub
+        // an app of its own there): what it is called and how it opens,
+        // and its icons (drawn from the logo by assets/icons.py).
+        ("GET", "/static/app.webmanifest") => {
+            return Reply::Asset("application/manifest+json", MANIFEST)
+        }
+        ("GET", "/static/icon-192.png") => return Reply::Picture("image/png", ICON_192.to_vec()),
+        ("GET", "/static/icon-512.png") => return Reply::Picture("image/png", ICON_512.to_vec()),
+        ("GET", "/static/apple-touch-icon.png") => {
+            return Reply::Picture("image/png", ICON_APPLE.to_vec())
+        }
         ("GET", "/login") => {
             return login_page(query.get("err").map(|s| s.as_str()), f(query, "next"))
         }
@@ -1093,7 +1104,13 @@ fn page_with(c: &Ctx, title: &str, body: &str, flash: &Flash, head: &str) -> Str
         "<!doctype html><html lang=\"{lang}\"><head><meta charset=\"utf-8\">\
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
          <title>{} · blackthorn</title><link rel=\"stylesheet\" href=\"/static/app.css?v={css}\">\
-         <link rel=\"icon\" href=\"/static/logo.svg?v={logo}\" type=\"image/svg+xml\">{head}{messages}\
+         <link rel=\"icon\" href=\"/static/logo.svg?v={logo}\" type=\"image/svg+xml\">\
+         <link rel=\"manifest\" href=\"/static/app.webmanifest\">\
+         <link rel=\"apple-touch-icon\" href=\"/static/apple-touch-icon.png\">\
+         <meta name=\"apple-mobile-web-app-title\" content=\"blackthorn\">\
+         <meta name=\"theme-color\" content=\"#f6f6f3\" media=\"(prefers-color-scheme: light)\">\
+         <meta name=\"theme-color\" content=\"#121614\" media=\"(prefers-color-scheme: dark)\">\
+         {head}{messages}\
          <script src=\"/static/app.js?v={js}\" defer></script></head><body{}>\
          <header class=\"top\"><div class=\"bar\"><a class=\"brand\" href=\"/\">{LOGO}blackthorn</a>\
          <span class=\"version\" title=\"{}\">v{VERSION}</span></div>{nav}</header>\
@@ -1114,6 +1131,26 @@ const LOGO: &str =
     <path class=\"logo-branch\" d=\"M5 24.6 L7.4 22.2 L1.6 17.2 Z\"/>\
     <circle class=\"logo-berry\" cx=\"10.6\" cy=\"12.4\" r=\"6\"/></svg>";
 const LOGO_FILE: &str = include_str!("../assets/logo.svg");
+const ICON_192: &[u8] = include_bytes!("../assets/icon-192.png");
+const ICON_512: &[u8] = include_bytes!("../assets/icon-512.png");
+const ICON_APPLE: &[u8] = include_bytes!("../assets/apple-touch-icon.png");
+/// Opens at the map, in a window of its own (no address bar). The colours
+/// are the light page's; a phone in the dark takes the page's own
+/// theme-color once it is open.
+const MANIFEST: &str = r##"{
+  "name": "blackthorn",
+  "short_name": "blackthorn",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f6f6f3",
+  "theme_color": "#f6f6f3",
+  "icons": [
+    {"src": "/static/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable"},
+    {"src": "/static/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"}
+  ]
+}
+"##;
 
 fn csrf(c: &Ctx) -> String {
     format!(
