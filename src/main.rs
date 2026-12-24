@@ -404,6 +404,9 @@ enum Cmd {
         /// The installer ended in an error.
         #[arg(long)]
         failed: bool,
+        /// The version the update started from, e.g. 0.36.0.
+        #[arg(long)]
+        from: String,
     },
     #[command(name = "_certs", hide = true)]
     Certs,
@@ -1605,7 +1608,7 @@ fn run(cli: Cli) -> Result<()> {
         Cmd::AcpBridge { key } => acp_bridge::run(&key),
         Cmd::LoadKeys { key } => init_cmd::load_keys(&key),
         Cmd::Tick => init_cmd::tick(),
-        Cmd::Updated { failed } => config_cmd::updated(failed),
+        Cmd::Updated { failed, from } => config_cmd::updated(failed, &from),
         Cmd::Certs => init_cmd::certs_tick(),
         Cmd::Api => api::serve(),
         Cmd::WebServe => web::serve(),

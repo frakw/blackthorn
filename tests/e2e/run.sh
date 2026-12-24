@@ -416,7 +416,9 @@ thorn _tick >/dev/null 2>&1
 has_window && ok "a chat used lately keeps its window" || fail "a fresh chat was closed"
 hub sh -c "touch -d '3 hours ago' /var/lib/blackthorn/spaces/$k1/.claude/projects/*/$fid.jsonl"
 out=$(thorn _tick 2>&1)
-echo "$out" | grep -q "closed the chat ${fid%%-*} after 2 hours" && ! has_window && ok "one idle for longer is closed by the tick" || fail "idle chat: $out"
+# (The hub's own timer may have been the tick that closed it.)
+for _ in $(seq 15); do has_window || break; sleep 1; done
+has_window && fail "idle chat: $out" || ok "one idle for longer is closed by the tick"
 thorn chat ls t1-claude | grep -q "named web\|first words here" && ok "and stays in the list" || fail "closed chat left the list: $(thorn chat ls t1-claude)"
 thorn log t1-claude | grep -q "the hub.*closed its window after 2 hours" && ok "and the space's log says so" || fail "idle close not logged: $(thorn log t1-claude | tail -4)"
 thorn config set keep.chat_idle_hours 0 >/dev/null
@@ -425,6 +427,7 @@ hub grep -q "chat_idle_hours" /etc/blackthorn/config.toml && fail "0 stayed in t
 hub sh -c "mkdir -p -m 700 /var/lib/blackthorn/archive/old-space-0000 /var/lib/blackthorn/archive/new-space-0000 && touch -d '9 days ago' /var/lib/blackthorn/archive/old-space-0000"
 hub runuser -u "bt-$k1" -- sh -c "cd '$w/.uploads' && touch -d '9 days ago' 1-old.txt && touch 2-new.txt"
 thorn config set keep.archive_days 7 >/dev/null; thorn config set keep.upload_days 7 >/dev/null
+hub rm -f /var/lib/blackthorn/cleared.stamp
 out=$(thorn _tick 2>&1)
 hub test -e /var/lib/blackthorn/archive/old-space-0000 && fail "an old archive stayed: $out" || ok "what a deleted space left goes after its days"
 hub test -d /var/lib/blackthorn/archive/new-space-0000 && ok "a newer one stays" || fail "a new archive went"
@@ -1599,9 +1602,14 @@ hub grep -q "t1-later" /var/lib/blackthorn/previous/state.toml.newer && ok "and 
 for _ in $(seq 20); do hub systemctl is-active --quiet blackthorn-api && break; sleep 1; done
 thorn status >/dev/null && ok "and the hub runs" || fail "status after going back: $(thorn status 2>&1 | tail -5)"
 # The last step of an update: the hub answers, or the version before comes back.
-thorn _updated 2>&1 | grep -q "is in place and the hub answers" && ok "an update that works is left in place" || fail "_updated: $(thorn _updated 2>&1)"
+thorn _updated --from 0.0.1 2>&1 | grep -q "is in place and the hub answers" && ok "an update that works is left in place" || fail "_updated: $(thorn _updated --from 0.0.1 2>&1)"
 thorn new t1 --name t1-broken >/dev/null
-out=$(thorn _updated --failed 2>&1) && fail "a failed update was reported as fine: $out"
+# One that never replaced the program has nothing to undo (what is kept is from an update before it).
+out=$(thorn _updated --failed --from "$(thorn --version | awk '{print $2}')" 2>&1) && fail "a failed update was reported as fine: $out"
+echo "$out" | grep -q "still on thorn" && thorn ls | grep -q "^t1-broken " && ok "an update that failed before it replaced anything undoes nothing" || fail "_updated --failed, same version: $out"
+out=$(thorn _updated --failed --from 9.9.9 2>&1) && fail "a failed update was reported as fine: $out"
+echo "$out" | grep -q "was not kept to go back to" && thorn ls | grep -q "^t1-broken " && ok "nor does it go back to a version it did not come from" || fail "_updated --failed, another version: $out"
+out=$(thorn _updated --failed --from 0.0.1 2>&1) && fail "a failed update was reported as fine: $out"
 echo "$out" | grep -q "the hub is back on the version before" && ok "one that failed is undone by itself" || fail "_updated --failed: $out"
 for _ in $(seq 20); do hub systemctl is-active --quiet blackthorn-api && break; sleep 1; done
 thorn ls | grep -q "^t1-main " && ! thorn ls | grep -q "^t1-broken " && ok "with the state from before it" || fail "spaces after an undone update: $(thorn ls)"

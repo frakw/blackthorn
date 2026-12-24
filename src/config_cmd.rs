@@ -82,21 +82,38 @@ pub fn rollback(yes: bool) -> Result<()> {
 /// and the settings, and its API is up and takes connections.
 fn healthy() -> Result<()> {
     crate::ctx::read_only()?;
-    let api = "blackthorn-api.service";
+    let api = crate::units::API;
     let state = crate::sys::unit_state(api);
     if state != "active" {
         anyhow::bail!("{api} is {state}");
+    }
+    // The web UI is not on every hub: only one that fell counts.
+    let web = crate::units::WEB;
+    if crate::sys::unit_state(web) == "failed" {
+        anyhow::bail!("{web} failed");
     }
     std::os::unix::net::UnixStream::connect(crate::paths::API_SOCKET)
         .map(|_| ())
         .map_err(|e| anyhow::anyhow!("the API takes no connection: {e}"))
 }
 
-/// The last step of an update (`thorn _updated`, run by the new version):
-/// if the hub does not answer within a minute, the version before comes
-/// back, with the state and settings it wrote.
-pub fn updated(failed: bool) -> Result<()> {
+/// The last step of an update (`thorn _updated`, run by whichever thorn
+/// the installer left in place): if the hub does not answer within a
+/// minute, the version the update started `from` comes back, with the
+/// state and settings it wrote.
+pub fn updated(failed: bool, from: &str) -> Result<()> {
     crate::sys::require_root()?;
+    let here = env!("CARGO_PKG_VERSION");
+    if from == here {
+        // The installer never got to replace the program (no download,
+        // say): the hub is as it was, and what is kept from an update
+        // before this one is not this one's to go back to.
+        if failed {
+            anyhow::bail!("the update did not work; this hub is still on thorn {here}, as it was");
+        }
+        println!("thorn {here} is in place");
+        return Ok(());
+    }
     let mut why = "the installer ended in an error".to_string();
     if !failed {
         for i in 0..20 {
@@ -115,7 +132,20 @@ pub fn updated(failed: bool) -> Result<()> {
             }
         }
     }
-    eprintln!("the update did not work ({why}): going back to the version before");
+    // Only what this very update kept.
+    let kept =
+        std::fs::read_to_string(std::path::Path::new(crate::paths::PREVIOUS_DIR).join("version"))
+            .unwrap_or_default();
+    if kept.trim() != format!("thorn {from}") {
+        anyhow::bail!(
+            "the update did not work ({why}), and thorn {from} was not kept to go back to ({} holds {:?}): \
+             see journalctl -u {}",
+            crate::paths::PREVIOUS_DIR,
+            kept.trim(),
+            ops::UPDATE_UNIT
+        );
+    }
+    eprintln!("the update did not work ({why}): going back to thorn {from}");
     rollback_now()?;
     anyhow::bail!("the update did not work ({why}); the hub is back on the version before")
 }

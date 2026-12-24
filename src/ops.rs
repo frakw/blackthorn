@@ -2980,8 +2980,9 @@ pub fn update_start() -> Result<String> {
         "set -e; f=$(mktemp); trap 'rm -f \"$f\"' EXIT; \
          curl -fsSL --proto '=https' -o \"$f\" {RELEASES}/download/{tag}/install.sh; \
          how=; sh \"$f\" --version {tag} --no-claude </dev/null || how=--failed; \
-         {} _updated $how",
-        paths::THORN_BIN
+         {} _updated --from {} $how",
+        paths::THORN_BIN,
+        env!("CARGO_PKG_VERSION")
     );
     sys::run(
         "systemd-run",
