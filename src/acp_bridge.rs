@@ -319,6 +319,8 @@ struct Bridge {
     key: String,
     /// When the agent was last asked what it offers (one at a time).
     asked: Mutex<u64>,
+    /// Chats' files as last read (see `turns_of`).
+    read: Mutex<HashMap<String, ChatRead>>,
 }
 
 impl Bridge {
@@ -678,6 +680,7 @@ pub fn run(key: &str) -> Result<()> {
         who,
         key: key.to_string(),
         asked: Mutex::new(0),
+        read: Mutex::new(HashMap::new()),
     });
     let stdout = child.stdout.take().context("agent stdout")?;
     let stderr = child.stderr.take().context("agent stderr")?;
@@ -2578,6 +2581,44 @@ fn list(b: &Bridge, archived: bool) -> Vec<Chat> {
 }
 
 /// A chat's items in its file, a turn starting at each message sent.
+/// A chat's file as last read: its size and time then, how many turns
+/// came before the ones kept, and those (the latest `KEPT_TURNS`).
+type ChatRead = (
+    (u64, Option<std::time::SystemTime>),
+    usize,
+    Arc<Vec<Vec<Item>>>,
+);
+
+/// The most turns a page asks for (`feed`).
+const KEPT_TURNS: usize = 500;
+
+/// A chat's latest turns, and how many there are before them. The file
+/// changes only as a turn starts or ends, while a page asks every second
+/// as the agent works: read again each time, a chat of 10 MB cost a third
+/// of a second under the bridge's one lock.
+fn turns_of(b: &Bridge, id: &str) -> (usize, Arc<Vec<Vec<Item>>>) {
+    let file = b.file(id);
+    let stamp = std::fs::metadata(&file)
+        .map(|m| (m.len(), m.modified().ok()))
+        .unwrap_or_default();
+    let mut read = b.read.lock().expect("lock");
+    if let Some((was, before, turns)) = read.get(id) {
+        if *was == stamp {
+            return (*before, turns.clone());
+        }
+    }
+    let mut turns = read_turns(&file);
+    let before = turns.len().saturating_sub(KEPT_TURNS);
+    turns.drain(..before);
+    let turns = Arc::new(turns);
+    // The few chats being looked at.
+    if read.len() >= 4 {
+        read.clear();
+    }
+    read.insert(id.to_string(), (stamp, before, turns.clone()));
+    (before, turns)
+}
+
 fn read_turns(path: &Path) -> Vec<Vec<Item>> {
     let Ok(text) = std::fs::read_to_string(path) else {
         return Vec::new();
@@ -2615,9 +2656,10 @@ fn feed(b: &Bridge, req: &Value) -> Result<Feed> {
             ..Default::default()
         });
     }
-    let all = read_turns(&b.file(&id));
+    let (before, all) = turns_of(b, &id);
     let skip = all.len().saturating_sub(turns);
     let mut items: Vec<Item> = all[skip..].iter().flatten().cloned().collect();
+    let skip = skip + before;
     let live = st.live.get(&id);
     if let Some(l) = live.filter(|l| l.working) {
         items.extend(l.items.iter().cloned());
