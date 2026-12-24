@@ -1467,6 +1467,21 @@ pub fn space_rm(name: &str, purge: bool, purge_data: bool) -> Result<Option<Path
     }
     // Its secrets' values; the machines lose theirs with its logins.
     crate::secrets::forget(&s.key);
+    // Its activity log goes with it: into the archive, or away.
+    for key in std::iter::once(&s.key).chain(s.agents.iter().map(|r| &r.key)) {
+        let log = paths::activity_file(key);
+        if !log.exists() {
+            continue;
+        }
+        if !purge && dest.is_dir() {
+            // Another file system, as a rule (/var/log to /var/lib).
+            let kept = dest.join(format!("activity-{key}.log"));
+            if std::fs::copy(&log, &kept).is_err() {
+                continue;
+            }
+        }
+        let _ = std::fs::remove_file(&log);
+    }
     Ok((!purge && dest.exists()).then_some(dest))
 }
 
