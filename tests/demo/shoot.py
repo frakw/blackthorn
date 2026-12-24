@@ -281,7 +281,7 @@ with sync_playwright() as p:
     page = phone.new_page()
     shot(page, f"/space/nas-claude/chat/{nas_chat}", "phone-approve", settle=2500)
     shot(page, "/spaces", "phone-spaces")
-    widths(page, "phone", False)
+    too_wide += widths(page, "phone", True)
     shot(page, "/", "phone-map", full=True)
     shot(page, "/chats", "phone-chats", full=True)
     shot(page, "/space/web-claude", "phone-space", full=True)

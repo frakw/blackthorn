@@ -95,6 +95,8 @@ body {
 }
 a { color: var(--accent); }
 code, pre, .screen { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+/* A long path or command in a sentence breaks rather than widen the page (a phone). */
+:not(pre) > code { overflow-wrap: anywhere; }
 pre { background: var(--code-bg); padding: 10px 12px; border-radius: 8px; overflow-x: auto; font-size: 13px; }
 pre.wrap { white-space: pre-wrap; word-break: break-all; }
 h1 { font-size: 22px; margin: 4px 0 12px; display: flex; align-items: center; gap: 8px; }
