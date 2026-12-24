@@ -841,6 +841,8 @@ fn id_of(path: &Path) -> &str {
 /// while Claude Code asks.
 pub fn key(name: &str, id: &str, key: &str, by: &str) -> Result<()> {
     let (s, r, t, path) = typing_target(name, id)?;
+    // The question a number answers, to know it again below.
+    let mut asked = None;
     let what = match key {
         "Escape" => "stopped Claude".to_string(),
         k if k.len() == 1 && k.chars().all(|c| c.is_ascii_digit()) => {
@@ -848,21 +850,26 @@ pub fn key(name: &str, id: &str, key: &str, by: &str) -> Result<()> {
             let Some((_, label)) = now.choices.iter().find(|(n, _)| n == k) else {
                 bail!("Claude is not asking that any more; look again");
             };
-            format!(
+            let what = format!(
                 "answered {:?} with {k}. {label}",
                 now.question.lines().last().unwrap_or("")
-            )
+            );
+            asked = Some((now.question, now.choices));
+            what
         }
         _ => bail!("the chat page does not press {key:?}"),
     };
     tmux(&r, &["send-keys", "-t", &t, key])?;
     // Some of Claude Code's dialogs only move to the choice, and take it
-    // on Enter ("Enter to confirm"): if this one still stands, confirm it.
-    if key != "Escape" {
+    // on Enter ("Enter to confirm"): if the same one still stands, with
+    // its cursor on that choice, confirm it.
+    if let Some((question, choices)) = asked {
         std::thread::sleep(std::time::Duration::from_millis(600));
         let stands = tmux(&r, &["capture-pane", "-p", "-J", "-t", &t]).is_ok_and(|text| {
             let now = read_screen(&text);
             now.state == "asking"
+                && now.question == question
+                && now.choices == choices
                 && text.to_ascii_lowercase().contains("enter to confirm")
                 && chosen(&text).as_deref() == Some(key)
         });
