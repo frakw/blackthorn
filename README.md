@@ -348,7 +348,7 @@ restores the old settings at any time.
 | `thorn firewall show [--planned]` / `firewall apply` | Inspect or reload the rules |
 | `thorn apply` | Rewrite all generated files and reload everything |
 | `thorn update [--check]` | Install the latest release (settings, accounts and spaces stay) |
-| `thorn export FILE [--password]` / `thorn import FILE [--replace]` | Save everything to one file (with a password if you like); bring it back with the same version |
+| `thorn export FILE [--password]` / `thorn import FILE [--replace]` | Save everything to one file (with a password if you like); bring it back with the same version or a later one |
 | `thorn tailscale status` / `install` / `up` / `web on\|off` | Tailscale on the hub |
 
 Commands that change anything must run as root.

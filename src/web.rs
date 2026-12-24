@@ -5801,8 +5801,8 @@ fn settings_page(c: &Ctx, flash: &Flash) -> Reply {
         tr!(
             "On the hub: <code>sudo thorn export FILE</code> saves everything blackthorn keeps (settings, machine \
              keys, accounts, spaces with their Claude logins and chats, what they ran) to one file; \
-             <code>sudo thorn import FILE</code> brings it back, on this hub or a new one, with the same version \
-             of blackthorn ({version}).",
+             <code>sudo thorn import FILE</code> brings it back, on this hub or a new one, with this version \
+             of blackthorn ({version}) or a later one.",
             version = crate::backup::version()
         ),
         t("Only from the hub's own terminal: the file holds every secret here."),

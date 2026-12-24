@@ -522,7 +522,7 @@
 "A change that would shut you out is refused." = "自分が締め出される変更は拒否されます。"
 "Add an address" = "アドレスを追加"
 "Backup" = "バックアップ"
-"On the hub: <code>sudo thorn export FILE</code> saves everything blackthorn keeps (settings, machine keys, accounts, spaces with their Claude logins and chats, what they ran) to one file; <code>sudo thorn import FILE</code> brings it back, on this hub or a new one, with the same version of blackthorn ({version})." = "hub で <code>sudo thorn export FILE</code> を実行すると、blackthorn が保持するすべて（設定、マシンの鍵、アカウント、スペースとその Claude のサインイン情報とチャット、実行したコマンド）を 1 つのファイルに保存します。<code>sudo thorn import FILE</code> で、この hub または新しい hub に同じバージョンの blackthorn（{version}）で戻せます。"
+"On the hub: <code>sudo thorn export FILE</code> saves everything blackthorn keeps (settings, machine keys, accounts, spaces with their Claude logins and chats, what they ran) to one file; <code>sudo thorn import FILE</code> brings it back, on this hub or a new one, with this version of blackthorn ({version}) or a later one." = "hub で <code>sudo thorn export FILE</code> を実行すると、blackthorn が保持するすべて（設定、マシンの鍵、アカウント、スペースとその Claude のサインイン情報とチャット、実行したコマンド）を 1 つのファイルに保存します。<code>sudo thorn import FILE</code> で、この hub または新しい hub にこのバージョンの blackthorn（{version}）またはそれ以降で戻せます。"
 "Only from the hub's own terminal: the file holds every secret here." = "hub 自身のターミナルからのみ：このファイルにはここのすべてのシークレットが含まれます。"
 "seen in a chat" = "チャットに出現"
 "due" = "交換時期"

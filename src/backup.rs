@@ -220,25 +220,71 @@ pub fn read_manifest(file: &Path, password: Option<&str>) -> Result<Manifest> {
     Ok(m)
 }
 
-/// Only an export from this very version is taken.
+/// An export from this version or an older one is taken (its state is
+/// brought up to date as it is read, like a hub's own after an update);
+/// not one from a newer version, which this one cannot read.
 pub fn check(m: &Manifest) -> Result<()> {
     if m.format != FORMAT {
         bail!("this export has format {}, not {FORMAT}", m.format);
     }
-    if m.version != version() {
-        bail!(
-            "this export is from blackthorn {}, this is {}: import it with {} \
-             (or export again from a hub running {})",
-            m.version,
-            version(),
+    let of = |v: &str| crate::ops::parse_version(v);
+    match (of(&m.version), of(version())) {
+        (Some(theirs), Some(ours)) if theirs <= ours => {}
+        (Some(_), Some(_)) => bail!(
+            "this export is from blackthorn {}, which is newer than this hub's {}: update this hub \
+             first (sudo thorn update)",
             m.version,
             version()
-        );
+        ),
+        _ => bail!(
+            "this export names no version blackthorn knows ({:?})",
+            m.version
+        ),
     }
     for d in &m.dirs {
         if !DIRS.contains(&d.as_str()) {
             bail!("this export holds {d:?}, which blackthorn does not keep");
         }
+    }
+    Ok(())
+}
+
+/// Whether an export can be imported whole: all of it reads (one cut
+/// short or damaged fails here, not halfway into the hub), and this
+/// version reads the state and the settings in it.
+fn verify(file: &Path, password: Option<&str>) -> Result<()> {
+    let (status, _) = read_tar(file, password, &[OsStr::new("--list")], true)?;
+    if !status.success() {
+        bail!(
+            "{} is cut short or damaged ({status}); nothing here was changed",
+            file.display()
+        );
+    }
+    let member = |name: &str| -> Result<Option<String>> {
+        let (status, out) = read_tar(
+            file,
+            password,
+            &[
+                OsStr::new("--extract"),
+                OsStr::new("--to-stdout"),
+                OsStr::new(name),
+            ],
+            true,
+        )?;
+        Ok(status
+            .success()
+            .then(|| String::from_utf8_lossy(&out).to_string()))
+    };
+    // An export of a hub with nothing on it has no state file.
+    if let Some(text) = member("var/lib/blackthorn/state.toml")? {
+        toml::from_str::<State>(&text).context(
+            "this version cannot read the state in the export; nothing here was changed",
+        )?;
+    }
+    if let Some(text) = member("etc/blackthorn/config.toml")? {
+        toml::from_str::<crate::config::Config>(&text).context(
+            "this version cannot read the settings in the export; nothing here was changed",
+        )?;
     }
     Ok(())
 }
@@ -271,6 +317,8 @@ pub fn import(file: &Path, replace: bool, password: Option<&str>) -> Result<Impo
         );
     }
     drop(ctx);
+    // Before anything here is touched.
+    verify(file, password)?;
 
     // Nothing may change the files while they are swapped.
     let quiet = [
@@ -435,14 +483,24 @@ mod tests {
     }
 
     #[test]
-    fn takes_only_its_own_version() {
+    fn takes_its_own_version_and_older_ones() {
         assert!(check(&manifest()).is_ok());
         let older = Manifest {
             version: "0.0.1".into(),
             ..manifest()
         };
-        let e = check(&older).unwrap_err().to_string();
-        assert!(e.contains("from blackthorn 0.0.1"), "{e}");
+        assert!(check(&older).is_ok());
+        let newer = Manifest {
+            version: "999.0.0".into(),
+            ..manifest()
+        };
+        let e = check(&newer).unwrap_err().to_string();
+        assert!(e.contains("newer than this hub's"), "{e}");
+        let none = Manifest {
+            version: "soon".into(),
+            ..manifest()
+        };
+        assert!(check(&none).is_err());
         let odd = Manifest {
             dirs: vec!["etc".into()],
             ..manifest()

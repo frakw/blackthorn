@@ -522,7 +522,7 @@
 "A change that would shut you out is refused." = "나를 차단하게 되는 변경은 거부됩니다."
 "Add an address" = "주소 추가"
 "Backup" = "백업"
-"On the hub: <code>sudo thorn export FILE</code> saves everything blackthorn keeps (settings, machine keys, accounts, spaces with their Claude logins and chats, what they ran) to one file; <code>sudo thorn import FILE</code> brings it back, on this hub or a new one, with the same version of blackthorn ({version})." = "hub에서: <code>sudo thorn export FILE</code>은(는) blackthorn이 가진 모든 것(설정, 머신 키, 계정, Claude 로그인과 채팅을 포함한 스페이스, 실행 기록)을 파일 하나로 저장합니다. <code>sudo thorn import FILE</code>로 이 hub나 새 hub에 같은 버전의 blackthorn({version})으로 되돌릴 수 있습니다."
+"On the hub: <code>sudo thorn export FILE</code> saves everything blackthorn keeps (settings, machine keys, accounts, spaces with their Claude logins and chats, what they ran) to one file; <code>sudo thorn import FILE</code> brings it back, on this hub or a new one, with this version of blackthorn ({version}) or a later one." = "hub에서: <code>sudo thorn export FILE</code>은(는) blackthorn이 가진 모든 것(설정, 머신 키, 계정, Claude 로그인과 채팅을 포함한 스페이스, 실행 기록)을 파일 하나로 저장합니다. <code>sudo thorn import FILE</code>로 이 hub나 새 hub에 이 버전의 blackthorn({version}) 또는 그 이후 버전으로 되돌릴 수 있습니다."
 "Only from the hub's own terminal: the file holds every secret here." = "hub 자체 터미널에서만: 이 파일에는 여기의 모든 시크릿이 들어 있습니다."
 "seen in a chat" = "채팅에 나타남"
 "due" = "교체 시기"

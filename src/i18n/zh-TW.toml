@@ -522,7 +522,7 @@
 "A change that would shut you out is refused." = "會把你鎖在外面的變更會被拒絕。"
 "Add an address" = "加入位址"
 "Backup" = "備份"
-"On the hub: <code>sudo thorn export FILE</code> saves everything blackthorn keeps (settings, machine keys, accounts, spaces with their Claude logins and chats, what they ran) to one file; <code>sudo thorn import FILE</code> brings it back, on this hub or a new one, with the same version of blackthorn ({version})." = "在 hub 上：<code>sudo thorn export FILE</code> 會把 blackthorn 保存的一切（設定、機器金鑰、帳號、空間及其 Claude 登入資料和對話、執行過的指令）存成一個檔案；<code>sudo thorn import FILE</code> 可以在這台或新的 hub 上還原，需要相同版本的 blackthorn（{version}）。"
+"On the hub: <code>sudo thorn export FILE</code> saves everything blackthorn keeps (settings, machine keys, accounts, spaces with their Claude logins and chats, what they ran) to one file; <code>sudo thorn import FILE</code> brings it back, on this hub or a new one, with this version of blackthorn ({version}) or a later one." = "在 hub 上：<code>sudo thorn export FILE</code> 會把 blackthorn 保存的一切（設定、機器金鑰、帳號、空間及其 Claude 登入資料和對話、執行過的指令）存成一個檔案；<code>sudo thorn import FILE</code> 可以在這台或新的 hub 上還原，需要這個版本的 blackthorn（{version}）或更新的版本。"
 "Only from the hub's own terminal: the file holds every secret here." = "只能在 hub 自己的終端機上操作：這個檔案包含這裡所有的密鑰。"
 "seen in a chat" = "出現在對話中"
 "due" = "該更換"

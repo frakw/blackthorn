@@ -522,7 +522,7 @@
 "A change that would shut you out is refused." = "Eine Änderung, die dich aussperren würde, wird abgelehnt."
 "Add an address" = "Eine Adresse hinzufügen"
 "Backup" = "Backup"
-"On the hub: <code>sudo thorn export FILE</code> saves everything blackthorn keeps (settings, machine keys, accounts, spaces with their Claude logins and chats, what they ran) to one file; <code>sudo thorn import FILE</code> brings it back, on this hub or a new one, with the same version of blackthorn ({version})." = "Auf dem Hub: <code>sudo thorn export FILE</code> speichert alles, was blackthorn aufbewahrt (Einstellungen, Maschinenschlüssel, Konten, Spaces mit ihren Claude-Anmeldungen und Chats, was sie ausgeführt haben) in eine Datei; <code>sudo thorn import FILE</code> holt es zurück, auf diesem oder einem neuen Hub, mit derselben blackthorn-Version ({version})."
+"On the hub: <code>sudo thorn export FILE</code> saves everything blackthorn keeps (settings, machine keys, accounts, spaces with their Claude logins and chats, what they ran) to one file; <code>sudo thorn import FILE</code> brings it back, on this hub or a new one, with this version of blackthorn ({version}) or a later one." = "Auf dem Hub: <code>sudo thorn export FILE</code> speichert alles, was blackthorn aufbewahrt (Einstellungen, Maschinenschlüssel, Konten, Spaces mit ihren Claude-Anmeldungen und Chats, was sie ausgeführt haben) in eine Datei; <code>sudo thorn import FILE</code> holt es zurück, auf diesem oder einem neuen Hub, mit dieser blackthorn-Version ({version}) oder einer neueren."
 "Only from the hub's own terminal: the file holds every secret here." = "Nur vom eigenen Terminal des Hubs aus: Die Datei enthält jedes Geheimnis hier."
 "seen in a chat" = "in einem Chat gesehen"
 "due" = "fällig"

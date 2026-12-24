@@ -1543,7 +1543,7 @@ n=$(hub env SSH_AUTH_SOCK="$d/agent.sock" ssh-add -L 2>/dev/null | grep -c ssh- 
 [ "$n" -ge 1 ] && ok "a restarted agent gets its keys again" || fail "agent keys after restart: $n"
 hub systemctl is-active -q "blackthorn-space@$k1.service" || thorn start t1-main >/dev/null
 
-say "export and import: everything in one file, the same version only"
+say "export and import: everything in one file, from this version or an older one"
 kr=$(key_of t1-ro)
 hub runuser -u "bt-$kr" -- sh -c "echo mine > /var/lib/blackthorn/spaces/$kr/marker"
 was=$(hub systemctl is-active "blackthorn-space@$kr.service" || true)
@@ -1551,12 +1551,15 @@ thorn export /root/bt.tar.gz | grep -q "exported blackthorn" && ok "thorn export
 [ "$(hub stat -c %a:%U /root/bt.tar.gz)" = 600:root ] && ok "the file is root's alone" || fail "export mode: $(hub stat -c %a:%U /root/bt.tar.gz)"
 thorn export /root/bt.tar.gz >/dev/null 2>&1 && fail "export overwrote a file" || ok "an existing file is not overwritten"
 thorn import /root/bt.tar.gz 2>&1 | grep -q -- "--replace" && ok "a hub with spaces is not replaced without --replace" || fail "import without --replace"
-hub sh -c 'rm -rf /tmp/v && mkdir /tmp/v && cd /tmp/v && tar -xzf /root/bt.tar.gz && sed -i "s/^version = .*/version = \"0.0.1\"/" blackthorn-export.toml && tar -czf /root/old.tar.gz blackthorn-export.toml etc var'
-thorn import /root/old.tar.gz --replace 2>&1 | grep -q "from blackthorn 0.0.1" && ok "an export from another version is refused" || fail "version check"
+hub sh -c 'rm -rf /tmp/v && mkdir /tmp/v && cd /tmp/v && tar -xzf /root/bt.tar.gz && sed -i "s/^version = .*/version = \"999.0.0\"/" blackthorn-export.toml && tar -czf /root/newer.tar.gz blackthorn-export.toml etc var && sed -i "s/^version = .*/version = \"0.0.1\"/" blackthorn-export.toml && tar -czf /root/old.tar.gz blackthorn-export.toml etc var'
+thorn import /root/newer.tar.gz --replace 2>&1 | grep -q "newer than this hub" && ok "an export from a newer version is refused" || fail "version check"
+hub sh -c 'head -c 20000 /root/bt.tar.gz > /root/cut.tar.gz'
+thorn import /root/cut.tar.gz --replace 2>&1 | grep -q "nothing here was changed\|not a blackthorn export" && ok "one cut short is refused" || fail "cut export: $(thorn import /root/cut.tar.gz --replace 2>&1)"
+thorn ls | grep -q "^t1-main " && thorn status >/dev/null && ok "before anything here is touched" || fail "the hub after a refused import: $(thorn ls)"
 thorn rm t1-main --purge >/dev/null
 hub rm -f "/var/lib/blackthorn/spaces/$kr/marker"
-out=$(thorn import /root/bt.tar.gz --replace 2>&1) || fail "import: $out"
-echo "$out" | grep -q "imported blackthorn" && ok "thorn import --replace" || fail "import: $out"
+out=$(thorn import /root/old.tar.gz --replace 2>&1) || fail "import: $out"
+echo "$out" | grep -q "imported blackthorn" && ok "thorn import --replace, of an export an older version made" || fail "import: $out"
 thorn ls | grep -q "^t1-main " && ok "a space removed after the export is back" || fail "t1-main after import: $(thorn ls)"
 [ "$(hub cat "/var/lib/blackthorn/spaces/$kr/marker")" = mine ] && ok "with the spaces' files" || fail "marker after import"
 [ "$(hub stat -c %U "/var/lib/blackthorn/spaces/$kr/marker")" = "bt-$kr" ] && ok "owned by the space's user again" || fail "owner after import: $(hub stat -c %U "/var/lib/blackthorn/spaces/$kr/marker")"

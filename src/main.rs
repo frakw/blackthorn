@@ -322,8 +322,9 @@ enum Cmd {
         #[arg(long)]
         no_password: bool,
     },
-    /// Bring back an export from this same version of blackthorn, on this
-    /// hub or a new one (after `thorn init`). What is here is set aside.
+    /// Bring back an export made by this version of blackthorn or an
+    /// older one, on this hub or a new one (after `thorn init`). What is
+    /// here is set aside.
     Import {
         file: std::path::PathBuf,
         /// Replace the spaces and machines this hub has now.
@@ -1339,7 +1340,7 @@ fn run(cli: Cli) -> Result<()> {
             } else {
                 println!("it holds every key and Claude login on this hub; keep it like one");
             }
-            println!("import it with the same version: sudo thorn import FILE");
+            println!("import it with this version or a later one: sudo thorn import FILE");
             Ok(())
         }
         Cmd::Import { file, replace } => {
