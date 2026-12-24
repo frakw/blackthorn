@@ -245,6 +245,10 @@ struct Live {
     notice: String,
     /// Stopped before its message went to the agent.
     stopped: bool,
+    /// Which turn of the chat this is, counted from the bridge's start.
+    turn: u64,
+    /// The `version` whose items are in the turn's file (`keep_turns`).
+    kept: u64,
 }
 
 /// A request of the agent's waiting on a person.
@@ -380,6 +384,11 @@ impl Bridge {
         self.dir.join(format!("{id}.jsonl"))
     }
 
+    /// What a turn in progress has said so far (see `keep_turns`).
+    fn turn_file(&self, id: &str) -> PathBuf {
+        self.dir.join(format!("{id}{TURN_FILE}"))
+    }
+
     fn save(&self, st: &State) {
         let list: Vec<&Session> = st.sessions.values().collect();
         let Ok(text) = serde_json::to_string_pretty(&list) else {
@@ -421,6 +430,103 @@ fn now() -> u64 {
 
 fn short(id: &str) -> &str {
     id.get(..8).unwrap_or(id)
+}
+
+/// The end of the name of the file that holds a turn in progress.
+const TURN_FILE: &str = ".turn.json";
+
+/// A turn is in the chat's file only once it has ended; until then what
+/// the agent said is in memory. So that a bridge or an agent that ends
+/// midway does not take an hour's work along, each turn in progress is
+/// written beside the chat every few seconds, and `recover_turns` puts
+/// what it finds there into the chat when the bridge starts.
+fn keep_turns(b: &Bridge) {
+    let changed: Vec<(String, u64, u64, Vec<Item>)> = {
+        let st = b.state.lock().expect("lock");
+        st.live
+            .iter()
+            .filter(|(_, l)| l.working && l.kept != l.version && !l.items.is_empty())
+            .map(|(id, l)| (id.clone(), l.turn, l.version, l.items.clone()))
+            .collect()
+    };
+    for (id, turn, version, items) in changed {
+        let Ok(text) = serde_json::to_string(&items) else {
+            continue;
+        };
+        let file = b.turn_file(&id);
+        let tmp = file.with_extension("new");
+        if let Err(e) = std::fs::write(&tmp, text) {
+            log(&format!("chat {}: keeping its turn: {e}", short(&id)));
+            continue;
+        }
+        // Not if the turn ended meanwhile: `finish` has taken the file
+        // away, and this one would be read as a turn cut short.
+        let mut st = b.state.lock().expect("lock");
+        match st.live.get_mut(&id) {
+            Some(l) if l.working && l.turn == turn => {
+                if std::fs::rename(&tmp, &file).is_ok() {
+                    l.kept = version;
+                }
+            }
+            _ => {
+                let _ = std::fs::remove_file(&tmp);
+            }
+        }
+    }
+}
+
+/// The turns a bridge that ended left in progress go into their chats,
+/// each with a note that it was cut short.
+fn recover_turns(b: &Bridge) {
+    let Ok(dir) = std::fs::read_dir(&b.dir) else {
+        return;
+    };
+    for entry in dir.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name.ends_with(".turn.new") {
+            // A file `keep_turns` was writing when the bridge ended.
+            let _ = std::fs::remove_file(entry.path());
+            continue;
+        }
+        let Some(id) = name.strip_suffix(TURN_FILE) else {
+            continue;
+        };
+        let items: Vec<Item> = std::fs::read_to_string(entry.path())
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or_default();
+        let mut st = b.state.lock().expect("lock");
+        if st.sessions.contains_key(id) && !items.is_empty() {
+            let n = next_item(&mut st);
+            let t = now();
+            let mut lines: Vec<Line> = items
+                .into_iter()
+                .map(|mut item| {
+                    if item.status == "inProgress" {
+                        item.status = "failed".into();
+                    }
+                    item.text = codex::clip(&item.text, MAX_TEXT);
+                    Line { t, item }
+                })
+                .collect();
+            lines.push(Line {
+                t,
+                item: Item {
+                    kind: "note".into(),
+                    id: format!("m{n}-end"),
+                    text: format!(
+                        "cut short: {} or its bridge ended before this turn did. What it had said is above.",
+                        b.who
+                    ),
+                    ..Default::default()
+                },
+            });
+            b.append(id, &lines);
+            log(&format!("chat {}: a turn cut short was kept", short(id)));
+        }
+        drop(st);
+        let _ = std::fs::remove_file(entry.path());
+    }
 }
 
 /// The list of an agent's chats, in its directory.
@@ -584,7 +690,16 @@ pub fn run(key: &str) -> Result<()> {
         std::thread::spawn(move || {
             read_agent(&b, stdout);
             log(&format!("{} ended", b.who));
+            keep_turns(&b);
             std::process::exit(1);
+        });
+    }
+    recover_turns(&bridge);
+    {
+        let b = bridge.clone();
+        std::thread::spawn(move || loop {
+            std::thread::sleep(Duration::from_secs(3));
+            keep_turns(&b);
         });
     }
     let version = env!("CARGO_PKG_VERSION");
@@ -2064,6 +2179,7 @@ fn claim(st: &mut State, id: &str) -> bool {
     }
     l.working = true;
     l.stopped = false;
+    l.turn += 1;
     l.items.clear();
     l.tools.clear();
     l.open = None;
@@ -2260,6 +2376,9 @@ fn finish(b: &Bridge, id: &str, r: std::result::Result<Value, RpcError>) {
     let t = now();
     let lines: Vec<Line> = items.into_iter().map(|item| Line { t, item }).collect();
     b.append(id, &lines);
+    // In the chat's file now: what `keep_turns` kept of it is done with
+    // (under the lock, so that it does not keep it once more).
+    let _ = std::fs::remove_file(b.turn_file(id));
     st.live(id);
     b.save(&st);
     drop(st);
