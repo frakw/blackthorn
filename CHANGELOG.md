@@ -10,7 +10,7 @@ answers and goes back by itself if it does not; `sudo thorn update
 export from an older version can be
 imported into a newer one.
 
-## Unreleased
+## 0.41.0 (2026-12-26)
 
 - A space can have several agents of one kind, each signed in to an
   account of its own: two Claudes, three Codexes. Add the kind again on
