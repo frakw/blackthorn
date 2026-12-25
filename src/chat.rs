@@ -6,7 +6,9 @@
 //! terminal. Nothing is typed while Claude Code is asking a question;
 //! those answers are buttons the person presses, seeing the question.
 
-use crate::ops::{chat_running, chat_windows, claude_of, find_chat, main_conversation};
+use crate::ops::{
+    chat_running, chat_windows, claude_of, claude_with, find_chat, main_conversation,
+};
 use crate::state::{Run, Space};
 use crate::sys::open_own;
 use crate::{ctx, paths, sys};
@@ -157,7 +159,7 @@ pub fn feed(name: &str, id: &str, from: Option<u64>, before: Option<u64>) -> Res
     sys::require_root()?;
     let (cfg, state) = ctx::read_only()?;
     let s = state.space(name)?;
-    let r = claude_of(name, s)?;
+    let r = claude_with(name, s, id)?;
     let signed_out = !crate::ops::logged_in(&cfg, r);
     let (id, path) = locate(s, r, id)?;
     let (model_setting, effort) = settings(r);
@@ -557,7 +559,7 @@ fn target(s: &Space, r: &Run, id: &str) -> Option<String> {
     if sys::unit_state(&paths::space_unit(&r.key)) != "active" {
         return None;
     }
-    if main_conversation(s) == Some(id) {
+    if main_conversation(s, r) == Some(id) {
         return Some("main".into());
     }
     chat_windows(&r.key)
@@ -750,7 +752,7 @@ fn typing_target(name: &str, id: &str) -> Result<(Space, Run, String, std::path:
     sys::require_root()?;
     let (_, state) = ctx::read_only()?;
     let s = state.space(name)?.clone();
-    let r = claude_of(name, &s)?.clone();
+    let r = claude_with(name, &s, id)?.clone();
     let (id, path) = locate(&s, &r, id)?;
     let path = path.unwrap_or_else(|| std::path::PathBuf::from(format!("{id}.jsonl")));
     let Some(t) = target(&s, &r, &id) else {
@@ -935,7 +937,7 @@ pub fn upload(name: &str, id: &str, filename: &str, data: &[u8], by: &str) -> Re
     sys::require_root()?;
     let (_, state) = ctx::read_only()?;
     let s = state.space(name)?;
-    let r = claude_of(name, s)?;
+    let r = claude_with(name, s, id)?;
     let (chat, _) = locate(s, r, id)?;
     let rel = save_upload(r, filename, data)?;
     crate::activity::record(&s.key, &chat, by, "", &format!("added the file {rel}"))?;
@@ -1001,7 +1003,6 @@ pub fn save_upload(s: &Run, filename: &str, data: &[u8]) -> Result<String> {
 /// for the chat page: a real file of the space's own, reached without
 /// following a link it may have put there.
 pub fn picture(space: &str, agent: &str, file: &str) -> Result<Vec<u8>> {
-    use std::os::fd::AsRawFd;
     sys::require_root()?;
     let rel = format!(".uploads/{file}");
     if !crate::bridge::upload_ok(&rel) || !crate::bridge::is_picture(&rel) {
@@ -1009,9 +1010,25 @@ pub fn picture(space: &str, agent: &str, file: &str) -> Result<Vec<u8>> {
     }
     let (_, state) = ctx::read_only()?;
     let s = state.space(space)?;
-    let r = s
-        .run(agent)
+    s.run(agent)
         .with_context(|| format!("space {space} has no {agent}"))?;
+    // The one named first, then its others of the kind: a Claude chat's
+    // page does not say which of the space's Claudes it is with.
+    let kind = crate::agents::kind(agent);
+    let mut runs: Vec<&Run> = s.agents.iter().filter(|r| r.agent == agent).collect();
+    runs.extend(s.of_kind(kind).filter(|r| r.agent != agent));
+    let mut last = None;
+    for r in runs {
+        match picture_of(r, file) {
+            Ok(data) => return Ok(data),
+            Err(e) => last = Some(e),
+        }
+    }
+    Err(last.unwrap_or_else(|| anyhow::anyhow!("no such picture")))
+}
+
+fn picture_of(r: &Run, file: &str) -> Result<Vec<u8>> {
+    use std::os::fd::AsRawFd;
     let uid = crate::ops::space_uid(&r.key)?;
     let dir = sys::dir_in(&r.home(), &r.dir)?.context("no such picture")?;
     let up = sys::dir_in(

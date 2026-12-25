@@ -110,7 +110,7 @@ pub fn claude(name: &str, id: &str) -> Result<Transcript> {
     crate::sys::require_root()?;
     let (_, state) = crate::ctx::read_only()?;
     let s = state.space(name)?;
-    let r = crate::ops::claude_of(name, s)?;
+    let r = crate::ops::claude_with(name, s, id)?;
     let (id, path) = crate::ops::find_chat(&r.key, id)?;
     let mut f = crate::sys::open_own(&path, crate::ops::space_uid(&r.key)?)?;
     let len = f.metadata()?.len();

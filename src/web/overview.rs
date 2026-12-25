@@ -36,7 +36,7 @@ pub(super) fn health(o: &Overview) -> String {
     let runs_claude = o
         .spaces
         .iter()
-        .any(|s| s.agents.iter().any(|a| a.agent == crate::config::CLAUDE));
+        .any(|s| s.agents.iter().any(|a| a.kind() == crate::config::CLAUDE));
     if hub.claude_version.is_none() && runs_claude {
         bad.push(
             t("Claude Code is not installed: install it under <a href=\"/settings#claude\">Settings</a>").into(),

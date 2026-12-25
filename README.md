@@ -324,7 +324,7 @@ restores the old settings at any time.
 | `thorn doctor [--report]` | Checks what the hub needs to work, each finding with what to do; `--report` adds what someone helping you needs to see |
 | `thorn ls` | Spaces: machines, agents, logins, state, what they can reach |
 | `thorn new HOST [--agent A[,B]] [--name N] [--access user\|read-only] [--root 8h\|forever\|no] [--single] [--local] [--arg A]...` | Create a space on a machine, with one agent or several (`--agent claude,codex`) |
-| `thorn agent ls SPACE` / `agent add SPACE AGENT` / `agent rm SPACE AGENT [--purge]` | A space's agents: list, add one, take one away (its sign-in and chats are archived unless `--purge`) |
+| `thorn agent ls SPACE` / `agent add SPACE AGENT [--as NAME]` / `agent rm SPACE AGENT [--purge]` | A space's agents: list, add one, take one away (its sign-in and chats are archived unless `--purge`). `--as`: another of a kind the space has, for another account (`claude --as work` is `claude.work`) |
 | `thorn login SPACE [--agent A] [--api-key]` | Sign a space's agent in, then start it (Codex: a device code; Antigravity: a Google page and its code; OpenCode, Grok and other ACP agents: their own sign-in command, at this terminal; `--api-key`: an API key on standard input, for those that take one) |
 | `thorn agent status [AGENT]` / `agent install AGENT` | The agents' programs on the hub (`claude`, `codex`, `antigravity`, `opencode`, `grok`): each one's version; install or update one from its maker |
 | `thorn codex models SPACE` / `thorn antigravity models SPACE` | The models and efforts the space's agent offers |
@@ -401,6 +401,25 @@ One space can run both: `sudo thorn new fig --agent claude,codex`, or
 `sudo thorn login fig-claude --agent codex`). Each agent runs as a user of
 its own on the hub, so neither reads the other's sign-in or chats; on the
 machines both log in as the space, with the same logins, root and secrets.
+
+A space can also have several agents of one kind, each signed in to an
+account of its own (a work and a personal one, say):
+
+```sh
+sudo thorn agent add fig-claude claude --as work    # "claude.work"
+sudo thorn login fig-claude --agent claude.work
+sudo thorn chat new fig-claude --agent claude.work --message "..."
+```
+
+On the web, the space's **Agents** card adds one, and a new chat asks
+which one it is with. Each is a Unix user of its own on the hub, as any
+agent is: none reads another's sign-in or chats. It works for Claude Code
+and for the agents whose chats are on the hub (Codex, Antigravity,
+OpenCode, Grok, other ACP agents). Remote Control is one setting for all
+of a space's Claudes; Codex's and Antigravity's own apps reach the
+space's first of the kind. Which accounts you may hold and use side by
+side is for each service's terms to say; blackthorn never switches
+accounts by itself.
 
 Codex reads its instructions from `AGENTS.md`, runs Codex without
 Codex's own sandbox (the space already is one: its own user, firewall and

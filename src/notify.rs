@@ -596,7 +596,7 @@ fn chats_waiting(cfg: &crate::config::Config, state: &State) -> (Vec<Waiting>, V
                     .for_each(|c| found(c.id)),
                 None => unknown.push(format!("{name}/{}/", r.agent)),
             }
-        } else if r.agent == crate::config::CLAUDE {
+        } else if r.kind() == crate::config::CLAUDE {
             // Claude's chats started from the hub each have a window,
             // named after the start of the chat's id.
             let windows = ops::chat_windows(&r.key);

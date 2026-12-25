@@ -528,7 +528,18 @@ enum AgentCmd {
     /// Add an agent to a space: claude, codex, or one from config.toml.
     /// It runs as a user of its own here, and works on the space's
     /// machines as the space does.
-    Add { space: String, agent: String },
+    ///
+    /// A space may have several of a kind, each signed in to an account of
+    /// its own: add the kind again, and say what to call this one with
+    /// --as (claude --as work: "claude.work"; without it they are numbered,
+    /// "claude.2"). Other commands take that name: --agent claude.work.
+    Add {
+        space: String,
+        agent: String,
+        /// What to call it among the space's others of the kind.
+        #[arg(long = "as", value_name = "NAME")]
+        account: Option<String>,
+    },
     /// Take an agent from a space (its sign-in and chats are archived,
     /// or deleted with --purge).
     Rm {
@@ -1389,7 +1400,7 @@ fn chat_cmd(c: BridgeChatCmd, agent: &str) -> Result<()> {
 
 /// The chat commands for Claude's chats, which the hub reads off its
 /// transcripts and types into its windows.
-fn claude_chat_cmd(c: ChatCmd) -> Result<()> {
+fn claude_chat_cmd(c: ChatCmd, agent: Option<&str>) -> Result<()> {
     use space_cmd as s;
     let no_with = |with: &CodexWith| {
         if with.files.is_empty() && with.model.is_none() && with.effort.is_none() {
@@ -1428,7 +1439,7 @@ fn claude_chat_cmd(c: ChatCmd) -> Result<()> {
             with,
         } => {
             no_with(&with)?;
-            s::chat_new(&space, name.as_deref(), message.as_deref())
+            s::chat_new(&space, agent, name.as_deref(), message.as_deref())
         }
         ChatCmd::Open { space, id } => s::chat_open(&space, Some(&id), None),
         ChatCmd::Move { space, id, to } => {
@@ -1494,7 +1505,11 @@ fn run(cli: Cli) -> Result<()> {
         } => s::login(&name, agent.as_deref(), api_key),
         Cmd::Agent(c) => match c {
             AgentCmd::Ls { space } => s::agent_ls(&space),
-            AgentCmd::Add { space, agent } => s::agent_add(&space, &agent),
+            AgentCmd::Add {
+                space,
+                agent,
+                account,
+            } => s::agent_add(&space, &agent, account.as_deref()),
             AgentCmd::Status { agent } => config_cmd::agent_status(agent.as_deref()),
             AgentCmd::Install { agent } => config_cmd::agent_install(&agent),
             AgentCmd::Rm {
@@ -1575,8 +1590,8 @@ fn run(cli: Cli) -> Result<()> {
             ..
         } => s::chat_import(&space, &file),
         Cmd::Chat { agent, cmd } => match (s::chat_agent(cmd.space(), agent.as_deref())?, cmd) {
-            (Some(agent), c) => chat_cmd(c.bridged()?, &agent),
-            (None, c) => claude_chat_cmd(c),
+            (s::Whose::Bridged(agent), c) => chat_cmd(c.bridged()?, &agent),
+            (s::Whose::Claude(agent), c) => claude_chat_cmd(c, agent.as_deref()),
         },
 
         Cmd::Export {

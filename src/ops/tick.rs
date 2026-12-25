@@ -198,7 +198,7 @@ pub fn agents_tick(cfg: &Config, state: &State) {
             if sys::unit_state(&unit) != "active" {
                 continue;
             }
-            if r.agent == CLAUDE && cfg.keep.chat_idle_hours > 0 {
+            if r.kind() == CLAUDE && cfg.keep.chat_idle_hours > 0 {
                 close_idle_chat(name, s, r, cfg.keep.chat_idle_hours);
             }
             // An agent that is no longer one (taken out of config.toml, or
@@ -216,7 +216,7 @@ pub fn agents_tick(cfg: &Config, state: &State) {
             }
             // Claude Code asks once whether to turn Remote Control on: the
             // space was made with it on, so yes.
-            if r.agent == CLAUDE {
+            if r.kind() == CLAUDE {
                 let sock = paths::tmux_socket(&r.key);
                 let asks = capture(&r.key, &sock).is_ok_and(|screen| asks_remote_control(&screen));
                 if asks {

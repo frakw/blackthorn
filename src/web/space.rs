@@ -322,26 +322,46 @@ pub(super) fn agents_card(c: &Ctx, s: &SpaceView, available: &[String]) -> Strin
             )
         })
         .collect();
-    let more: Vec<&String> = available.iter().filter(|a| !s.has(a)).collect();
-    let add =
-        if more.is_empty() {
-            String::new()
-        } else {
-            format!(
+    // Another of a kind too, signed in to another account: for the agents
+    // whose chats are on the hub.
+    let more: Vec<&String> = available
+        .iter()
+        .filter(|a| {
+            !s.has(a)
+                || crate::config::CLAUDE == a.as_str()
+                || s.of_kind(a).any(|x| s.is_bridged(&x.agent))
+        })
+        .collect();
+    let add = if more.is_empty() {
+        String::new()
+    } else {
+        format!(
             "<form method=\"post\" action=\"/space/{n}/agent-add\" class=\"stack\">{}\
-             <div class=\"fields\"><label>{} <select name=\"add\">{}</select></label>{}</div>\
+             <div class=\"fields\"><label>{} <select name=\"add\">{}</select></label>\
+             <label>{} <input name=\"account\" maxlength=\"20\" pattern=\"[A-Za-z0-9][A-Za-z0-9_\\-]*\" \
+             autocomplete=\"off\" placeholder=\"{}\"></label>{}</div>\
+             <p class=\"hint\">{}</p>\
              <p class=\"hint\">{}</p><div><button>{}</button></div></form>",
             csrf(c),
             t("Add"),
             more.iter()
-                .map(|a| format!("<option>{}</option>", esc(a)))
+                .map(|a| format!(
+                    "<option value=\"{}\">{}</option>",
+                    esc(a),
+                    esc(&crate::config::agent_title(a))
+                ))
                 .collect::<String>(),
+            t("Name"),
+            t("optional: work, personal"),
             code_field(),
+            t("A space can have several of one kind, each signed in to an account of its own: add the \
+               kind again and name this one (it shows as <code>claude.work</code>). A new chat says \
+               which one it is with. Each account's own terms apply."),
             t("It runs as a user of its own here (it cannot read the others' sign-in or chats), \
                and may do on the space's machines what the space may."),
             t("Add agent"),
         )
-        };
+    };
     format!(
         "<section class=\"card\" id=\"agents\"><h2>{}</h2><ul class=\"agents\">{rows}</ul>{add}</section>",
         t("Agents")
@@ -718,6 +738,7 @@ pub(super) fn space_page(c: &Ctx, name: &str, archived: bool, flash: &Flash) -> 
         .iter()
         .filter(|a| a.state == "needs login" && can_manage)
     {
+        let which = which(s, &a.agent);
         let hidden = if several {
             format!(
                 "<input type=\"hidden\" name=\"agent\" value=\"{}\">",
@@ -728,7 +749,7 @@ pub(super) fn space_page(c: &Ctx, name: &str, archived: bool, flash: &Flash) -> 
         };
         if a.sign_in == SignIn::DeviceCode {
             b.push_str(&format!(
-                "<section class=\"card attention\" id=\"login\"><h2>{}</h2><p>{}</p><h3>{}</h3><p class=\"hint\">{}</p>\
+                "<section class=\"card attention\" id=\"login\"><h2>{}{which}</h2><p>{}</p><h3>{}</h3><p class=\"hint\">{}</p>\
                  {}<h3>{}</h3><p class=\"hint\">{}</p><form method=\"post\" action=\"/space/{n}/login-key\" class=\"stack\">{}{}\
                  <label>{} <input name=\"key\" type=\"password\" required autocomplete=\"off\" spellcheck=\"false\"></label>\
                  <div><button>{}</button></div></form></section>",
@@ -748,7 +769,7 @@ pub(super) fn space_page(c: &Ctx, name: &str, archived: bool, flash: &Flash) -> 
             ));
         } else if a.sign_in == SignIn::GoogleLink {
             b.push_str(&format!(
-                "<section class=\"card attention\" id=\"login\"><h2>{}</h2><p>{}</p><h3>{}</h3><p class=\"hint\">{}</p>\
+                "<section class=\"card attention\" id=\"login\"><h2>{}{which}</h2><p>{}</p><h3>{}</h3><p class=\"hint\">{}</p>\
                  {}<h3>{}</h3><p class=\"hint\">{}</p><form method=\"post\" action=\"/space/{n}/login-key\" \
                  class=\"stack\">{}{}<label>{} <input name=\"key\" type=\"password\" required autocomplete=\"off\" \
                  spellcheck=\"false\"></label><div><button>{}</button></div></form></section>",
@@ -784,7 +805,7 @@ pub(super) fn space_page(c: &Ctx, name: &str, archived: bool, flash: &Flash) -> 
                 String::new()
             };
             b.push_str(&format!(
-                "<section class=\"card attention\" id=\"login\"><h2>{}</h2><p>{}</p>{}{key}</section>",
+                "<section class=\"card attention\" id=\"login\"><h2>{}{which}</h2><p>{}</p>{}{key}</section>",
                 tr!("Sign in to {agent}", agent = title),
                 tr!(
                     "{agent} asks to be signed in. Start, and answer its own sign-in on the page that opens.",
@@ -792,9 +813,9 @@ pub(super) fn space_page(c: &Ctx, name: &str, archived: bool, flash: &Flash) -> 
                 ),
                 button(c, &format!("/space/{n}/login"), t("Start sign-in"), "primary", &hidden),
             ));
-        } else if a.agent == crate::config::CLAUDE {
+        } else if a.kind() == crate::config::CLAUDE {
             b.push_str(&format!(
-                "<section class=\"card attention\" id=\"login\"><h2>{}</h2><p>{}</p>{}</section>",
+                "<section class=\"card attention\" id=\"login\"><h2>{}{which}</h2><p>{}</p>{}</section>",
                 t("Sign in to Claude"),
                 t("Claude signs in once. Start, open the link on any device, then paste the code it shows."),
                 button(c, &format!("/space/{n}/login"), t("Start sign-in"), "primary", &hidden)
@@ -804,21 +825,24 @@ pub(super) fn space_page(c: &Ctx, name: &str, archived: bool, flash: &Flash) -> 
 
     // A Claude that lost its sign-in keeps its file, and starts over and
     // over: its terminal is what says so.
-    if can_manage
-        && s.agents
-            .iter()
-            .any(|a| a.agent == crate::config::CLAUDE && a.state == "running")
-        && get::<String>(
+    for a in s
+        .of_kind(crate::config::CLAUDE)
+        .filter(|a| can_manage && a.state == "running")
+    {
+        if !get::<String>(
             c,
             Op::SpaceScreen {
                 name: s.name.clone(),
-                agent: Some(crate::config::CLAUDE.into()),
+                agent: Some(a.agent.clone()),
             },
         )
         .is_ok_and(|screen| ops::says_signed_out(&screen))
-    {
+        {
+            continue;
+        }
+        let which = which(s, &a.agent);
         b.push_str(&format!(
-            "<section class=\"card attention\" id=\"login\"><h2>{}</h2><p>{}</p>{}</section>",
+            "<section class=\"card attention\" id=\"login\"><h2>{}{which}</h2><p>{}</p>{}</section>",
             t("Claude was signed out"),
             t("Its terminal says it is not signed in, so it cannot start. Sign it in again: open the link on any \
                device, then paste the code it shows."),
@@ -827,7 +851,7 @@ pub(super) fn space_page(c: &Ctx, name: &str, archived: bool, flash: &Flash) -> 
                 &format!("/space/{n}/login"),
                 t("Start sign-in"),
                 "primary",
-                &format!("<input type=\"hidden\" name=\"agent\" value=\"{}\">", crate::config::CLAUDE),
+                &format!("<input type=\"hidden\" name=\"agent\" value=\"{}\">", esc(&a.agent)),
             )
         ));
     }
@@ -878,7 +902,7 @@ pub(super) fn space_page(c: &Ctx, name: &str, archived: bool, flash: &Flash) -> 
                 "{agent} runs here behind the hub's bridge, which logs what happens; talk to it in the chats above.",
                 agent = crate::config::agent_title(&a.agent)
             )
-        } else if a.agent != crate::config::CLAUDE {
+        } else if a.kind() != crate::config::CLAUDE {
             t("The agent runs here.").to_string()
         } else if s.remote_control {
             tr!(
@@ -913,7 +937,7 @@ pub(super) fn space_page(c: &Ctx, name: &str, archived: bool, flash: &Flash) -> 
             // more than one account to sign in to (OpenCode's providers).
             if can_manage
                 && a.state != "needs login"
-                && (a.agent == crate::config::CLAUDE
+                && (a.kind() == crate::config::CLAUDE
                     || a.sign_in == SignIn::Shown
                     || a.state != "running")
             {
@@ -1012,7 +1036,9 @@ pub(super) fn space_page(c: &Ctx, name: &str, archived: bool, flash: &Flash) -> 
         b.push_str(&codex_remote_card(c, s));
     }
     for a in s.agents.iter().filter(|a| a.acp) {
-        b.push_str(&if a.remote == Some(Remote::Antigravity) {
+        // Its maker's app reaches the space's first of the kind.
+        let first = s.agent(a.kind()).is_some_and(|f| f.agent == a.agent);
+        b.push_str(&if a.remote == Some(Remote::Antigravity) && first {
             antigravity_space_card(c, s, a)
         } else {
             auto_allow_card(c, s, a)
@@ -1164,9 +1190,23 @@ pub(super) fn import_card(c: &Ctx, s: &SpaceView) -> String {
 
 /// Whether the space's Claude is signed out: its open chats still run,
 /// and answer nothing.
-pub(super) fn claude_signed_out(s: &SpaceView) -> bool {
-    s.agent(crate::config::CLAUDE)
-        .is_some_and(|a| a.state == "needs login")
+pub(super) fn claude_signed_out(s: &SpaceView, agent: &str) -> bool {
+    let agent = if agent.is_empty() {
+        crate::config::CLAUDE
+    } else {
+        agent
+    };
+    s.agent(agent).is_some_and(|a| a.state == "needs login")
+}
+
+/// Which of a space's agents of a kind one is, where it has several or
+/// this one has a name of its own: a badge with its name ("claude.work").
+pub(super) fn which(s: &SpaceView, agent: &str) -> String {
+    let kind = crate::agents::kind(agent);
+    if kind == agent && s.of_kind(kind).count() < 2 {
+        return String::new();
+    }
+    format!(" <span class=\"badge\">{}</span>", esc(agent))
 }
 
 pub(super) fn chats_card(c: &Ctx, s: &SpaceView) -> String {
@@ -1190,16 +1230,39 @@ pub(super) fn chats_card(c: &Ctx, s: &SpaceView) -> String {
     // new chat, or an earlier one, replaces it. Otherwise chats are started
     // in the Claude app.
     let one = s.mode == crate::state::Mode::Single || !s.remote_control;
+    let claudes: Vec<&crate::ops::AgentView> = s.of_kind(crate::config::CLAUDE).collect();
+    // A new chat is with one of them: which, where the space has several.
+    let with = if claudes.len() > 1 {
+        format!(
+            "<label>{} <select name=\"agent\">{}</select></label>",
+            t("With"),
+            claudes
+                .iter()
+                .map(|a| format!(
+                    "<option value=\"{}\">{}{}</option>",
+                    esc(&a.agent),
+                    esc(&crate::config::agent_title(&a.agent)),
+                    if a.state == "running" {
+                        String::new()
+                    } else {
+                        format!(" ({})", esc(&state_word(&a.state)))
+                    }
+                ))
+                .collect::<String>()
+        )
+    } else {
+        String::new()
+    };
     let now = crate::state::now();
     let lvl = s.level.unwrap_or(crate::state::Level::Owner);
     let can_use = lvl >= crate::state::Level::Use;
     let can_manage = lvl >= crate::state::Level::Manage;
-    let signed_out = claude_signed_out(s);
     let mut rows = String::new();
     for ch in &chats {
         let id = esc(&ch.id);
         let hidden = format!("<input type=\"hidden\" name=\"id\" value=\"{id}\">");
         let running = ch.running || ch.main || ch.window;
+        let signed_out = claude_signed_out(s, &ch.agent);
         let delete = if !can_manage {
             String::new()
         } else {
@@ -1263,10 +1326,16 @@ pub(super) fn chats_card(c: &Ctx, s: &SpaceView) -> String {
             )
         };
         rows.push_str(&format!(
-            "<li class=\"chat\"><div class=\"chat-main\"><a class=\"chat-title\" href=\"/space/{n}/claude/chat/{id}\">{}</a>\
-             <span class=\"item-meta\">{} · {} · <code>{}</code></span></div>\
+            "<li class=\"chat\"><div class=\"chat-main\"><a class=\"chat-title\" href=\"/space/{n}/{}/chat/{id}\">{}</a>\
+             <span class=\"item-meta\">{}{} · {} · <code>{}</code></span></div>\
              <div class=\"chat-actions\">{side}</div></li>",
+            url_encode(if ch.agent.is_empty() { crate::config::CLAUDE } else { &ch.agent }),
             esc(&ch.title),
+            if claudes.len() > 1 {
+                format!("{} · ", esc(&crate::config::agent_title(&ch.agent)))
+            } else {
+                String::new()
+            },
             ago(now.saturating_sub(ch.modified)),
             size_word(ch.kb),
             esc(&ch.id[..8.min(ch.id.len())]),
@@ -1299,7 +1368,7 @@ pub(super) fn chats_card(c: &Ctx, s: &SpaceView) -> String {
         "primary",
         t("New chat"),
         &format!(
-            "<p class=\"hint\">{}</p>{}<p class=\"hint\">{}</p>",
+            "<p class=\"hint\">{}</p>{with}{}<p class=\"hint\">{}</p>",
             esc(&confirm),
             new_chat_fields(crate::config::CLAUDE, c.chat),
             t("The Claude app shows it by the start of its id and this name (<code>9cf982e0 name</code>). \

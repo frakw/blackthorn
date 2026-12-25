@@ -461,6 +461,10 @@ pub(super) fn check_agent(cfg: &Config, agent: &str) -> Result<()> {
     Ok(())
 }
 
+/// The most agents a space has: each is a Unix user and a program of its
+/// own on the hub.
+pub const MAX_AGENTS: usize = 12;
+
 /// A key no space or agent has, nor any Unix user or home.
 pub(super) fn fresh_key(state: &State) -> String {
     fresh_key_besides(state, &[])
@@ -609,17 +613,36 @@ pub(super) fn retire_run(r: &Run, archive: Option<&Path>) -> Result<bool> {
 
 /// Adds an agent to a space: a Unix user of its own here, working on the
 /// space's machines as the space does. It starts once signed in (an agent
-/// blackthorn does not sign in starts now).
-pub fn agent_add(name: &str, agent: &str) -> Result<String> {
+/// blackthorn does not sign in starts now). A space may have several of a
+/// kind, each signed in to an account of its own: `agent` is the kind
+/// ("claude"), or the kind and what to call this one ("claude.work");
+/// `account` names it too. Without a name, another of a kind is numbered
+/// ("claude.2").
+pub fn agent_add(name: &str, agent: &str, account: Option<&str>) -> Result<String> {
     let mut ctx = Ctx::open()?;
     let agent = agent.trim();
-    check_agent(&ctx.cfg, agent)?;
-    let s = ctx.state.space(name)?.clone();
-    if s.has(agent) {
-        bail!("{name} runs {agent} already");
+    let kind = crate::agents::kind(agent);
+    let account = account.or(crate::agents::account(agent));
+    check_agent(&ctx.cfg, kind)?;
+    if ctx.cfg.drive(kind) == Drive::Command
+        && (account.is_some() || ctx.state.space(name)?.has(kind))
+    {
+        bail!(
+            "{name} runs {kind} already (several of a kind are for agents with chats on the hub)"
+        );
     }
+    let s = ctx.state.space(name)?.clone();
+    if s.agents.len() >= MAX_AGENTS {
+        bail!("{name} has {MAX_AGENTS} agents already");
+    }
+    let agent = &s.free_agent_name(kind, account)?;
     let key = fresh_key(&ctx.state);
-    let r = make_run(agent, &key, &s.rc_name)?;
+    let mut r = make_run(agent, &key, &s.rc_name)?;
+    // One of several Claudes resumes a conversation of its own (the
+    // space's first has the space's).
+    if r.kind() == CLAUDE && s.has(CLAUDE) {
+        r.conversation = Some(uuid::Uuid::new_v4().to_string());
+    }
     let start = logged_in(&ctx.cfg, &r);
     ctx.state
         .spaces
@@ -644,7 +667,8 @@ pub fn agent_add(name: &str, agent: &str) -> Result<String> {
 pub fn agent_rm(name: &str, agent: &str, purge: bool) -> Result<Option<PathBuf>> {
     let mut ctx = Ctx::open()?;
     let s = ctx.state.space(name)?.clone();
-    let Some(r) = s.run(agent).cloned() else {
+    // By its own name: "claude" is not "claude.work".
+    let Some(r) = s.agents.iter().find(|r| r.agent == agent).cloned() else {
         bail!("{name} runs no {agent} (its agents: {})", s.agents_text());
     };
     if s.agents.len() == 1 {
@@ -723,40 +747,42 @@ pub fn space_rename(old: &str, new: &str, rc_name: Option<String>) -> Result<boo
     }
     // Claude's work folder is named after it (the Claude app shows the
     // folder's name); other agents' keep theirs.
-    let claude = s.run(CLAUDE).cloned();
-    let unit = claude.as_ref().map(|r| paths::space_unit(&r.key));
-    let was_running = unit
-        .as_ref()
-        .is_some_and(|u| sys::unit_state(u) == "active");
-    let move_dir = claude
-        .as_ref()
-        .is_some_and(|r| s.rc_name != old_rc && r.dir != s.rc_name);
-    if let (true, Some(r), Some(unit)) = (move_dir, &claude, &unit) {
-        if was_running {
-            sys::systemctl(&["stop", unit])?;
+    // (Each of its Claudes, where it has several.)
+    let claudes: Vec<Run> = s.of_kind(CLAUDE).cloned().collect();
+    let renamed = s.rc_name != old_rc;
+    // (unit, was running, its folder moved)
+    let mut units: Vec<(String, bool, bool)> = Vec::new();
+    for r in &claudes {
+        let unit = paths::space_unit(&r.key);
+        let was_running = sys::unit_state(&unit) == "active";
+        let move_dir = renamed && r.dir != s.rc_name;
+        if move_dir {
+            if was_running {
+                sys::systemctl(&["stop", &unit])?;
+            }
+            move_workdir(r, &s.rc_name)?;
+            let dir = s.rc_name.clone();
+            if let Some(x) = s.agents.iter_mut().find(|x| x.key == r.key) {
+                x.dir = dir;
+            }
         }
-        move_workdir(r, &s.rc_name)?;
-        let dir = s.rc_name.clone();
-        if let Some(r) = s.run_mut(CLAUDE) {
-            r.dir = dir;
-        }
+        units.push((unit, was_running, move_dir));
     }
     ctx.state.spaces.remove(old);
     ctx.state.spaces.insert(new.to_string(), s.clone());
     ctx.commit()?;
     drop(ctx);
-    let Some(unit) = unit else {
-        return Ok(false);
-    };
-    if move_dir && was_running {
-        sys::systemctl(&["start", &unit])?;
-        return Ok(true);
+    let mut restarted = false;
+    for (unit, was_running, move_dir) in units {
+        if move_dir && was_running {
+            sys::systemctl(&["start", &unit])?;
+            restarted = true;
+        } else if renamed && was_running {
+            sys::systemctl(&["restart", &unit])?;
+            restarted = true;
+        }
     }
-    if s.rc_name != old_rc && was_running {
-        sys::systemctl(&["restart", &unit])?;
-        return Ok(true);
-    }
-    Ok(false)
+    Ok(restarted)
 }
 
 /// Renames a space's work folder to `dir`, with Claude Code's project

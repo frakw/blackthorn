@@ -10,6 +10,19 @@ answers and goes back by itself if it does not; `sudo thorn update
 export from an older version can be
 imported into a newer one.
 
+## Unreleased
+
+- A space can have several agents of one kind, each signed in to an
+  account of its own: two Claudes, three Codexes. Add the kind again on
+  the space's Agents card and name it, or `thorn agent add SPACE claude
+  --as work`; it is `claude.work` wherever an agent is named (`--agent
+  claude.work`, the chats' addresses). A new chat asks which one it is
+  with, on the space's page and on the Chats page; lists say which one a
+  chat is with. Each is a Unix user of its own, as every agent is.
+  Remote Control is one setting for all of a space's Claudes; the Codex
+  and Antigravity apps reach the space's first of the kind. The hub never
+  switches accounts by itself.
+
 ## 0.40.2 (2026-12-25)
 
 - Logging in could end on "that code was used already" though it had

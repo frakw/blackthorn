@@ -146,9 +146,36 @@ pub struct AgentSpec {
     pub global_rules: Option<(String, String)>,
 }
 
+/// A space may run several agents of one kind, each signed in to an
+/// account of its own. The first is named after its kind ("claude"), the
+/// others after their kind and what tells them apart ("claude.work",
+/// "claude.2"): an agent's name in a space is `KIND` or `KIND.ACCOUNT`.
+pub const ACCOUNT_SEP: char = '.';
+
+/// The kind of agent a space's agent is: "claude" of "claude.work".
+pub fn kind(id: &str) -> &str {
+    id.split_once(ACCOUNT_SEP).map_or(id, |(k, _)| k)
+}
+
+/// What tells a space's agent from its others of the kind: "work" of
+/// "claude.work"; None for the one named after the kind.
+pub fn account(id: &str) -> Option<&str> {
+    id.split_once(ACCOUNT_SEP).map(|(_, a)| a)
+}
+
+/// A name for an account: short, and plain enough for an address.
+pub fn account_ok(name: &str) -> bool {
+    (1..=20).contains(&name.len())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+        && name.starts_with(|c: char| c.is_ascii_alphanumeric())
+}
+
 /// One of blackthorn's own agents, with its program where blackthorn
 /// installs it (`Config::spec` has it where config.toml says).
 pub fn built_in(id: &str) -> Option<AgentSpec> {
+    let id = kind(id);
     let own = |title: &str, product: &str, drive, bin: &str| AgentSpec {
         id: id.to_string(),
         title: title.into(),
@@ -243,9 +270,15 @@ pub fn drive_of(id: &str, acp_home: bool) -> Drive {
     }
 }
 
-/// An agent's name to show: "Claude", "Codex", "Antigravity", or its own.
+/// An agent's name to show: "Claude", "Codex", "Antigravity", or its
+/// own; with its account, for one of several of a kind: "Claude (work)".
 pub fn title(id: &str) -> String {
-    built_in(id).map_or_else(|| id.to_string(), |s| s.title)
+    let k = kind(id);
+    let t = built_in(k).map_or_else(|| k.to_string(), |s| s.title);
+    match account(id) {
+        Some(a) => format!("{t} ({a})"),
+        None => t,
+    }
 }
 
 impl AgentSpec {
@@ -287,6 +320,7 @@ impl Config {
     /// What blackthorn knows of an agent; None for one that is neither
     /// built in nor in config.toml (any more).
     pub fn spec(&self, id: &str) -> Option<AgentSpec> {
+        let id = kind(id);
         let own = self.agents.get(id);
         if let Some(mut s) = built_in(id) {
             match id {
@@ -332,7 +366,7 @@ impl Config {
     /// Whether an agent is one of blackthorn's own (Claude Code, Codex,
     /// Antigravity), rather than one configured under [agents].
     pub fn built_in(agent: &str) -> bool {
-        BUILT_IN.contains(&agent)
+        BUILT_IN.contains(&kind(agent))
     }
 
     /// How an agent is driven; one that is gone, as a command.
@@ -367,6 +401,25 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_of_several_of_a_kind() {
+        assert_eq!((kind("claude"), account("claude")), ("claude", None));
+        assert_eq!(
+            (kind("claude.work"), account("claude.work")),
+            ("claude", Some("work"))
+        );
+        assert_eq!(title("claude"), "Claude");
+        assert_eq!(title("codex.2"), "Codex (2)");
+        assert_eq!(title("aider.x"), "aider (x)");
+        assert!(account_ok("work") && account_ok("2") && account_ok("a-b_c"));
+        assert!(!account_ok("") && !account_ok("a.b") && !account_ok("-a") && !account_ok("a b"));
+        let c = Config::default();
+        let a = c.spec("claude.work").unwrap();
+        assert_eq!((a.id.as_str(), a.drive), ("claude", Drive::ClaudeTmux));
+        assert!(Config::built_in("codex.work") && c.bridged("antigravity.2"));
+        assert_eq!(drive_of("codex.work", false), Drive::CodexAppServer);
+    }
 
     #[test]
     fn the_table_says_what_the_names_did() {

@@ -449,7 +449,12 @@ pub(super) fn run_op(
         Op::LoginFinish { name, agent, code } => {
             json(ops::login_finish(&name, agent.as_deref(), &code)?)
         }
-        Op::AgentAdd { name, agent, .. } => json(ops::agent_add(&name, &agent)?),
+        Op::AgentAdd {
+            name,
+            agent,
+            account,
+            ..
+        } => json(ops::agent_add(&name, &agent, account.as_deref())?),
         Op::AgentRm {
             name, agent, purge, ..
         } => json(ops::agent_rm(&name, &agent, purge)?),
@@ -545,9 +550,17 @@ pub(super) fn run_op(
         Op::TailscaleUp { .. } => json(ops::tailscale_up()?),
         Op::TailscaleWeb { on, .. } => json(ops::tailscale_web(on)?),
         Op::ChatList { name } => json(ops::chat_list(&name)?),
-        Op::ChatOpen { name, id, title } => {
-            json(ops::chat_open(&name, id.as_deref(), title.as_deref())?)
-        }
+        Op::ChatOpen {
+            name,
+            id,
+            title,
+            agent,
+        } => json(ops::chat_open(
+            &name,
+            id.as_deref(),
+            title.as_deref(),
+            agent.as_deref(),
+        )?),
         Op::SpaceRoot {
             name,
             host,

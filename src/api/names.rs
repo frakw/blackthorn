@@ -139,6 +139,7 @@ pub fn all_op_names() -> Vec<String> {
             name: s(),
             agent: s(),
             code: s(),
+            account: None,
         },
         Op::AgentRm {
             name: s(),
@@ -216,6 +217,7 @@ pub fn all_op_names() -> Vec<String> {
             name: s(),
             id: None,
             title: None,
+            agent: None,
         },
         Op::SpaceRoot {
             name: s(),

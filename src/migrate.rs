@@ -85,10 +85,10 @@ pub fn chat_move(at: At, id: &str, bridged: bool, to: &str, by: &str) -> Result<
 fn move_claude(name: &str, id: &str, to: &str) -> Result<Moved> {
     let (_, state) = crate::ctx::read_only()?;
     let s = state.space(name)?;
-    let r = crate::ops::claude_of(name, s)?;
+    let r = crate::ops::claude_with(name, s, id)?;
     let tr = crate::ops::claude_of(to, state.space(to)?)?;
     let (id, path) = crate::ops::find_chat(&r.key, id)?;
-    if crate::ops::main_conversation(s) == Some(id.as_str()) {
+    if crate::ops::main_conversation(s, r) == Some(id.as_str()) {
         bail!(
             "space {name} runs this chat; start a new chat or continue another one there, then move this one"
         );
@@ -150,6 +150,11 @@ pub fn carry(t: &Transcript, to: &str, from: &str, by: &str) -> Result<Moved> {
     let first = runs.clone().next();
     let bridged = runs
         .find(|r| r.agent == t.agent)
+        .or_else(|| {
+            sp.agents
+                .iter()
+                .find(|r| cfg.bridged(&r.agent) && r.kind() == crate::agents::kind(&t.agent))
+        })
         .or(first)
         .map(|r| r.agent.clone());
     if bridged.is_none() && !sp.has(CLAUDE) {
@@ -196,7 +201,7 @@ pub fn carry(t: &Transcript, to: &str, from: &str, by: &str) -> Result<Moved> {
     }
     let r = crate::ops::claude_of(to, sp)?;
     let path = crate::chat::save_upload(r, &file, md.as_bytes())?;
-    let o = crate::ops::chat_open(to, None, Some(&title))?;
+    let o = crate::ops::chat_open(to, None, Some(&title), None)?;
     let note = match crate::chat::send(to, &o.id, &message(&format!("@{path}")), by) {
         Ok(()) => String::new(),
         Err(e) => format!(

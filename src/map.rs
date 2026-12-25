@@ -206,7 +206,7 @@ struct Provider {
 }
 
 fn provider(agent: &str) -> Option<Provider> {
-    match agent {
+    match crate::agents::kind(agent) {
         crate::config::CLAUDE => Some(Provider {
             id: "anthropic",
             company: "Anthropic",

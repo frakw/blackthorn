@@ -41,8 +41,13 @@ pub(super) fn chats_page(c: &Ctx, flash: &Flash) -> Reply {
                 (
                     *s,
                     format!(
-                        "/space/{}/claude/chat/{}",
+                        "/space/{}/{}/chat/{}",
                         url_encode(&s.name),
+                        url_encode(if ch.agent.is_empty() {
+                            crate::config::CLAUDE
+                        } else {
+                            &ch.agent
+                        }),
                         url_encode(&ch.id)
                     ),
                     if ch.title.is_empty() {
@@ -51,7 +56,7 @@ pub(super) fn chats_page(c: &Ctx, flash: &Flash) -> Reply {
                         ch.title
                     },
                     ch.modified,
-                    if ch.waiting || (ch.running && claude_signed_out(s)) {
+                    if ch.waiting || (ch.running && claude_signed_out(s, &ch.agent)) {
                         "warn"
                     } else if ch.running {
                         "ok"
@@ -59,8 +64,13 @@ pub(super) fn chats_page(c: &Ctx, flash: &Flash) -> Reply {
                         "idle"
                     },
                     format!(
-                        "Claude · {}",
-                        if ch.running && claude_signed_out(s) {
+                        "{} · {}",
+                        crate::config::agent_title(if ch.agent.is_empty() {
+                            crate::config::CLAUDE
+                        } else {
+                            &ch.agent
+                        }),
+                        if ch.running && claude_signed_out(s, &ch.agent) {
                             t("needs login")
                         } else if ch.waiting {
                             t("waiting for you")
@@ -123,35 +133,59 @@ pub(super) fn chats_page(c: &Ctx, flash: &Flash) -> Reply {
     }
     rows.sort_by_key(|r| std::cmp::Reverse(r.3));
     let mut b = format!("<h1>{}</h1>", t("Chats"));
-    let usable = |list: &[&SpaceView]| -> String {
+    // One form for each kind of agent; a space with several of the kind
+    // is listed once for each ("SPACE|AGENT").
+    let usable = |kind: &str, list: &[(&SpaceView, &str)]| -> String {
         list.iter()
-            .filter(|s| s.level.map_or(true, |l| l >= crate::state::Level::Use))
-            .map(|s| {
-                format!(
-                    "<option value=\"{}\">{}</option>",
-                    esc(&s.name),
-                    tr!(
-                        "{space} (on {machines})",
-                        space = s.name,
-                        machines = s.hosts_text()
+            .filter(|(s, _)| s.level.map_or(true, |l| l >= crate::state::Level::Use))
+            .map(|(s, a)| {
+                let place = tr!(
+                    "{space} (on {machines})",
+                    space = s.name,
+                    machines = s.hosts_text()
+                );
+                if s.of_kind(kind).count() > 1 {
+                    format!(
+                        "<option value=\"{}|{}\">{} · {}</option>",
+                        esc(&s.name),
+                        esc(a),
+                        place,
+                        esc(&crate::config::agent_title(a))
                     )
-                )
+                } else {
+                    format!(
+                        "<option value=\"{}|{}\">{}</option>",
+                        esc(&s.name),
+                        esc(a),
+                        place
+                    )
+                }
             })
             .collect()
     };
-    let claude_opts = usable(&claude);
-    let mut kinds: Vec<&str> = bridged.iter().map(|(_, a)| *a).collect();
+    let claudes: Vec<(&SpaceView, &str)> = claude
+        .iter()
+        .flat_map(|s| {
+            s.of_kind(crate::config::CLAUDE)
+                .map(move |a| (*s, a.agent.as_str()))
+        })
+        .collect();
+    let claude_opts = usable(crate::config::CLAUDE, &claudes);
+    let mut kinds: Vec<&str> = bridged
+        .iter()
+        .map(|(_, a)| crate::agents::kind(a))
+        .collect();
     kinds.sort_unstable();
     kinds.dedup();
     let kinds: Vec<(&str, String)> = kinds
         .into_iter()
         .map(|k| {
-            let list: Vec<&SpaceView> = bridged
+            let list: Vec<(&SpaceView, &str)> = bridged
                 .iter()
-                .filter(|(_, a)| *a == k)
-                .map(|(s, _)| *s)
+                .filter(|(_, a)| crate::agents::kind(a) == k)
+                .copied()
                 .collect();
-            (k, usable(&list))
+            (k, usable(k, &list))
         })
         .filter(|(_, opts)| !opts.is_empty())
         .collect();

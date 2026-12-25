@@ -1601,8 +1601,45 @@ thorn agent rm t1-both claude 2>&1 | grep -q "only agent" && ok "the last agent 
 out=$(thorn agent add t1-both codex 2>&1)
 echo "$out" | grep -q "runs codex too" && ok "thorn agent add brings one back" || fail "agent add: $out"
 [ -n "$(run_key t1-both codex)" ] && [ "$(run_key t1-both codex)" != "$kbx" ] && ok "with a new key" || fail "new codex key"
+
+say "several agents of one kind in a space, each with its own account"
+kbx=$(run_key t1-both codex)
+out=$(thorn agent add t1-both codex --as two 2>&1)
+echo "$out" | grep -q "runs codex.two too" && ok "a space takes another Codex, named" || fail "second codex: $out"
+thorn agent add t1-both codex --as two 2>&1 | grep -q "has codex.two already" && ok "a name is taken once" || fail "codex.two twice"
+thorn agent add t1-both codex --as "a.b" 2>&1 | grep -q "own name is 1 to 20" && ok "and is a plain word" || fail "bad agent name"
+kx2=$(run_key t1-both codex.two)
+[ -n "$kx2" ] && [ "$kx2" != "$kbx" ] && hub id "bt-$kx2" >/dev/null && ok "it is a user of its own on the hub" || fail "codex.two key: $(space_toml t1-both)"
+thorn agent ls t1-both | grep -q "^codex.two .*needs login" && ok "listed under its name, not signed in" || fail "agent ls two: $(thorn agent ls t1-both)"
+echo "sk-test-0123456789abcdefghij" | thorni login t1-both --agent codex.two --api-key >/dev/null && ok "it signs in on its own" || fail "codex.two login"
+hub test -f "/var/lib/blackthorn/spaces/$kx2/.codex/auth.json" && ! hub test -f "/var/lib/blackthorn/spaces/$kbx/.codex/auth.json" && ok "its sign-in is in its own home, and the other Codex has none" || fail "codex.two sign-in files"
+for _ in $(seq 30); do thorn chat ls t1-both --agent codex.two >/dev/null 2>&1 && break; sleep 1; done
+out=$(thorn chat new t1-both --agent codex.two --message "hello from two" 2>&1)
+ctwo=$(echo "$out" | grep -o '[0-9a-f-]\{36\}' | head -1)
+[ -n "$ctwo" ] && thorn chat ls t1-both --agent codex.two | grep -q "$ctwo" && ! thorn chat ls t1-both --agent codex 2>/dev/null | grep -q "$ctwo" && ok "a chat starts with the one named" || fail "chat with codex.two: $out / $(thorn chat ls t1-both --agent codex.two 2>&1)"
+page=$(web_get /space/t1-both)
+echo "$page" | grep -q 'id="codex.two-chats"\|codex.two' && echo "$page" | grep -q "Codex (two)" && ok "the space page shows each, by name" || fail "space page with two Codexes"
+echo "$page" | grep -q '<option value="codex">Codex</option>' && echo "$page" | grep -q 'name="account"' && ok "and offers to add another of a kind" || fail "add another of a kind"
+web_get /chats | grep -q 'value="t1-both|codex.two"' && ok "the Chats page offers it for a new chat" || fail "chats page choice: $(web_get /chats | grep -o '<option value="t1-both[^<]*' | head -5)"
+C=$(csrf)
+r=$(web_post /chats --data-urlencode "csrf=$C" --data-urlencode "space=t1-both|codex.two" --data-urlencode "agent=codex" --data-urlencode "text=from the chats page")
+case "$r" in */space/t1-both/codex.two/chat/*) ok "and starts it with that one";; *) fail "new chat with codex.two: $r";; esac
+[ "$(admin curl -s -o /dev/null -w '%{http_code}' -b /tmp/jar "$r")" = 200 ] && ok "whose page opens under its address" || fail "codex.two chat page"
+out=$(thorn agent add t1-both claude --as b 2>&1)
+echo "$out" | grep -q "runs claude.b too" && ok "a second Claude, for another account" || fail "second claude: $out"
+kcb=$(run_key t1-both claude.b)
+echo good-code | thorni login t1-both --agent claude.b >/dev/null && ok "signed in on its own" || fail "claude.b login"
+for _ in $(seq 30); do [ "$(hub systemctl is-active "blackthorn-space@$kcb")" = active ] && hub test -S "/run/blackthorn/$kcb/tmux.sock" && break; sleep 1; done
+out=$(thorn chat new t1-both --agent claude.b --name "with b" 2>&1)
+echo "$out" | grep -q "window of its own" && ok "a new chat with the Claude named" || fail "chat new with claude.b: $out"
+sleep 2
+hub tmux -S "/run/blackthorn/$kcb/tmux.sock" list-windows -F '#{window_name}' | grep -q '^chat-' && ! hub tmux -S "/run/blackthorn/$kbc/tmux.sock" list-windows -F '#{window_name}' 2>/dev/null | grep -q '^chat-' && ok "runs in that Claude's terminal, not the other's" || fail "claude.b chat window"
+web_get /space/t1-both | grep -q '<select name="agent"><option value="claude">Claude' && ok "the space's New chat asks which Claude" || fail "which Claude: $(web_get /space/t1-both | grep -o '<select name="agent">[^/]*' | head -2)"
+out=$(thorn agent rm t1-both codex.two --purge 2>&1)
+echo "$out" | grep -q "no longer runs codex.two" && [ "$(run_key t1-both codex)" = "$kbx" ] && [ -z "$(run_key t1-both codex.two)" ] && ok "one of a kind is taken away by its name; the other stays" || fail "rm codex.two: $out"
 thorn rm t1-both --purge >/dev/null
 hub id "bt-$kbc" >/dev/null 2>&1 && fail "t1-both's users remain" || ok "removing the space removes each agent's user"
+hub id "bt-$kcb" >/dev/null 2>&1 && fail "claude.b's user remains" || ok "the second Claude's too"
 
 say "remove a space"
 thorn rm t2-claude >/dev/null

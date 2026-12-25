@@ -170,10 +170,25 @@ pub struct AgentView {
     pub remote: Option<crate::agents::Remote>,
 }
 
+impl AgentView {
+    /// What kind of agent it is: "claude" for "claude" and "claude.work".
+    pub fn kind(&self) -> &str {
+        crate::agents::kind(&self.agent)
+    }
+}
+
 impl SpaceView {
-    /// Its agent of this kind.
+    /// Its agent of this name, or the first of the kind so named.
     pub fn agent(&self, agent: &str) -> Option<&AgentView> {
-        self.agents.iter().find(|a| a.agent == agent)
+        self.agents
+            .iter()
+            .find(|a| a.agent == agent)
+            .or_else(|| self.agents.iter().find(|a| a.kind() == agent))
+    }
+
+    /// Its agents of a kind.
+    pub fn of_kind<'a>(&'a self, kind: &'a str) -> impl Iterator<Item = &'a AgentView> + 'a {
+        self.agents.iter().filter(move |a| a.kind() == kind)
     }
 
     pub fn has(&self, agent: &str) -> bool {
@@ -383,14 +398,14 @@ pub fn overview(with_version: bool) -> Result<Overview> {
                             .and_then(|(_, m)| *m)
                             .map(|b| b / 1_048_576),
                         stale: space_uid(&r.key).is_ok_and(|uid| replaced.contains(&uid)),
-                        chats_24h: (r.agent == CLAUDE).then(|| recent_chats(&r.key, t)),
-                        model: (r.agent == CLAUDE)
+                        chats_24h: (r.kind() == CLAUDE).then(|| recent_chats(&r.key, t)),
+                        model: (r.kind() == CLAUDE)
                             .then(|| last_model(&r.key))
                             .flatten()
                             .map(|m| model_name(&m)),
                         dir: r.dir.clone(),
                         unattended: unattended(&r.args)
-                            || (r.agent == CLAUDE && unattended(&cfg.claude_args))
+                            || (r.kind() == CLAUDE && unattended(&cfg.claude_args))
                             || spec.as_ref().is_some_and(|a| a.free_hand)
                             || r.auto_allow == crate::state::AutoAllow::All,
                         acp: cfg.acp(&r.agent),

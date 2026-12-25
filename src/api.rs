@@ -441,8 +441,13 @@ pub enum Op {
     /// may, so it takes the step-up code.
     AgentAdd {
         name: String,
+        /// Its kind ("claude"); a space may have several of a kind.
         agent: String,
         code: String,
+        /// What to call this one among the space's others of the kind
+        /// ("work": claude.work). None: numbered.
+        #[serde(default)]
+        account: Option<String>,
     },
     /// Takes an agent from a space; its files are archived, or deleted
     /// with `purge`.
@@ -626,6 +631,10 @@ pub enum Op {
         /// A new chat's name.
         #[serde(default)]
         title: Option<String>,
+        /// A new chat: with which of the space's Claudes (None: its
+        /// first).
+        #[serde(default)]
+        agent: Option<String>,
     },
     /// Gives a space root on one of its machines (`host`: needed when it
     /// has several): for a time ("8h"), "forever" or "ask". `take`: from

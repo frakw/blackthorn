@@ -485,11 +485,11 @@ pub fn launch(name: &str, space: &Space, run: &Run, cfg: &Config) -> Launch {
         } else {
             crate::state::AutoAllow::Ask
         },
-        conversation: space.conversation.clone(),
+        conversation: space.conversation_of(run).to_string(),
         capacity: cfg.capacity,
         args,
         workdir: run.workdir().display().to_string(),
-        title: space.title.clone().unwrap_or_default(),
+        title: space.title_of(run).unwrap_or_default().to_string(),
     }
 }
 

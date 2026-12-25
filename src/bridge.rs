@@ -734,7 +734,11 @@ impl Target {
 fn pick(bridged: &[&str], agent: Option<&str>, strict: bool) -> std::result::Result<usize, String> {
     let names = || bridged.join(", ");
     match agent {
-        Some(a) => match bridged.iter().position(|b| *b == a) {
+        Some(a) => match bridged
+            .iter()
+            .position(|b| *b == a)
+            .or_else(|| bridged.iter().position(|b| crate::agents::kind(b) == a))
+        {
             Some(i) => Ok(i),
             None if !strict && a == crate::config::CODEX && bridged.len() == 1 => Ok(0),
             None => Err(format!("has no {a} with chats on the hub")),

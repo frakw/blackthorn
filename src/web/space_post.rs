@@ -305,6 +305,7 @@ pub(super) fn space_post(
                         name: name.into(),
                         agent: a,
                         code: f(form, "code").into(),
+                        account: opt(form, "account"),
                     },
                 ),
             )
@@ -517,6 +518,7 @@ pub(super) fn space_post(
                     name: name.into(),
                     id: (action == "chat-open").then(|| f(form, "id").to_string()),
                     title: (action == "chat-new").then(|| f(form, "title").to_string()),
+                    agent: opt(form, "agent").filter(|_| action == "chat-new"),
                 },
             );
             match r {

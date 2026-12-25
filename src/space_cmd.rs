@@ -71,10 +71,18 @@ pub fn new(o: NewSpace) -> Result<()> {
     Ok(())
 }
 
+/// Whose chats `thorn chat` is about.
+pub enum Whose {
+    /// Claude's, which the hub reads off its transcripts and terminal:
+    /// the one named, of a space with several.
+    Claude(Option<String>),
+    /// Those of this agent behind a bridge.
+    Bridged(String),
+}
+
 /// Whose chats `thorn chat` is about: `agent` if named, else the space's
-/// Claude, else its only agent behind a bridge. None: Claude's, which the
-/// hub reads off its transcripts and terminal; Some: that bridged agent's.
-pub fn chat_agent(space: &str, agent: Option<&str>) -> Result<Option<String>> {
+/// Claude, else its only agent behind a bridge.
+pub fn chat_agent(space: &str, agent: Option<&str>) -> Result<Whose> {
     let (cfg, state) = ctx::read_only()?;
     let s = state.space(space)?;
     let claude = |a: &str| cfg.drive(a) == crate::agents::Drive::ClaudeTmux;
@@ -87,13 +95,13 @@ pub fn chat_agent(space: &str, agent: Option<&str>) -> Result<Option<String>> {
                 .collect::<Vec<_>>()
                 .join(", ")
         ),
-        Some(a) if claude(a) => Ok(None),
-        Some(a) if cfg.bridged(a) => Ok(Some(a.to_string())),
+        Some(a) if claude(a) => Ok(Whose::Claude(Some(a.to_string()))),
+        Some(a) if cfg.bridged(a) => Ok(Whose::Bridged(a.to_string())),
         Some(a) => bail!(
             "{a} has no chats on the hub: it works in its terminal (sudo thorn attach {space} --agent {a})"
         ),
-        None if s.agents.iter().any(|r| claude(&r.agent)) => Ok(None),
-        None => Ok(Some(crate::bridge::only(space)?)),
+        None if s.agents.iter().any(|r| claude(&r.agent)) => Ok(Whose::Claude(None)),
+        None => Ok(Whose::Bridged(crate::bridge::only(space)?)),
     }
 }
 
@@ -390,8 +398,8 @@ pub fn agent_ls(name: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn agent_add(name: &str, agent: &str) -> Result<()> {
-    println!("{}", ops::agent_add(name, agent)?);
+pub fn agent_add(name: &str, agent: &str, account: Option<&str>) -> Result<()> {
+    println!("{}", ops::agent_add(name, agent, account)?);
     Ok(())
 }
 
@@ -497,8 +505,8 @@ fn remote_column(s: &ops::SpaceView) -> String {
 }
 
 pub fn agent_label(agent: &str, mode: crate::state::Mode) -> String {
-    if agent == crate::config::CLAUDE && mode == crate::state::Mode::Single {
-        "claude (single)".into()
+    if crate::agents::kind(agent) == crate::config::CLAUDE && mode == crate::state::Mode::Single {
+        format!("{agent} (single)")
     } else {
         agent.to_string()
     }
@@ -624,7 +632,7 @@ pub fn chat_stop(space: &str, id: &str) -> Result<()> {
 }
 
 pub fn chat_open(space: &str, id: Option<&str>, title: Option<&str>) -> Result<()> {
-    let o = ops::chat_open(space, id, title)?;
+    let o = ops::chat_open(space, id, title, None)?;
     let what = if id.is_some() {
         "back to chat"
     } else {
@@ -649,8 +657,14 @@ fn chat_opened(space: &str, what: &str, o: &ops::ChatOpened) {
 }
 
 /// A new chat, named and with a first message if given.
-pub fn chat_new(space: &str, name: Option<&str>, message: Option<&str>) -> Result<()> {
-    let o = ops::chat_open(space, None, name)?;
+/// `agent`: with which of the space's Claudes (None: its first).
+pub fn chat_new(
+    space: &str,
+    agent: Option<&str>,
+    name: Option<&str>,
+    message: Option<&str>,
+) -> Result<()> {
+    let o = ops::chat_open(space, None, name, agent)?;
     chat_opened(space, "new chat", &o);
     if let Some(m) = message.filter(|m| !m.trim().is_empty()) {
         crate::chat::send(space, &o.id, m, &by_cli()).with_context(|| {

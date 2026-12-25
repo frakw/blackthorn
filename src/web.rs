@@ -653,28 +653,28 @@ fn route(
         ("POST", ["space", _, action]) => space_post(&c, &name, action, form),
         // A chat, whichever agent's: /space/NAME/AGENT/chat/ID.
         ("GET", ["space", _, agent, "chat", id]) if chat_agent_ok(agent) => {
-            if *agent == crate::agents::CLAUDE {
+            if crate::agents::kind(agent) == crate::agents::CLAUDE {
                 chat_page(&c, &name, id, &flash)
             } else {
                 bridged_page(&c, &name, agent, id, query, &flash)
             }
         }
         ("GET", ["space", _, agent, "chat", id, "feed"]) if chat_agent_ok(agent) => {
-            if *agent == crate::agents::CLAUDE {
+            if crate::agents::kind(agent) == crate::agents::CLAUDE {
                 chat_feed(&c, &name, id, query)
             } else {
                 bridged_feed(&c, &name, agent, id, query)
             }
         }
         ("GET", ["space", _, agent, "chat", id, "export"]) if chat_agent_ok(agent) => {
-            if *agent == crate::agents::CLAUDE {
+            if crate::agents::kind(agent) == crate::agents::CLAUDE {
                 chat_export(&c, &name, id, None, query)
             } else {
                 chat_export(&c, &name, id, Some(agent), query)
             }
         }
         ("POST", ["space", _, agent, "chat", id, action]) if chat_agent_ok(agent) => {
-            if *agent == crate::agents::CLAUDE {
+            if crate::agents::kind(agent) == crate::agents::CLAUDE {
                 chat_post(&c, &name, id, action, form)
             } else {
                 bridged_post(&c, &name, agent, id, action, form)
@@ -896,13 +896,25 @@ fn route(
         ("GET", ["bridges"]) => Reply::Redirect("/spaces".into(), None),
         ("GET", ["chats"]) => chats_page(&c, &flash),
         ("POST", ["chats"]) => {
-            let space = f(form, "space").to_string();
+            // "SPACE|AGENT": which of the space's agents of the kind.
+            let mut form = form.clone();
+            let chosen = f(&form, "space").to_string();
+            let space = match chosen.split_once('|') {
+                Some((s, a)) => {
+                    form.insert("agent".into(), a.to_string());
+                    s.to_string()
+                }
+                None => chosen,
+            };
             if space.is_empty() {
                 back("/chats", Err(t("choose a space").into()))
-            } else if matches!(f(form, "agent"), "" | crate::config::CLAUDE) {
-                space_post(&c, &space, "chat-new", form)
+            } else if matches!(
+                crate::agents::kind(f(&form, "agent")),
+                "" | crate::config::CLAUDE
+            ) {
+                space_post(&c, &space, "chat-new", &form)
             } else {
-                space_post(&c, &space, "codex-new", form)
+                space_post(&c, &space, "codex-new", &form)
             }
         }
         _ => not_found(&c, &Flash::default()),
@@ -930,10 +942,14 @@ fn with_query(path: String, query: &HashMap<String, String>) -> String {
 }
 
 fn agent_ok(agent: &str) -> bool {
-    (1..=32).contains(&agent.len())
+    // With its account, for one of several of a kind: "claude.work".
+    (1..=64).contains(&agent.len())
+        && !agent.starts_with('.')
+        && !agent.ends_with('.')
+        && !agent.contains("..")
         && agent
             .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
 }
 
 /// A picture sent with a message.
@@ -1247,7 +1263,7 @@ fn pop_dialog(
 /// a chat with one; Claude's is optional, and offered only where this
 /// browser may type into chats.
 fn new_chat_fields(agent: &str, message: bool) -> String {
-    let codex = agent != crate::config::CLAUDE;
+    let codex = crate::agents::kind(agent) != crate::config::CLAUDE;
     let who = crate::config::agent_title(agent);
     let mut out = format!(
         "<label>{} <input name=\"title\" maxlength=\"100\" autocomplete=\"off\" \

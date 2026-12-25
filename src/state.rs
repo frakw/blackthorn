@@ -510,6 +510,13 @@ pub struct Run {
     /// `remote_control`).
     #[serde(default, skip_serializing_if = "RemoteSet::is_unset")]
     pub remote: RemoteSet,
+    /// Claude, one of several in a space: the conversation it resumes as
+    /// a single-mode space's does, and the name a new one gets. (The
+    /// space's first keeps them in `Space::conversation` and `title`.)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
 }
 
 /// An agent's own app reaching its chats: Codex's (Settings >
@@ -582,7 +589,14 @@ impl Run {
             args: Vec::new(),
             auto_allow: AutoAllow::Ask,
             remote: RemoteSet::default(),
+            conversation: None,
+            title: None,
         }
+    }
+
+    /// What kind of agent it is: "claude" for "claude" and "claude.work".
+    pub fn kind(&self) -> &str {
+        crate::agents::kind(&self.agent)
     }
 
     /// Where it runs: its work folder.
@@ -733,13 +747,62 @@ impl Space {
         }
     }
 
-    /// Its agent of this kind.
+    /// Its agent of this name; a kind's name ("claude") also finds the
+    /// first of the kind, where none has just that name ("claude.work").
     pub fn run(&self, agent: &str) -> Option<&Run> {
-        self.agents.iter().find(|r| r.agent == agent)
+        self.agents
+            .iter()
+            .find(|r| r.agent == agent)
+            .or_else(|| self.agents.iter().find(|r| r.kind() == agent))
     }
 
     pub fn run_mut(&mut self, agent: &str) -> Option<&mut Run> {
-        self.agents.iter_mut().find(|r| r.agent == agent)
+        let key = self.run(agent)?.key.clone();
+        self.agents.iter_mut().find(|r| r.key == key)
+    }
+
+    /// Its agents of a kind, in the order they were added.
+    pub fn of_kind<'a>(&'a self, kind: &'a str) -> impl Iterator<Item = &'a Run> + 'a {
+        self.agents.iter().filter(move |r| r.kind() == kind)
+    }
+
+    /// The conversation a Claude of its resumes (single mode, or without
+    /// Remote Control), and the name a new one gets.
+    pub fn conversation_of<'a>(&'a self, r: &'a Run) -> &'a str {
+        r.conversation.as_deref().unwrap_or(&self.conversation)
+    }
+
+    pub fn title_of<'a>(&'a self, r: &'a Run) -> Option<&'a str> {
+        match &r.conversation {
+            Some(_) => r.title.as_deref(),
+            None => self.title.as_deref(),
+        }
+    }
+
+    /// The name of another agent for the space: the kind's own
+    /// ("claude") for its first of the kind, `KIND.ACCOUNT` for one
+    /// named, which a second of a kind must be.
+    pub fn free_agent_name(&self, kind: &str, account: Option<&str>) -> Result<String> {
+        let taken = |n: &str| self.agents.iter().any(|r| r.agent == n);
+        match account.map(str::trim).filter(|a| !a.is_empty()) {
+            Some(a) => {
+                if !crate::agents::account_ok(a) {
+                    bail!(
+                        "an agent's own name is 1 to 20 letters, digits, - or _, starting with a letter or digit: {a:?}"
+                    );
+                }
+                let n = format!("{kind}{}{a}", crate::agents::ACCOUNT_SEP);
+                if taken(&n) {
+                    bail!("this space has {n} already");
+                }
+                Ok(n)
+            }
+            None if self.of_kind(kind).next().is_none() => Ok(kind.to_string()),
+            None => bail!(
+                "this space runs {kind} already; for another one, signed in to another account, give it a \
+                 name (thorn agent add SPACE {kind} --as NAME)"
+            ),
+        }
     }
 
     /// Its agent by the key of its Unix user.
@@ -1950,5 +2013,54 @@ since = 1
             State::load(&dir.path().join("none.toml")).unwrap(),
             State::default()
         );
+    }
+
+    #[test]
+    fn several_agents_of_a_kind() {
+        let mut s = Space::new("k1", "claude", "fig", 0);
+        assert_eq!(s.free_agent_name("codex", None).unwrap(), "codex");
+        s.agents.push(Run::new("codex", "k2", "fig"));
+        // A second of a kind is named.
+        let e = s.free_agent_name("codex", None).unwrap_err().to_string();
+        assert!(
+            e.contains("runs codex already") && e.contains("--as"),
+            "{e}"
+        );
+        assert_eq!(
+            s.free_agent_name("codex", Some("work")).unwrap(),
+            "codex.work"
+        );
+        s.agents.push(Run::new("codex.work", "k3", "fig"));
+        assert!(s.free_agent_name("codex", Some("work")).is_err());
+        for bad in ["a.b", "-x", "", " ", "a b", "ä", "123456789012345678901"] {
+            assert!(
+                s.free_agent_name("codex", Some(bad)).is_err() || bad.trim().is_empty(),
+                "{bad:?}"
+            );
+        }
+        assert_eq!(s.run("codex").unwrap().key, "k2");
+        assert_eq!(s.run("codex.work").unwrap().key, "k3");
+        assert_eq!(s.run("codex.work").unwrap().kind(), "codex");
+        assert_eq!(s.of_kind("codex").count(), 2);
+        // The kind's name finds the first of the kind left.
+        s.agents.retain(|r| r.agent != "codex");
+        assert_eq!(s.run("codex").unwrap().key, "k3");
+        assert_eq!(s.run_mut("codex").unwrap().key, "k3");
+        assert!(s.has("codex") && !s.has("grok") && s.run("codex.x").is_none());
+        // One of several Claudes resumes a conversation of its own.
+        s.conversation = "c-1".into();
+        s.title = Some("first".into());
+        let mut b = Run::new("claude.b", "k4", "fig");
+        b.conversation = Some("c-2".into());
+        s.agents.push(b);
+        assert_eq!(s.conversation_of(s.run("claude").unwrap()), "c-1");
+        assert_eq!(s.title_of(s.run("claude").unwrap()), Some("first"));
+        assert_eq!(s.conversation_of(s.run("claude.b").unwrap()), "c-2");
+        assert_eq!(s.title_of(s.run("claude.b").unwrap()), None);
+        // Written and read again as it is; an agent without them has no
+        // such lines (an older thorn reads the file still).
+        let text = toml::to_string(&s).unwrap();
+        assert_eq!(text.matches("conversation = ").count(), 2, "{text}");
+        assert_eq!(toml::from_str::<Space>(&text).unwrap(), s);
     }
 }

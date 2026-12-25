@@ -24,6 +24,9 @@ pub struct Chat {
     /// Claude Code asks something in its window and waits for the answer.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub waiting: bool,
+    /// Which of the space's Claudes it is with ("claude", "claude.work").
+    #[serde(default)]
+    pub agent: String,
 }
 
 /// Transcripts: ~/.claude/projects/<dir>/<uuid>.jsonl, real files and
@@ -171,17 +174,61 @@ pub(crate) fn claude_of<'a>(name: &str, s: &'a Space) -> Result<&'a Run> {
     }
 }
 
-pub(crate) fn main_conversation(s: &Space) -> Option<&str> {
-    (s.has(CLAUDE) && (s.mode == Mode::Single || !s.remote_control))
-        .then_some(s.conversation.as_str())
+/// The one of a space's Claudes meant: the one named, else its first.
+pub(crate) fn claude_named<'a>(name: &str, s: &'a Space, agent: Option<&str>) -> Result<&'a Run> {
+    match agent.filter(|a| !a.is_empty()) {
+        Some(a) => match s.run(a).filter(|r| r.kind() == CLAUDE) {
+            Some(r) => Ok(r),
+            None => bail!(
+                "space {name} has no Claude named {a} (its agents: {})",
+                s.agents_text()
+            ),
+        },
+        None => claude_of(name, s),
+    }
 }
 
+/// The one of a space's Claudes a chat is with: the one whose transcript
+/// or window it is. A space with one Claude: that one, whatever the id.
+pub(crate) fn claude_with<'a>(name: &str, s: &'a Space, id: &str) -> Result<&'a Run> {
+    let first = claude_of(name, s)?;
+    if s.of_kind(CLAUDE).count() < 2 {
+        return Ok(first);
+    }
+    let whole = id.trim().to_ascii_lowercase();
+    let has = |r: &Run| {
+        find_chat(&r.key, id).is_ok()
+            || (uuid::Uuid::parse_str(&whole).is_ok()
+                && (main_conversation(s, r) == Some(whole.as_str())
+                    || chat_windows(&r.key)
+                        .iter()
+                        .any(|w| whole.starts_with(w.as_str()))))
+    };
+    Ok(s.of_kind(CLAUDE).find(|r| has(r)).unwrap_or(first))
+}
+
+pub(crate) fn main_conversation<'a>(s: &'a Space, r: &'a Run) -> Option<&'a str> {
+    (r.kind() == CLAUDE && (s.mode == Mode::Single || !s.remote_control))
+        .then_some(s.conversation_of(r))
+}
+
+/// The chats of a space's Claudes, the latest first.
 pub fn chat_list(name: &str) -> Result<Vec<Chat>> {
     sys::require_root()?;
     let (_, state) = ctx::read_only()?;
     let s = state.space(name)?;
-    let r = claude_of(name, s)?;
-    let main = main_conversation(s);
+    claude_of(name, s)?;
+    let mut chats = Vec::new();
+    for r in s.of_kind(CLAUDE) {
+        chats.extend(chats_of(s, r)?);
+    }
+    chats.sort_by_key(|c| std::cmp::Reverse(c.modified));
+    chats.truncate(200);
+    Ok(chats)
+}
+
+fn chats_of(s: &Space, r: &Run) -> Result<Vec<Chat>> {
+    let main = main_conversation(s, r);
     let uid = space_uid(&r.key)?;
     let windows = chat_windows(&r.key);
     let active = sys::unit_state(&paths::space_unit(&r.key)) == "active";
@@ -223,6 +270,7 @@ pub fn chat_list(name: &str) -> Result<Vec<Chat>> {
                 id,
                 modified,
                 kb: meta.len().div_ceil(1024),
+                agent: r.agent.clone(),
             })
         })
         .collect();
@@ -305,7 +353,7 @@ pub(crate) fn chat_running(s: &Space, r: &Run, id: &str, path: &Path) -> bool {
     if !active {
         return false;
     }
-    if main_conversation(s) == Some(id)
+    if main_conversation(s, r) == Some(id)
         || chat_windows(&r.key)
             .iter()
             .any(|w| id.starts_with(w.as_str()))
@@ -348,9 +396,9 @@ pub fn chat_rm(name: &str, id: &str) -> Result<String> {
     sys::require_root()?;
     let (_, state) = ctx::read_only()?;
     let s = state.space(name)?;
-    let r = claude_of(name, s)?;
+    let r = claude_with(name, s, id)?;
     let (id, path) = find_chat(&r.key, id)?;
-    if main_conversation(s) == Some(id.as_str()) {
+    if main_conversation(s, r) == Some(id.as_str()) {
         bail!(
             "space {name} runs this chat; start a new chat or continue another one (the space \
              switches to it), then delete this one"
@@ -390,9 +438,9 @@ pub fn chat_stop(name: &str, id: &str) -> Result<String> {
     sys::require_root()?;
     let (_, state) = ctx::read_only()?;
     let s = state.space(name)?;
-    let r = claude_of(name, s)?;
+    let r = claude_with(name, s, id)?;
     let (id, _) = find_chat(&r.key, id)?;
-    if main_conversation(s) == Some(id.as_str()) {
+    if main_conversation(s, r) == Some(id.as_str()) {
         bail!("space {name} runs this chat: stop the space instead");
     }
     if !close_window(&r.key, &id)? {
@@ -464,14 +512,17 @@ pub(crate) fn chat_windows(key: &str) -> Vec<String> {
 pub(super) fn open_window(
     name: &str,
     s: &Space,
+    r: &Run,
     cfg: &Config,
     id: Option<&str>,
     title: Option<&str>,
 ) -> Result<ChatOpened> {
-    let r = claude_of(name, s)?;
     let sock = paths::tmux_socket(&r.key);
     if !sock.exists() || sys::unit_state(&paths::space_unit(&r.key)) != "active" {
-        bail!("Claude in space {name} is not running; start it first");
+        bail!(
+            "{} in space {name} is not running; start it first",
+            crate::config::agent_title(&r.agent)
+        );
     }
     let (id, resume) = match id {
         None => (uuid::Uuid::new_v4().to_string(), false),
@@ -537,7 +588,14 @@ pub(super) fn open_window(
 /// run a new conversation (`id` None) or an earlier one. The chat it ran
 /// before stays in the list. With Remote Control in server mode there is
 /// nothing to switch: new chats are started from the Claude app.
-pub fn chat_open(name: &str, id: Option<&str>, title: Option<&str>) -> Result<ChatOpened> {
+/// `agent`: which of the space's Claudes a new one is with (None: its
+/// first); an earlier one stays with the Claude it is with.
+pub fn chat_open(
+    name: &str,
+    id: Option<&str>,
+    title: Option<&str>,
+    agent: Option<&str>,
+) -> Result<ChatOpened> {
     let title = title.map(str::trim).filter(|t| !t.is_empty());
     if let Some(t) = title {
         check_chat_name(t)?;
@@ -545,17 +603,21 @@ pub fn chat_open(name: &str, id: Option<&str>, title: Option<&str>) -> Result<Ch
     let title = title.filter(|_| id.is_none());
     let mut ctx = Ctx::open()?;
     let s = ctx.state.space(name)?.clone();
-    let r = claude_of(name, &s)?.clone();
-    if main_conversation(&s).is_none() {
+    let r = match id {
+        Some(i) => claude_with(name, &s, i)?,
+        None => claude_named(name, &s, agent)?,
+    }
+    .clone();
+    if main_conversation(&s, &r).is_none() {
         let cfg = ctx.cfg.clone();
         drop(ctx);
-        return open_window(name, &s, &cfg, id, title);
+        return open_window(name, &s, &r, &cfg, id, title);
     }
     let id = match id {
         None => uuid::Uuid::new_v4().to_string(),
         Some(i) => find_chat(&r.key, i)?.0,
     };
-    if id == s.conversation {
+    if id == s.conversation_of(&r) {
         return Ok(ChatOpened {
             id,
             restarted: false,
@@ -563,8 +625,18 @@ pub fn chat_open(name: &str, id: Option<&str>, title: Option<&str>) -> Result<Ch
         });
     }
     let sp = ctx.state.spaces.get_mut(name).expect("checked");
-    sp.conversation = id.clone();
-    sp.title = title.map(|t| claude_name(&id, t));
+    let named = title.map(|t| claude_name(&id, t));
+    match sp.agents.iter_mut().find(|x| x.key == r.key) {
+        // One of several, with a conversation of its own.
+        Some(x) if x.conversation.is_some() => {
+            x.conversation = Some(id.clone());
+            x.title = named;
+        }
+        _ => {
+            sp.conversation = id.clone();
+            sp.title = named;
+        }
+    }
     ctx.commit()?;
     drop(ctx);
     let unit = paths::space_unit(&r.key);
