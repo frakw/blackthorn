@@ -10,7 +10,7 @@ answers and goes back by itself if it does not; `sudo thorn update
 export from an older version can be
 imported into a newer one.
 
-## Unreleased
+## 0.40.2 (2026-12-25)
 
 - Logging in could end on "that code was used already" though it had
   worked: the browser had sent the form twice (seen in Edge). The
