@@ -10,6 +10,29 @@ answers and goes back by itself if it does not; `sudo thorn update
 export from an older version can be
 imported into a newer one.
 
+## 0.40.1
+
+Found on a hub in use, after its update to 0.40.0.
+
+- Long Codex and Antigravity chats: an open page fetched the whole chat
+  again every few seconds (6 MB for one of them) when nothing had happened
+  in it since the hub's update. It now asks only whether something changed,
+  and opens with the latest 600 messages and commands instead of all;
+  "Show earlier messages" brings more.
+- Every page of the web opens faster: the hub asked systemd about each
+  agent on its own, and each agent's program for its version every time.
+- A question of Claude Code's with empty lines around it showed as an
+  empty box.
+- A space with one agent that is no longer supported shows how its other
+  agents stand, not "no longer supported" for all of them.
+- Chats of a space signed out of Claude say so, in the lists and on their
+  page, with the way to sign in. They showed as running.
+- The Machines page and the map's list say when the hub could not log in to
+  a machine; only `thorn doctor` did.
+- `thorn doctor` names agents that are no longer supported, and a machine
+  once instead of twice.
+- **Bold** text with code in it is bold.
+
 ## 0.40.0 (2026-12-25)
 
 Holds what 0.37 to 0.39 were to be; those were not released on their own.

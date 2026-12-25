@@ -80,6 +80,9 @@ pub struct Feed {
     pub screen: Screen,
     /// The hub can type into it (it runs in a terminal of the hub).
     pub typing: bool,
+    /// The space is signed out of Claude: nothing sent gets an answer.
+    #[serde(default)]
+    pub signed_out: bool,
     /// The model of Claude's latest answer read now (empty: none read).
     #[serde(default)]
     pub model: String,
@@ -152,9 +155,10 @@ fn locate(s: &Space, r: &Run, id: &str) -> Result<(String, Option<std::path::Pat
 /// terminal.
 pub fn feed(name: &str, id: &str, from: Option<u64>, before: Option<u64>) -> Result<Feed> {
     sys::require_root()?;
-    let (_, state) = ctx::read_only()?;
+    let (cfg, state) = ctx::read_only()?;
     let s = state.space(name)?;
     let r = claude_of(name, s)?;
+    let signed_out = !crate::ops::logged_in(&cfg, r);
     let (id, path) = locate(s, r, id)?;
     let (model_setting, effort) = settings(r);
     let Some(path) = path else {
@@ -162,6 +166,7 @@ pub fn feed(name: &str, id: &str, from: Option<u64>, before: Option<u64>) -> Res
             reset: from.is_none(),
             screen: screen(s, r, &id, Path::new("")),
             typing: true,
+            signed_out,
             model_setting,
             effort,
             ..Feed::default()
@@ -226,6 +231,7 @@ pub fn feed(name: &str, id: &str, from: Option<u64>, before: Option<u64>) -> Res
         title,
         screen,
         typing,
+        signed_out,
         model,
         model_setting,
         effort,
@@ -656,25 +662,7 @@ pub fn read_screen(text: &str) -> Screen {
     });
     if choices.len() >= 2 && (!input_after || dialog) {
         let at = first.unwrap_or(0);
-        let question = tail[..at]
-            .iter()
-            .rev()
-            .map(|l| {
-                l.trim()
-                    .trim_matches(['│', '|', '╭', '╰', '─', '╮', '╯'])
-                    .trim()
-            })
-            .take_while(|l| {
-                let numbered =
-                    l.len() > 2 && l.as_bytes()[0].is_ascii_digit() && l[1..].starts_with(". ");
-                !l.is_empty() && !numbered
-            })
-            .take(8)
-            .collect::<Vec<_>>()
-            .into_iter()
-            .rev()
-            .collect::<Vec<_>>()
-            .join("\n");
+        let question = question_above(&tail[..at]);
         return Screen {
             state: "asking".into(),
             question,
@@ -688,6 +676,49 @@ pub fn read_screen(text: &str) -> Screen {
         state: if busy { "busy" } else { "idle" }.into(),
         ..Screen::default()
     }
+}
+
+/// The question that ends right above its choices. Empty lines may part it
+/// from them; a dialog that starts at a rule is taken whole, title and all.
+fn question_above(lines: &[&str]) -> String {
+    let rule = |l: &str| {
+        let l = l.trim();
+        !l.is_empty() && l.chars().all(|c| "╭╰─╮╯".contains(c))
+    };
+    let bare = |l: &str| {
+        l.trim()
+            .trim_matches(['│', '|', '╭', '╰', '─', '╮', '╯'])
+            .trim()
+            .to_string()
+    };
+    let numbered = |l: &str| {
+        let mut c = l.chars();
+        c.next().is_some_and(|d| d.is_ascii_digit()) && c.as_str().starts_with(". ")
+    };
+    let end = lines
+        .iter()
+        .rposition(|l| !bare(l).is_empty())
+        .map_or(0, |i| i + 1);
+    let near = &lines[end.saturating_sub(10)..end];
+    let whole = near.iter().rposition(|l| rule(l)).map(|i| &near[i + 1..]);
+    let mut out: Vec<String> = match whole {
+        Some(dialog) => dialog
+            .iter()
+            .rev()
+            .map(|l| bare(l))
+            .take_while(|l| !numbered(l))
+            .filter(|l| !l.is_empty())
+            .collect(),
+        None => near
+            .iter()
+            .rev()
+            .map(|l| bare(l))
+            .take_while(|l| !l.is_empty() && !numbered(l))
+            .collect(),
+    };
+    out.truncate(8);
+    out.reverse();
+    out.join("\n")
 }
 
 /// Waits up to `limit` for Claude Code to show its input line in window
@@ -1202,6 +1233,18 @@ mod tests {
         assert!(s
             .question
             .starts_with("Teach auto mode about your environment?"));
+        // Newer versions leave empty lines around the text.
+        let airy = screen
+            .replace("  Auto mode works", "\n  Auto mode works")
+            .replace("  ❯ 1. Yes", "\n  ❯ 1. Yes")
+            .replace("  Enter to confirm", "\n  Enter to confirm");
+        let s = read_screen(&airy);
+        assert_eq!((s.state.as_str(), s.choices.len()), ("asking", 3));
+        assert_eq!(
+            s.question,
+            "Teach auto mode about your environment?\n\
+             Auto mode works better when it knows your environment. Takes about a minute."
+        );
         assert!(still_typed(screen, "可以"));
         assert_eq!(chosen(screen).as_deref(), Some("1"));
         assert_eq!(

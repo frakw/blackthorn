@@ -220,6 +220,11 @@ pub fn findings(f: &Facts) -> Vec<Finding> {
                 what: format!("{agent} of space {space} is not signed in"),
                 next: Some(format!("sudo thorn login {space} {of}")),
             }),
+            "unsupported" => out.push(Finding {
+                level: Warn,
+                what: format!("{agent} of space {space} is no longer supported: it does not run"),
+                next: Some(format!("sudo thorn agent rm {space} {agent}")),
+            }),
             _ if *stale => out.push(Finding {
                 level: Warn,
                 what: format!(
@@ -247,7 +252,11 @@ pub fn findings(f: &Facts) -> Vec<Finding> {
     for (name, what) in &f.machines {
         out.push(Finding {
             level: Warn,
-            what: format!("machine {name}: {what}"),
+            // What went wrong mostly starts with the machine's name itself.
+            what: format!(
+                "machine {name}: {}",
+                what.strip_prefix(&format!("{name}: ")).unwrap_or(what)
+            ),
             next: Some(format!("sudo thorn host check {name}")),
         });
     }
@@ -542,8 +551,12 @@ mod tests {
             ("web".into(), "claude".into(), "failed".into(), false),
             ("web".into(), "codex".into(), "needs login".into(), false),
             ("nas".into(), "claude".into(), "running".into(), true),
+            ("nas".into(), "gemini".into(), "unsupported".into(), false),
         ];
-        f.machines = vec![("fig".into(), "its host key changed".into())];
+        f.machines = vec![
+            ("fig".into(), "its host key changed".into()),
+            ("nas".into(), "nas: Permission denied".into()),
+        ];
         let found = findings(&f);
         let bad: Vec<&Finding> = found
             .iter()
@@ -572,11 +585,16 @@ mod tests {
             "claude of space nas still runs the thorn from before",
         );
         has(Level::Warn, "machine fig: its host key changed");
+        has(Level::Warn, "machine nas: Permission denied");
+        has(
+            Level::Warn,
+            "gemini of space nas is no longer supported: it does not run",
+        );
         // Codex is used by a space now, and still not installed.
         has(Level::Fail, "Codex is not installed, and a space uses it");
         let (text, fails) = shown(&found);
         assert_eq!(fails, 6);
-        assert!(text.ends_with("\n6 failure(s), 6 warning(s)\n"), "{text}");
+        assert!(text.ends_with("\n6 failure(s), 8 warning(s)\n"), "{text}");
         assert!(text.contains(
             "  FAIL  claude of space web failed\n        -> sudo thorn attach web --agent claude shows \
              why, then: sudo thorn restart web --agent claude\n"

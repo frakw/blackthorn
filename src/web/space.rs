@@ -277,6 +277,8 @@ pub(super) fn agents_card(c: &Ctx, s: &SpaceView, available: &[String]) -> Strin
                     button(c, &format!("/space/{n}/restart"), t("Restart"), "", &hidden),
                     button(c, &format!("/space/{n}/stop"), t("Stop"), "", &hidden)
                 ),
+                // It cannot start: only be removed.
+                "unsupported" => String::new(),
                 _ => button(c, &format!("/space/{n}/start"), t("Start"), "primary", &hidden),
             };
             let remove = if several {
@@ -1160,6 +1162,13 @@ pub(super) fn import_card(c: &Ctx, s: &SpaceView) -> String {
     )
 }
 
+/// Whether the space's Claude is signed out: its open chats still run,
+/// and answer nothing.
+pub(super) fn claude_signed_out(s: &SpaceView) -> bool {
+    s.agent(crate::config::CLAUDE)
+        .is_some_and(|a| a.state == "needs login")
+}
+
 pub(super) fn chats_card(c: &Ctx, s: &SpaceView) -> String {
     let n = url_encode(&s.name);
     let chats = match get::<Vec<Chat>>(
@@ -1185,6 +1194,7 @@ pub(super) fn chats_card(c: &Ctx, s: &SpaceView) -> String {
     let lvl = s.level.unwrap_or(crate::state::Level::Owner);
     let can_use = lvl >= crate::state::Level::Use;
     let can_manage = lvl >= crate::state::Level::Manage;
+    let signed_out = claude_signed_out(s);
     let mut rows = String::new();
     for ch in &chats {
         let id = esc(&ch.id);
@@ -1217,8 +1227,10 @@ pub(super) fn chats_card(c: &Ctx, s: &SpaceView) -> String {
                 "<span class=\"badge{}\">{}</span><form method=\"post\" action=\"/space/{n}/chat-stop\" \
                  class=\"inline\" data-confirm=\"{}\">\
                  {}{hidden}<button class=\"link\">{}</button></form>{delete}",
-                if ch.waiting { " warn" } else { "" },
-                if ch.waiting {
+                if ch.waiting || signed_out { " warn" } else { "" },
+                if signed_out {
+                    t("needs login")
+                } else if ch.waiting {
                     t("waiting for you")
                 } else {
                     t("running now")

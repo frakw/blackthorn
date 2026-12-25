@@ -845,7 +845,7 @@ pub(super) fn feed(b: &Bridge, req: &Value) -> Result<Feed> {
     if !st.sessions.contains_key(&id) {
         bail!("no such chat: {id}");
     }
-    let v = st.live.get(&id).map_or(0, |l| l.version);
+    let v = st.live.get(&id).map_or(st.first_version, |l| l.version);
     if v > 0 && v == since {
         return Ok(Feed {
             version: v,
@@ -863,7 +863,7 @@ pub(super) fn feed(b: &Bridge, req: &Value) -> Result<Feed> {
     }
     let session = st.sessions.get(&id).cloned().unwrap_or_default();
     Ok(Feed {
-        version: live.map_or(0, |l| l.version),
+        version: v,
         same: false,
         title: title_of(&session),
         state: state_of(&st, &id),

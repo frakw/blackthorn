@@ -1132,6 +1132,9 @@ web_get /space/t1-codex | grep -q 'Turn Remote Control on' && ok "the space page
 thorn codex remote t1-codex on | grep -q "Remote Control on" && ok "thorn codex remote on" || fail "codex remote on"
 for _ in $(seq 30); do thorn codex remote t1-codex 2>/dev/null | grep -q connected && break; sleep 1; done
 thorn codex remote t1-codex | grep -q "connected; the Codex app lists it as fake-hub" && ok "Codex connects to the relay after its restart" || fail "codex remote status: $(thorn codex remote t1-codex 2>&1)"
+v=$(web_get "/space/t1-codex/codex/chat/$cid2/feed?turns=30&since=0" | sed -n 's/.*"version":\([0-9]*\).*/\1/p')
+r=$(web_get "/space/t1-codex/codex/chat/$cid2/feed?turns=30&since=$v")
+[ "${v:-0}" -gt 0 ] && echo "$r" | grep -q '"same":true' && [ "${#r}" -lt 200 ] && ok "a page open on a Codex chat at rest is not sent it again after a restart" || fail "a Codex feed at rest: since $v: $(echo "$r" | head -c 300)"
 thorn ls | grep "^t1-codex " | grep -q "codex app" && ok "thorn ls names the Codex app" || fail "ls codex app: $(thorn ls)"
 web_get /spaces | grep -q 'title="Codex.s Remote Control is on">Codex app</span>' && ok "and its badge does too" || fail "codex app badge"
 thorn codex pair t1-codex | grep -q "Pairing code: ABCD-EFGH" && ok "thorn codex pair gives a code" || fail "codex pair: $(thorn codex pair t1-codex 2>&1)"
@@ -1298,6 +1301,9 @@ thorn restart t1-antigravity >/dev/null 2>&1
 sleep 2
 for _ in $(seq 30); do thorn antigravity chats t1-antigravity >/dev/null 2>&1 && break; sleep 1; done
 thorn antigravity chats t1-antigravity | grep "$gid" | grep -q "Greeting" && ok "the chats are there after a restart" || fail "antigravity after restart: $(thorn antigravity chats t1-antigravity 2>&1)"
+v=$(web_get "/space/t1-antigravity/antigravity/chat/$gid/feed?turns=30&since=0" | sed -n 's/.*"version":\([0-9]*\).*/\1/p')
+r=$(web_get "/space/t1-antigravity/antigravity/chat/$gid/feed?turns=30&since=$v")
+[ "${v:-0}" -gt 0 ] && echo "$r" | grep -q '"same":true' && [ "${#r}" -lt 200 ] && ok "a page open on an Antigravity chat at rest is not sent it again after a restart" || fail "an Antigravity feed at rest: since $v: $(echo "$r" | head -c 300)"
 thorn antigravity send t1-antigravity "$gid" "again" >/dev/null
 for _ in $(seq 10); do thorn antigravity show t1-antigravity "$gid" | grep -q 'You said: \*\*again\*\*' && break; sleep 1; done
 thorn antigravity show t1-antigravity "$gid" | grep -q 'You said: \*\*again\*\*' && hub grep -q "session/load" "$GH/fake-acp.args" && ok "and go on (Antigravity loads them again)" || fail "antigravity load: $(thorn antigravity show t1-antigravity "$gid" 2>&1)"

@@ -158,6 +158,15 @@ pub(super) fn chat_state_html(c: &Ctx, n: &str, id: &str, feed: &crate::chat::Fe
     let sc = &feed.screen;
     let back_to = format!("/space/{n}/claude/chat/{id}");
     let asks: String = feed.asks.iter().map(|a| ask_card(c, a, &back_to)).collect();
+    let signed_out = if feed.signed_out {
+        format!(
+            "<div class=\"chat-state asking\">{} <a class=\"btn\" href=\"/space/{n}#login\">{}</a></div>",
+            t("This space is signed out of Claude: nothing sent here gets an answer."),
+            t("Sign in")
+        )
+    } else {
+        String::new()
+    };
     let state = match sc.state.as_str() {
         "busy" => format!(
             "<div class=\"chat-state busy\"><span class=\"dot\"></span>{}{}</div>",
@@ -223,7 +232,7 @@ pub(super) fn chat_state_html(c: &Ctx, n: &str, id: &str, feed: &crate::chat::Fe
             "",
         )
     };
-    format!("{asks}{state}{queued}")
+    format!("{asks}{signed_out}{state}{queued}")
 }
 
 /// One root command asked for: what, where, why to look twice, and (while

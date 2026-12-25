@@ -51,7 +51,7 @@ pub(super) fn chats_page(c: &Ctx, flash: &Flash) -> Reply {
                         ch.title
                     },
                     ch.modified,
-                    if ch.waiting {
+                    if ch.waiting || (ch.running && claude_signed_out(s)) {
                         "warn"
                     } else if ch.running {
                         "ok"
@@ -60,7 +60,9 @@ pub(super) fn chats_page(c: &Ctx, flash: &Flash) -> Reply {
                     },
                     format!(
                         "Claude · {}",
-                        if ch.waiting {
+                        if ch.running && claude_signed_out(s) {
+                            t("needs login")
+                        } else if ch.waiting {
                             t("waiting for you")
                         } else if ch.running {
                             t("running")

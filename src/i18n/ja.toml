@@ -245,6 +245,7 @@
 "Claude is working" = "Claude が作業中"
 "Claude is asking" = "Claude が質問しています"
 "Read it, then pick. Messages wait until it is answered." = "読んでから選んでください。回答されるまでメッセージは待機します。"
+"This space is signed out of Claude: nothing sent here gets an answer." = "このスペースは Claude からログアウトしています：ここで送っても返事はありません。"
 "This chat is not running." = "このチャットは実行されていません。"
 "Continue it" = "続ける"
 "This chat runs in the Claude app: read along here, type there (or end it there and continue it here)." = "このチャットは Claude app で実行中です：ここで読み、あちらで入力してください（またはあちらで終了してから、ここで続けてください）。"

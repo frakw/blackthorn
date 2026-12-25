@@ -295,13 +295,61 @@ pub struct HostView {
     pub limits: Option<String>,
 }
 
+impl HostView {
+    /// What went wrong when the hub last worked on the machine, without
+    /// its name in front.
+    pub fn trouble(&self) -> Option<&str> {
+        let p = self.problem.as_deref().or(self.ca_problem.as_deref())?;
+        Some(
+            p.strip_prefix(self.name.as_str())
+                .and_then(|r| r.strip_prefix(": "))
+                .unwrap_or(p),
+        )
+    }
+}
+
+/// How a space stands, from its agents: the first thing wrong with one,
+/// else running. An agent blackthorn no longer has says nothing of the
+/// others (the space would show as down while they work).
+fn space_state<'a>(agents: impl Iterator<Item = &'a str> + Clone) -> &'a str {
+    let mut known = agents.clone().filter(|s| *s != "unsupported").peekable();
+    if known.peek().is_none() {
+        return agents.clone().next().unwrap_or("no agent");
+    }
+    known.find(|s| *s != "running").unwrap_or("running")
+}
+
 pub fn overview(with_version: bool) -> Result<Overview> {
     let (cfg, state) = ctx::read_only()?;
     let t = now();
+    let unit_names: Vec<String> = state
+        .spaces
+        .values()
+        .flat_map(|s| s.agents.iter().map(|r| paths::space_unit(&r.key)))
+        .chain([units::TICK_TIMER.to_string()])
+        .collect();
+    // Each of these asks another program: all at once.
+    let (unit_now, firewall_loaded, clock, net) = std::thread::scope(|on| {
+        let units = on.spawn(|| sys::units_now(&unit_names));
+        let firewall = on.spawn(|| crate::firewall::show().is_ok());
+        let clock = on.spawn(clock_synced);
+        let net = on.spawn(net_view);
+        (
+            units.join().unwrap_or_default(),
+            firewall.join().unwrap_or_default(),
+            clock.join().unwrap_or_default(),
+            net.join().unwrap_or_default(),
+        )
+    });
+    let state_of = |unit: &str| {
+        unit_now
+            .get(unit)
+            .map_or_else(|| "unknown".to_string(), |(s, _)| s.clone())
+    };
     let hub = HubView {
         hostname: sys::hostname(),
-        firewall_loaded: crate::firewall::show().is_ok(),
-        timer: sys::unit_state(units::TICK_TIMER),
+        firewall_loaded,
+        timer: state_of(units::TICK_TIMER),
         claude_version: if with_version {
             claude_version(&cfg)
         } else {
@@ -312,8 +360,8 @@ pub fn overview(with_version: bool) -> Result<Overview> {
         denied_inbound: crate::apply::denied_inbound(&cfg, &state),
         web_listen: cfg.web.listen.iter().map(|a| a.to_string()).collect(),
         memory_available_mb: memory_available_mb(),
-        clock_synced: clock_synced(),
-        net: net_view(),
+        clock_synced: clock,
+        net,
     };
     let reaches = crate::reach::load();
     let replaced = sys::users_on_a_replaced_thorn();
@@ -329,8 +377,11 @@ pub fn overview(with_version: bool) -> Result<Overview> {
                     let spec = cfg.spec(&r.agent);
                     AgentView {
                         agent: r.agent.clone(),
-                        state: agent_state(&cfg, r),
-                        memory_mb: sys::unit_memory(&unit).map(|b| b / 1_048_576),
+                        state: tick::agent_state_in(&cfg, r, || state_of(&unit)),
+                        memory_mb: unit_now
+                            .get(&unit)
+                            .and_then(|(_, m)| *m)
+                            .map(|b| b / 1_048_576),
                         stale: space_uid(&r.key).is_ok_and(|uid| replaced.contains(&uid)),
                         chats_24h: (r.agent == CLAUDE).then(|| recent_chats(&r.key, t)),
                         model: (r.agent == CLAUDE)
@@ -350,16 +401,7 @@ pub fn overview(with_version: bool) -> Result<Overview> {
                     }
                 })
                 .collect();
-            let state_str = agents.iter().find(|a| a.state != "running").map_or_else(
-                || {
-                    if agents.is_empty() {
-                        "no agent".to_string()
-                    } else {
-                        "running".to_string()
-                    }
-                },
-                |a| a.state.clone(),
-            );
+            let state_str = space_state(agents.iter().map(|a| a.state.as_str())).to_string();
             let memory = agents.iter().filter_map(|a| a.memory_mb).sum::<u64>();
             let memory_mb = agents
                 .iter()
@@ -605,18 +647,42 @@ fn lan_of(out: &str) -> Option<String> {
 }
 
 pub fn claude_version(cfg: &Config) -> Option<String> {
-    sys::output("timeout", &["10", cfg.claude_bin.to_str()?, "--version"])
-        .ok()
-        .map(|v| v.trim().to_string())
+    asked_once(&cfg.claude_bin, || {
+        sys::output("timeout", &["10", cfg.claude_bin.to_str()?, "--version"])
+            .ok()
+            .map(|v| v.trim().to_string())
+    })
 }
 
 pub fn codex_version(cfg: &Config) -> Option<String> {
     if !cfg.codex_bin.exists() {
         return None;
     }
-    sys::output("timeout", &["10", cfg.codex_bin.to_str()?, "--version"])
-        .ok()
-        .map(|v| v.trim().to_string())
+    asked_once(&cfg.codex_bin, || {
+        sys::output("timeout", &["10", cfg.codex_bin.to_str()?, "--version"])
+            .ok()
+            .map(|v| v.trim().to_string())
+    })
+}
+
+/// What `ask` says of the program at `bin`, kept until its file changes:
+/// some take half a second to say their version.
+pub(crate) fn asked_once(bin: &Path, ask: impl FnOnce() -> Option<String>) -> Option<String> {
+    type Known = BTreeMap<PathBuf, ((std::time::SystemTime, u64), String)>;
+    static KNOWN: std::sync::Mutex<Known> = std::sync::Mutex::new(BTreeMap::new());
+    let m = std::fs::metadata(bin).ok()?;
+    let stamp = (m.modified().ok()?, m.len());
+    if let Some((at, v)) = KNOWN.lock().ok()?.get(bin) {
+        if *at == stamp {
+            return Some(v.clone());
+        }
+    }
+    let v = ask()?;
+    KNOWN
+        .lock()
+        .ok()?
+        .insert(bin.to_path_buf(), (stamp, v.clone()));
+    Some(v)
 }
 
 /// Whether systemd says the clock is synchronised (timedatectl).
@@ -1132,6 +1198,30 @@ mod tests {
         assert_eq!(model_name("claude-3-5-sonnet-20241022"), "Sonnet 3.5");
         assert_eq!(model_name("claude-haiku-5-5"), "Haiku 5.5");
         assert_eq!(model_name("gpt-5"), "gpt-5");
+    }
+
+    #[test]
+    fn a_space_stands_as_its_agents_do() {
+        let of = |a: &[&'static str]| space_state(a.iter().copied());
+        assert_eq!(of(&["running", "running"]), "running");
+        assert_eq!(of(&["running", "needs login"]), "needs login");
+        assert_eq!(of(&["running", "unsupported"]), "running");
+        assert_eq!(of(&["unsupported", "failed"]), "failed");
+        assert_eq!(of(&["unsupported"]), "unsupported");
+        assert_eq!(of(&[]), "no agent");
+    }
+
+    #[test]
+    fn a_version_is_asked_once_until_the_program_changes() {
+        let bin = std::env::temp_dir().join(format!("thorn-asked-{}", std::process::id()));
+        std::fs::write(&bin, "1").unwrap();
+        assert_eq!(asked_once(&bin, || None), None);
+        assert_eq!(asked_once(&bin, || Some("1".into())).as_deref(), Some("1"));
+        assert_eq!(asked_once(&bin, || Some("x".into())).as_deref(), Some("1"));
+        std::fs::write(&bin, "22").unwrap();
+        assert_eq!(asked_once(&bin, || Some("2".into())).as_deref(), Some("2"));
+        std::fs::remove_file(&bin).unwrap();
+        assert_eq!(asked_once(&bin, || Some("3".into())), None);
     }
 
     #[test]

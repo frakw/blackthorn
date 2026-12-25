@@ -245,6 +245,7 @@
 "Claude is working" = "Claude 正在工作"
 "Claude is asking" = "Claude 在提问"
 "Read it, then pick. Messages wait until it is answered." = "读完再选。消息会等到它被回答后才发送。"
+"This space is signed out of Claude: nothing sent here gets an answer." = "这个空间的 Claude 已登出：在这里发送的消息不会得到回复。"
 "This chat is not running." = "这个对话没有在运行。"
 "Continue it" = "继续它"
 "This chat runs in the Claude app: read along here, type there (or end it there and continue it here)." = "这个对话在 Claude app 中运行：可以在这里阅读，到那里输入（或在那里结束后到这里继续）。"

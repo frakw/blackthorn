@@ -6,6 +6,11 @@ use super::*;
 /// "failed" (it keeps exiting), "waiting for you" (its terminal asks
 /// something), "unsupported" (no such agent any more), or systemd's word.
 pub fn agent_state(cfg: &Config, r: &Run) -> String {
+    agent_state_in(cfg, r, || sys::unit_state(&paths::space_unit(&r.key)))
+}
+
+/// `agent_state`, with systemd's word on its unit from `unit`.
+pub(super) fn agent_state_in(cfg: &Config, r: &Run, unit: impl FnOnce() -> String) -> String {
     if !cfg.agent_exists(&r.agent) {
         return "unsupported".into();
     }
@@ -22,7 +27,7 @@ pub fn agent_state(cfg: &Config, r: &Run) -> String {
     {
         return "needs login".into();
     }
-    match sys::unit_state(&paths::space_unit(&r.key)).as_str() {
+    match unit().as_str() {
         // The unit stays active while `thorn _run` starts the agent again
         // and again inside it, and while the agent waits at a question of
         // its own: only its terminal tells.

@@ -245,6 +245,7 @@
 "Claude is working" = "Claude travaille"
 "Claude is asking" = "Claude pose une question"
 "Read it, then pick. Messages wait until it is answered." = "Lisez-la, puis choisissez. Les messages attendent qu’elle ait une réponse."
+"This space is signed out of Claude: nothing sent here gets an answer." = "Cet espace est déconnecté de Claude : rien de ce qui est envoyé ici ne reçoit de réponse."
 "This chat is not running." = "Cette discussion n’est pas en cours."
 "Continue it" = "La continuer"
 "This chat runs in the Claude app: read along here, type there (or end it there and continue it here)." = "Cette discussion tourne dans l’app Claude : lisez-la ici, écrivez là-bas (ou terminez-la là-bas et continuez-la ici)."

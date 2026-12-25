@@ -40,8 +40,14 @@ pub(super) fn host_card(h: &HostView) -> String {
     format!(
         "<article class=\"item\"><div class=\"item-head\"><span class=\"dot {}\"></span>\
          <a class=\"item-name\" href=\"/host/{}\">{}</a>{}</div>\
-         <p class=\"item-meta\">{}@{}{} · {}</p><p class=\"item-meta\">{}</p><p class=\"{}\">{}</p>{}</article>",
-        if h.blocked { "bad" } else { "ok" },
+         <p class=\"item-meta\">{}@{}{} · {}</p><p class=\"item-meta\">{}</p><p class=\"{}\">{}</p>{}{}</article>",
+        if h.blocked {
+            "bad"
+        } else if h.trouble().is_some() {
+            "warn"
+        } else {
+            "ok"
+        },
         url_encode(&h.name),
         esc(&h.name),
         match &h.readonly {
@@ -70,6 +76,9 @@ pub(super) fn host_card(h: &HostView) -> String {
         },
         if h.blocked { "t-bad" } else { "item-meta" },
         esc(&h.status),
+        h.trouble()
+            .map(|p| format!("<p class=\"t-bad\">{}</p>", esc(p)))
+            .unwrap_or_default(),
         h.clock
             .as_ref()
             .map(|p| format!("<p class=\"t-bad\">{}</p>", esc(&capital(p))))

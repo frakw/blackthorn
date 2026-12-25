@@ -234,7 +234,10 @@ pub fn run(key: &str) -> Result<()> {
         out: Mutex::new(child.stdin.take().context("codex stdin")?),
         next: AtomicU64::new(1),
         waiting: Mutex::new(HashMap::new()),
-        state: Mutex::new(State::default()),
+        state: Mutex::new(State {
+            version: bridge::first_version(),
+            ..State::default()
+        }),
         workdir,
         model,
         remote: launch.codex_remote,
@@ -1030,6 +1033,16 @@ fn ask_of(p: &Pending, live: Option<&Live>) -> Ask {
     a
 }
 
+/// The version of a chat known by its date alone; none (0) while the date
+/// is so fresh that more may happen within the same second.
+fn dated_version(updated: u64, now: u64) -> u64 {
+    if updated + 2 < now {
+        updated
+    } else {
+        0
+    }
+}
+
 fn feed(b: &Bridge, req: &Value) -> Result<Feed> {
     let id = thread_id(req)?;
     let since = req["since"].as_u64().unwrap_or(0);
@@ -1044,6 +1057,27 @@ fn feed(b: &Bridge, req: &Value) -> Result<Feed> {
                 ..Default::default()
             });
         }
+    }
+    // A chat the bridge heard nothing of since it started: as Codex dates
+    // it (seconds, so far below the bridge's own versions).
+    let seen = b.state.lock().expect("lock").threads.contains_key(&id);
+    let dated = if seen {
+        0
+    } else {
+        b.call("thread/read", json!({"threadId": id}), QUICK)
+            .map_or(0, |v| {
+                dated_version(
+                    v["thread"]["updatedAt"].as_u64().unwrap_or(0),
+                    crate::state::now(),
+                )
+            })
+    };
+    if dated > 0 && dated == since {
+        return Ok(Feed {
+            version: dated,
+            same: true,
+            ..Default::default()
+        });
     }
     // Paged turns where Codex has them; some threads (or Codex versions)
     // only answer a whole read, so fall back to that, newest last.
@@ -1103,7 +1137,7 @@ fn feed(b: &Bridge, req: &Value) -> Result<Feed> {
         .and_then(|l| l.name.clone())
         .or_else(|| info["thread"]["name"].as_str().map(str::to_string));
     Ok(Feed {
-        version: live.map_or(0, |l| l.version),
+        version: live.map_or(dated, |l| l.version),
         same: false,
         title: title(
             name.as_deref(),
@@ -1236,6 +1270,15 @@ mod tests {
         assert_eq!(title(Some(" Fix nginx "), "x"), "Fix nginx");
         assert_eq!(title(None, "\n  hello there\nmore"), "hello there");
         assert_eq!(title(Some(""), &"a".repeat(90)).chars().count(), 81);
+    }
+
+    #[test]
+    fn a_chat_at_rest_has_a_version() {
+        assert_eq!(dated_version(1_000, 2_000), 1_000);
+        // Just written, or a clock that is behind: read it again.
+        assert_eq!(dated_version(1_999, 2_000), 0);
+        assert_eq!(dated_version(3_000, 2_000), 0);
+        assert!(bridge::first_version() > 1_000 * dated_version(1_700_000_000, 1_800_000_000));
     }
 
     #[test]

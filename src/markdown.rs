@@ -249,24 +249,38 @@ fn table(lines: &[&str]) -> String {
     out
 }
 
-/// Inline code, bold, and links, in escaped text.
+/// Inline code, bold, and links, in escaped text. Code is set aside while
+/// the rest is read: bold and links may hold some, and what stands in it
+/// is no mark.
 pub fn inline(s: &str) -> String {
-    let mut out = String::new();
-    let mut rest = s;
+    let s = s.replace(HOLD, "");
+    let mut text = String::new();
+    let mut codes = Vec::new();
+    let mut rest = s.as_str();
     while let Some(a) = rest.find('`') {
         let after = &rest[a + 1..];
-        match after.find('`') {
-            Some(b) => {
-                out.push_str(&emphasis(&rest[..a]));
-                out.push_str(&format!("<code>{}</code>", esc(&after[..b])));
-                rest = &after[b + 1..];
-            }
-            None => break,
-        }
+        let Some(b) = after.find('`') else {
+            break;
+        };
+        text.push_str(&rest[..a]);
+        text.push(HOLD);
+        codes.push(format!("<code>{}</code>", esc(&after[..b])));
+        rest = &after[b + 1..];
     }
-    out.push_str(&emphasis(rest));
+    text.push_str(rest);
+    let mut codes = codes.into_iter();
+    let mut out = String::new();
+    for (i, part) in emphasis(&text).split(HOLD).enumerate() {
+        if i > 0 {
+            out.push_str(&codes.next().unwrap_or_default());
+        }
+        out.push_str(part);
+    }
     out
 }
+
+/// Stands for a piece of code set aside (`inline`).
+const HOLD: char = '\u{1}';
 
 fn emphasis(s: &str) -> String {
     let e = links(s);
@@ -303,7 +317,7 @@ fn links(s: &str) -> String {
         let url = &rest[close + 2..end];
         out.push_str(&esc(&rest[..a]));
         if (url.starts_with("https://") || url.starts_with("http://"))
-            && !url.contains(char::is_whitespace)
+            && !url.contains(|c: char| c.is_whitespace() || c == HOLD)
         {
             out.push_str(&format!(
                 "<a href=\"{}\" rel=\"noopener noreferrer\" target=\"_blank\">{}</a>",
@@ -359,6 +373,16 @@ mod tests {
         assert!(!h.contains("href=\"javascript"), "{h}");
         assert!(h.contains("<a href=\"https://a.example/?q=&quot;x&quot;\" rel=\"noopener noreferrer\" target=\"_blank\">ok</a>"), "{h}");
         assert_eq!(inline("**<b>**"), "<strong>&lt;b&gt;</strong>");
+        assert_eq!(
+            inline("**read `/root`:** and `**` stays, `a`"),
+            "<strong>read <code>/root</code>:</strong> and <code>**</code> stays, <code>a</code>"
+        );
+        assert_eq!(
+            inline("[`x`](https://a.b) [y](https://a`q`)"),
+            "<a href=\"https://a.b\" rel=\"noopener noreferrer\" target=\"_blank\"><code>x</code></a> \
+             [y](https://a<code>q</code>)"
+        );
+        assert_eq!(inline("a\u{1}b `c` `d"), "ab <code>c</code> `d");
         // An unclosed fence runs to the end.
         assert!(to_html("```\ncode").contains("<code>code\n</code>"));
     }

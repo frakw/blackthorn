@@ -140,16 +140,7 @@ pub fn antigravity_version(cfg: &Config) -> Option<String> {
     if !cfg.antigravity_bin.exists() {
         return None;
     }
-    sys::output(
-        "timeout",
-        &["20", cfg.antigravity_bin.to_str()?, "--version"],
-    )
-    .ok()
-    .and_then(|v| {
-        v.lines()
-            .find(|l| !l.trim().is_empty())
-            .map(|l| l.trim().to_string())
-    })
+    program_version(&cfg.antigravity_bin)
 }
 
 /// The Antigravity CLI on the hub, for the Settings page: as for Codex.
@@ -270,13 +261,15 @@ pub fn program_version(bin: &Path) -> Option<String> {
     if !bin.exists() {
         return None;
     }
-    sys::output("timeout", &["20", bin.to_str()?, "--version"])
-        .ok()
-        .and_then(|v| {
-            v.lines()
-                .find(|l| !l.trim().is_empty())
-                .map(|l| l.trim().to_string())
-        })
+    super::asked_once(bin, || {
+        sys::output("timeout", &["20", bin.to_str()?, "--version"])
+            .ok()
+            .and_then(|v| {
+                v.lines()
+                    .find(|l| !l.trim().is_empty())
+                    .map(|l| l.trim().to_string())
+            })
+    })
 }
 
 /// A program the table lists (OpenCode, Grok), for the Settings page.

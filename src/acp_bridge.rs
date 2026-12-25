@@ -285,6 +285,8 @@ struct State {
     next_ask: u64,
     next_item: u64,
     version: u64,
+    /// The version of every chat nothing happened in since the start.
+    first_version: u64,
     /// Chats the agent has open now (made, resumed or loaded since it
     /// started).
     open: HashSet<String>,
@@ -708,7 +710,12 @@ pub fn run(key: &str) -> Result<()> {
     let mut child = cmd
         .spawn()
         .with_context(|| format!("starting {}", launch.bin))?;
-    let mut state = State::default();
+    let first = crate::bridge::first_version();
+    let mut state = State {
+        version: first,
+        first_version: first,
+        ..State::default()
+    };
     let list = match load_list(&dir) {
         Ok(l) => l,
         Err(e) => {

@@ -129,6 +129,30 @@ pub(super) fn map_page(c: &Ctx, flash: &Flash) -> Reply {
                 esc(&state_word(&s.state))
             )
         })
+        .chain(
+            o.spaces
+                .iter()
+                .filter(|s| s.state != "unsupported")
+                .flat_map(|s| s.agents.iter().map(move |a| (s, a)))
+                .filter(|(_, a)| a.state == "unsupported")
+                .map(|(s, a)| {
+                    format!(
+                        "<li><a href=\"/space/{}\">{}</a>: {} ({})</li>",
+                        url_encode(&s.name),
+                        esc(&s.name),
+                        esc(&a.agent),
+                        t("no longer supported")
+                    )
+                }),
+        )
+        .chain(o.hosts.iter().filter(|h| !h.blocked).filter_map(|h| {
+            Some(format!(
+                "<li><a href=\"/host/{}\">{}</a>: {}</li>",
+                url_encode(&h.name),
+                esc(&h.name),
+                esc(h.trouble()?)
+            ))
+        }))
         .chain(o.hosts.iter().filter(|h| h.blocked).map(|h| {
             format!(
                 "<li><a href=\"/host/{}\">{}</a>: {}</li>",

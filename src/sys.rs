@@ -153,13 +153,33 @@ pub fn unit_state(unit: &str) -> String {
         .unwrap_or_else(|_| "unknown".into())
 }
 
-pub fn unit_memory(unit: &str) -> Option<u64> {
-    let out = output(
-        "systemctl",
-        &["show", "-p", "MemoryCurrent", "--value", unit],
-    )
-    .ok()?;
-    out.trim().parse().ok()
+/// The states ("active", …) and memory in use of `units`, asked at once:
+/// each call of systemctl takes some 50 ms.
+pub fn units_now(units: &[String]) -> std::collections::HashMap<String, (String, Option<u64>)> {
+    if units.is_empty() {
+        return Default::default();
+    }
+    let mut args = vec!["show", "-p", "Id,ActiveState,MemoryCurrent"];
+    args.extend(units.iter().map(String::as_str));
+    parse_units(&output("systemctl", &args).unwrap_or_default())
+}
+
+fn parse_units(shown: &str) -> std::collections::HashMap<String, (String, Option<u64>)> {
+    shown
+        .split("\n\n")
+        .filter_map(|one| {
+            let of = |k: &str| {
+                one.lines()
+                    .find_map(|l| l.strip_prefix(k)?.strip_prefix('='))
+                    .map(str::trim)
+            };
+            let memory = of("MemoryCurrent").and_then(|m| m.parse().ok());
+            Some((
+                of("Id")?.to_string(),
+                (of("ActiveState")?.to_string(), memory),
+            ))
+        })
+        .collect()
 }
 
 pub struct UserIds {
@@ -572,6 +592,18 @@ pub fn hostname() -> String {
 #[cfg(test)]
 mod write_tests {
     use super::*;
+
+    #[test]
+    fn units_shown_together() {
+        let u = parse_units(
+            "Id=a@1.service\nActiveState=active\nMemoryCurrent=1048576\n\n\
+             MemoryCurrent=[not set]\nId=a@2.service\nActiveState=inactive\n",
+        );
+        assert_eq!(u["a@1.service"], ("active".to_string(), Some(1_048_576)));
+        assert_eq!(u["a@2.service"], ("inactive".to_string(), None));
+        assert_eq!(u.len(), 2);
+        assert!(parse_units("").is_empty());
+    }
 
     #[test]
     fn a_replaced_thorn_is_told() {

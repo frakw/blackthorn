@@ -127,12 +127,9 @@ pub(super) fn run_op(
             since,
             turns,
         } => {
-            let mut f = crate::bridge::feed(
-                At::new(&name, agent.as_deref()),
-                &id,
-                since,
-                if turns == 0 { 30 } else { turns },
-            )?;
+            let turns = if turns == 0 { 30 } else { turns };
+            let mut f = crate::bridge::feed(At::new(&name, agent.as_deref()), &id, since, turns)?;
+            crate::bridge::latest_items(&mut f, turns);
             let (_, st) = ctx::read_only()?;
             f.level = st.space(&name)?.level(user, admin);
             json(f)

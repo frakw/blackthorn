@@ -533,6 +533,28 @@ fn tail(s: &str, max: usize) -> String {
     format!("… ({start} characters before)\n{}", &s[start..])
 }
 
+/// Where a bridge's count of versions starts: past any an earlier run of
+/// it gave out, so a page left open over a restart is told of the change.
+pub fn first_version() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(1, |d| d.as_millis() as u64)
+}
+
+/// Items a page is given for each turn it asks for, taken together: one
+/// turn of an agent at work can hold hundreds of commands.
+const ITEMS_A_TURN: usize = 20;
+
+/// Leaves the latest items a page of `turns` turns holds; the earlier
+/// ones come when it asks for more turns.
+pub fn latest_items(f: &mut Feed, turns: u32) {
+    let most = turns.max(1) as usize * ITEMS_A_TURN;
+    if f.items.len() > most {
+        f.items.drain(..f.items.len() - most);
+        f.more = true;
+    }
+}
+
 /// A turn's items, and how it ended if not well.
 pub fn turn_items(turn: &Value, out: &mut Vec<Item>) {
     for v in turn["items"].as_array().into_iter().flatten() {
@@ -1080,6 +1102,26 @@ pub fn state_label(state: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_page_holds_the_latest_items() {
+        let items = |n: usize| Feed {
+            items: (0..n)
+                .map(|i| Item {
+                    id: i.to_string(),
+                    ..Item::default()
+                })
+                .collect(),
+            ..Feed::default()
+        };
+        let mut f = items(600);
+        latest_items(&mut f, 30);
+        assert_eq!((f.items.len(), f.more), (600, false));
+        let mut f = items(3747);
+        latest_items(&mut f, 30);
+        assert_eq!((f.items.len(), f.more), (600, true));
+        assert_eq!(f.items.last().unwrap().id, "3746");
+    }
 
     #[test]
     fn which_agent() {
