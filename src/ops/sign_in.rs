@@ -432,7 +432,7 @@ pub fn login_api_key(name: &str, agent: Option<&str>, api_key: &str) -> Result<(
     let keyed: Vec<(Run, crate::agents::AgentSpec)> = space
         .agents
         .iter()
-        .filter(|r| agent.map_or(true, |a| a == r.agent))
+        .filter(|r| agent.map_or(true, |a| space.run(a).is_some_and(|x| x.key == r.key)))
         .filter_map(|r| Some((r.clone(), cfg.spec(&r.agent)?)))
         .filter(|(_, spec)| spec.takes_key())
         .collect();

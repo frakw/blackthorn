@@ -195,7 +195,7 @@ pub fn login(name: &str, agent: Option<&str>, api_key: bool) -> Result<()> {
         return codex_login(name, &s, &cfg, api_key);
     }
     if sign_in(&s) == SignIn::GoogleLink {
-        return antigravity_login(name, api_key);
+        return antigravity_login(name, &s.agent, api_key);
     }
     if api_key {
         bail!("{} does not sign in with an API key", s.agent);
@@ -242,7 +242,7 @@ fn codex_login(
 ) -> Result<()> {
     if api_key {
         let key = crate::seal::read_password("OpenAI API key (not shown): ")?;
-        ops::login_api_key(name, Some(crate::config::CODEX), &key)?;
+        ops::login_api_key(name, Some(&s.agent), &key)?;
         println!("signed in; Codex of space {name} is starting");
         return Ok(());
     }
@@ -272,22 +272,22 @@ fn codex_login(
 /// Antigravity: a Google account (the hub runs the sign-in; this prints its
 /// page and takes the code it gives), or an API key read from standard
 /// input.
-fn antigravity_login(name: &str, api_key: bool) -> Result<()> {
+fn antigravity_login(name: &str, agent: &str, api_key: bool) -> Result<()> {
     if api_key {
         let key = crate::seal::read_password("Gemini API key (not shown): ")?;
-        ops::login_api_key(name, Some(crate::config::ANTIGRAVITY), &key)?;
+        ops::login_api_key(name, Some(agent), &key)?;
         println!("signed in; Antigravity of space {name} is starting");
         return Ok(());
     }
-    let started = ops::login_start(name, Some(crate::config::ANTIGRAVITY))?;
+    let started = ops::login_start(name, Some(agent))?;
     println!("Signing in Antigravity of space {name}. Open this page on any device and sign in with Google:\n");
     println!("{}\n", sys::for_terminal(&started.url));
     print!("Then paste the code it shows: ");
     std::io::Write::flush(&mut std::io::stdout())?;
     let mut code = String::new();
     std::io::stdin().read_line(&mut code)?;
-    if let Err(e) = ops::login_finish(name, Some(crate::config::ANTIGRAVITY), code.trim()) {
-        ops::login_cancel(&sp_key(name, crate::config::ANTIGRAVITY)?);
+    if let Err(e) = ops::login_finish(name, Some(agent), code.trim()) {
+        ops::login_cancel(&sp_key(name, agent)?);
         return Err(e);
     }
     println!("\nAntigravity of space {name} is running");
