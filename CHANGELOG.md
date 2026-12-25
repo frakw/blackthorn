@@ -10,7 +10,7 @@ answers and goes back by itself if it does not; `sudo thorn update
 export from an older version can be
 imported into a newer one.
 
-## 0.40.1
+## 0.40.1 (2026-12-25)
 
 Found on a hub in use, after its update to 0.40.0.
 
