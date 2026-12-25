@@ -10,7 +10,7 @@
 use crate::agents::{Remote, SignIn};
 use crate::api::{self, Op, Request, Response};
 use crate::http;
-use crate::i18n::{nt, t, tr, trt};
+use crate::i18n::{nt, t, t_dyn, tr, trt};
 use crate::map::{self, esc};
 use crate::notify::NotifyView;
 use crate::ops::{
@@ -445,7 +445,12 @@ fn route(
             return Reply::Picture("image/png", ICON_APPLE.to_vec())
         }
         ("GET", "/login") => {
-            return login_page(query.get("err").map(|s| s.as_str()), f(query, "next"))
+            // Logged in already: a login sent twice comes here with the
+            // second one's error, though the first was taken.
+            if logged_in(token, client) {
+                return Reply::Redirect(next_page(f(query, "next")), None);
+            }
+            return login_page(query.get("err").map(|s| s.as_str()), f(query, "next"));
         }
         ("POST", "/login") => return login_post(form, client),
         ("POST", "/login/passkey") => return passkey_login_post(form, client),

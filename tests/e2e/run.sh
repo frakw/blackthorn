@@ -186,6 +186,11 @@ r=$(web_post /login --data-urlencode "user=frakw" --data-urlencode "password=$PA
 [ "$r" = "http://$HUB:7180/" ] && ok "login with password + TOTP" || fail "login with password + TOTP"
 r=$(web_post /login --data-urlencode "user=frakw" --data-urlencode "password=$PASSWORD" --data-urlencode "code=$code" --data-urlencode "chat=1")
 case "$r" in *"used%20already"*) ok "a code used a moment ago is said to be used, not wrong";; *) fail "reused code: $r";; esac
+admin curl -s -H "Accept-Language: zh-TW" "$r" | grep -q "每個碼只能用一次" && ok "in the browser's language" || fail "reused code, translated"
+r=$(admin curl -s -o /dev/null -w '%{redirect_url}' -b /tmp/jar "$r&next=/spaces")
+[ "$r" = "http://$HUB:7180/spaces" ] && ok "and a browser that is logged in goes on from there" || fail "login page while logged in: $r"
+r=$(admin curl -s -o /dev/null -w '%{http_code}' -b "bt_session=$(printf '0%.0s' $(seq 64))" "http://$HUB:7180/login")
+[ "$r" = 200 ] && ok "one whose session is no good gets the login page" || fail "login page with an old session: $r"
 code=$(fresh_code $WEB_SECRET)
 h=$(admin curl -s -D - -o /dev/null -c /tmp/jar5 "http://$HUB:7180/login" --data-urlencode "user=frakw" --data-urlencode "password=$PASSWORD" --data-urlencode "code=$code" --data-urlencode "chat=1")
 echo "$h" | grep -qi '^set-cookie: bt_chat=[0-9a-f]\{64\}' && ok "one code logs in and unlocks chats, when asked" || fail "login with chat: $h"

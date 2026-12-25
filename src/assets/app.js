@@ -73,6 +73,27 @@ function btLogin() {
     });
   });
 
+  // A form with a code, which works once: sent once. Password managers can
+  // send it by themselves, and a click or Enter then sent it again; the
+  // second one's error took the place of the page the first had opened.
+  document.querySelectorAll("form[data-send-once]").forEach(function (f) {
+    var sent = false;
+    var hold = function (on) {
+      sent = on;
+      f.querySelectorAll("button").forEach(function (b) { b.disabled = on; });
+    };
+    f.addEventListener("submit", function (e) {
+      if (sent) { e.preventDefault(); return; }
+      sent = true;
+      // After the browser has taken the form, and not for good: the
+      // answer may never come.
+      setTimeout(function () { hold(true); }, 0);
+      setTimeout(function () { hold(false); }, 15000);
+    });
+    // Back to this page as it was left.
+    window.addEventListener("pageshow", function (e) { if (e.persisted) hold(false); });
+  });
+
   // A box that changes what the page shows: its form goes as it is ticked.
   document.querySelectorAll("form[data-auto]").forEach(function (f) {
     f.addEventListener("change", function () { f.submit(); });

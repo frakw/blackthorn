@@ -29,8 +29,21 @@ def sign_in(page):
     page.fill('input[name="user"]', user)
     page.fill('input[name="password"]', password)
     page.fill('input[name="code"]', code())
-    page.click('form:has(input[name="password"]) button.primary')
+    # Sent again a moment later, as a password manager and a click can do
+    # between them: the hub gets it once, and the start page stays.
+    sent = []
+    page.on("request", lambda r: sent.append(r.url) if r.method == "POST" and r.url == url + "/login" else None)
+    page.evaluate("""() => {
+        const f = document.querySelector('form:has(input[name="password"])');
+        setTimeout(() => f.requestSubmit(), 100);
+        f.querySelector('button.primary').click();
+    }""")
     page.wait_for_url(url + "/")
+    if len(sent) != 1:
+        sys.exit(f"the login was sent {len(sent)} times")
+    page.goto(url + "/login")
+    if page.url != url + "/":
+        sys.exit(f"logged in, the login page stays: {page.url}")
 
 
 def unlock(page, chat_path):

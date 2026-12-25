@@ -54,6 +54,8 @@
 "Account" = "アカウント"
 "Password" = "パスワード"
 "Lost your phone? A recovery code works in place of the authenticator code." = "スマートフォンをなくしましたか？認証コードの代わりにリカバリーコードが使えます。"
+"wrong account, password or code" = "アカウント、パスワード、認証コードのいずれかが違います"
+"that code was used already, a moment ago: a code works once. Wait for the next one your authenticator shows" = "このコードは少し前に使用済みです。コードは一度しか使えません。認証アプリに次のコードが表示されるまでお待ちください"
 "No account yet? On the hub, run <code>sudo thorn web user add &lt;name&gt;</code>." = "アカウントがまだない場合は、hub で <code>sudo thorn web user add &lt;name&gt;</code> を実行してください。"
 "no passkey answer" = "パスキーの応答がありません"
 "failed" = "失敗"

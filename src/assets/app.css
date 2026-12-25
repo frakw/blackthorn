@@ -333,6 +333,7 @@ button, .btn {
 }
 button:hover, .btn:hover { border-color: var(--accent); }
 button.primary, .btn.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+form[data-send-once] button:disabled { opacity: .6; cursor: default; }
 button.danger { background: var(--bad); color: #fff; border-color: var(--bad); }
 button.link { border: 0; background: none; color: var(--dim); padding: 0; -webkit-appearance: none; appearance: none;
   white-space: nowrap; min-width: max-content; flex: none; }

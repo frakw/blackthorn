@@ -38,6 +38,29 @@ pub(super) fn no_api_page(c: &Ctx, method: &str) -> Reply {
     )
 }
 
+/// The browser has a session that is still good.
+pub(super) fn logged_in(token: Option<String>, client: Option<IpAddr>) -> bool {
+    token.is_some() && api::call(&request(token, None, client, Op::Whoami)).is_ok_and(|r| r.ok)
+}
+
+/// What the API says of a login it refuses, as it says it.
+const REFUSED: [&str; 2] = [
+    nt("wrong account, password or code"),
+    nt(
+        "that code was used already, a moment ago: a code works once. Wait for the next one your \
+         authenticator shows",
+    ),
+];
+
+/// A login's error in the page's language, if it is one of `REFUSED`.
+fn refusal(err: &str) -> String {
+    if REFUSED.contains(&err) {
+        t_dyn(err)
+    } else {
+        err.to_string()
+    }
+}
+
 pub(super) fn login_page(err: Option<&str>, next: &str) -> Reply {
     let next = match next_page(next) {
         n if n == "/" => String::new(),
@@ -71,7 +94,7 @@ pub(super) fn login_page(err: Option<&str>, next: &str) -> Reply {
     };
     let body = format!(
         "<section class=\"card narrow\"><h1>{}</h1>{passkey}\
-         <form method=\"post\" action=\"/login\" class=\"stack\">{next}\
+         <form method=\"post\" action=\"/login\" class=\"stack\" data-send-once>{next}\
          <label>{} <input name=\"user\" autocomplete=\"username\" required autofocus></label>\
          <label>{} <input name=\"password\" type=\"password\" autocomplete=\"current-password\" required></label>\
          <label>{} <input name=\"code\" inputmode=\"numeric\" autocomplete=\"one-time-code\" required class=\"code\"></label>\
@@ -89,7 +112,7 @@ pub(super) fn login_page(err: Option<&str>, next: &str) -> Reply {
     );
     let flash = Flash {
         ok: None,
-        err: err.map(String::from),
+        err: err.map(refusal),
     };
     Reply::Html(200, page(&c, t("Log in"), &body, &flash))
 }
@@ -538,5 +561,23 @@ pub(super) fn account_post(c: &Ctx, action: &str, form: &HashMap<String, String>
             }
         },
         _ => back("/account", Err(t("unknown action").into())),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_used_code_is_said_in_the_pages_language() {
+        // Written out above for the catalogs; the API's own words.
+        assert_eq!(REFUSED[1], crate::webauth::CODE_USED);
+        use_lang(Some("zh-TW"));
+        for e in REFUSED {
+            assert_ne!(refusal(e), e);
+        }
+        // Anything else in the address is shown as it came.
+        assert_eq!(refusal("Log in"), "Log in");
+        use_lang(None);
     }
 }

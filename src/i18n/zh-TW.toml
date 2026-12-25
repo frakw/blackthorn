@@ -54,6 +54,8 @@
 "Account" = "帳號"
 "Password" = "密碼"
 "Lost your phone? A recovery code works in place of the authenticator code." = "手機不見了？可以用復原碼代替驗證碼。"
+"wrong account, password or code" = "帳號、密碼或驗證碼錯誤"
+"that code was used already, a moment ago: a code works once. Wait for the next one your authenticator shows" = "這個驗證碼剛才已經用過了：每個碼只能用一次。請等驗證器顯示下一個"
 "No account yet? On the hub, run <code>sudo thorn web user add &lt;name&gt;</code>." = "還沒有帳號？在 hub 上執行 <code>sudo thorn web user add &lt;name&gt;</code>。"
 "no passkey answer" = "沒有收到通行金鑰的回應"
 "failed" = "失敗"

@@ -54,6 +54,8 @@
 "Account" = "Konto"
 "Password" = "Passwort"
 "Lost your phone? A recovery code works in place of the authenticator code." = "Handy verloren? Ein Wiederherstellungscode ersetzt den Authenticator-Code."
+"wrong account, password or code" = "Konto, Passwort oder Code ist falsch"
+"that code was used already, a moment ago: a code works once. Wait for the next one your authenticator shows" = "Dieser Code wurde gerade eben schon benutzt: Ein Code gilt nur einmal. Warte auf den nächsten in deinem Authenticator"
 "No account yet? On the hub, run <code>sudo thorn web user add &lt;name&gt;</code>." = "Noch kein Konto? Führe auf dem Hub <code>sudo thorn web user add &lt;name&gt;</code> aus."
 "no passkey answer" = "keine Antwort vom Passkey"
 "failed" = "fehlgeschlagen"

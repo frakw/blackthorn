@@ -10,6 +10,14 @@ answers and goes back by itself if it does not; `sudo thorn update
 export from an older version can be
 imported into a newer one.
 
+## Unreleased
+
+- Logging in could end on "that code was used already" though it had
+  worked: the browser had sent the form twice (seen in Edge). The
+  form is sent once now, and the login page sends a browser that is logged
+  in on to the page it wanted.
+- The login page says a wrong login and a used code in its own language.
+
 ## 0.40.1 (2026-12-25)
 
 Found on a hub in use, after its update to 0.40.0.
