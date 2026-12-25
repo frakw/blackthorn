@@ -10,10 +10,24 @@ answers and goes back by itself if it does not; `sudo thorn update
 export from an older version can be
 imported into a newer one.
 
-## Not released yet
+## 0.40.0 (2026-12-25)
 
-### 0.40
+Holds what 0.37 to 0.39 were to be; those were not released on their own.
 
+- **OpenCode** and **Grok Build** are agents blackthorn knows by itself:
+  Settings installs them, a space can be given them. New: so far they
+  were tried against stand-ins of the two programs only.
+- Any ACP agent can sign in from the hub: its own sign-in command runs in
+  a terminal the space's page shows (or at yours, with `thorn login`).
+  `[agents.NAME]` in `config.toml` takes `login` (the command) and
+  `key_env` (the variable an API key reaches it in).
+- A space whose agent answers that it must be signed in says "needs
+  login" instead of failing.
+- Every chat is at `/space/NAME/AGENT/chat/ID`; the old addresses lead
+  there.
+- `thorn chat …` works on every agent's chats (`--agent`), and `thorn
+  agent status|install` on every agent's program. The old spellings
+  (`thorn codex …`, `thorn antigravity …`) still work.
 - `thorn doctor` checks what the hub needs to work and says what to do
   about each finding; `thorn doctor --report` adds what someone helping
   you needs to see, with e-mail addresses and long keys cut short.
@@ -24,35 +38,14 @@ imported into a newer one.
   or a login that ran out (kept by the browser tab, gone when it closes).
 - The web UI can be put on a phone's home screen: it has a manifest and
   icons, and opens there in a window of its own.
+- The forms offer only the agents whose program is installed, and say
+  where the others come from.
 - A page for a space, a machine or an address that is not there leads to
   where such things are listed.
-
-### 0.39
-
-- **OpenCode** and **Grok Build** are agents blackthorn knows by itself:
-  Settings installs them, a space can be given them.
-- Any ACP agent can sign in from the hub: its own sign-in command runs in
-  a terminal the space's page shows (or at yours, with `thorn login`).
-  `[agents.NAME]` in `config.toml` takes `login` (the command) and
-  `key_env` (the variable an API key reaches it in).
-- A space whose agent answers that it must be signed in says "needs
-  login" instead of failing.
-- The forms offer only the agents whose program is installed.
 - The terminal view of a bridged agent shows no e-mail address.
 - `thorn init` names missing packages for apt, dnf or pacman.
-
-### 0.38
-
-- Every chat is at `/space/NAME/AGENT/chat/ID`; the old addresses lead
-  there.
-- `thorn chat …` works on every agent's chats (`--agent`), and `thorn
-  agent status|install` on every agent's program. The old spellings
-  (`thorn codex …`, `thorn antigravity …`) still work.
-
-### 0.37
-
-- Nothing to see: one table now says how each agent is driven, signed in
-  and reached, and the code is in files by what it is for.
+- Inside: one table now says how each agent is driven, signed in and
+  reached, and the code is in files by what it is for.
 
 ## 0.36.0 (2026-12-25)
 
