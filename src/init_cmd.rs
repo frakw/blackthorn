@@ -549,6 +549,7 @@ pub fn tick() -> Result<()> {
     crate::bridge::tick(&state);
     crate::ops::agents_tick(&cfg, &state);
     crate::ops::keep_tick(&cfg, &state);
+    crate::ops::peers_tick(&cfg, &state);
     crate::tls::tick(&cfg);
     crate::activity::tick(&state);
     crate::reach::tick(&state);

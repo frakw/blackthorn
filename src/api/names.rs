@@ -283,6 +283,11 @@ pub fn all_op_names() -> Vec<String> {
             name: s(),
             on: true,
         },
+        Op::SpaceShareChats {
+            name: s(),
+            on: true,
+            code: s(),
+        },
         Op::CodexRemote { name: s() },
         Op::CodexRemoteSet {
             name: s(),
@@ -519,6 +524,7 @@ pub fn all_op_names() -> Vec<String> {
             | Op::ChatRm { .. }
             | Op::ChatStop { .. }
             | Op::SpaceRemote { .. }
+            | Op::SpaceShareChats { .. }
             | Op::UpdateCheck { .. }
             | Op::Update { .. }
             | Op::LoginApiKey { .. }

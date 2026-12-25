@@ -324,6 +324,7 @@ restores the old settings at any time.
 | `thorn doctor [--report]` | Checks what the hub needs to work, each finding with what to do; `--report` adds what someone helping you needs to see |
 | `thorn ls` | Spaces: machines, agents, logins, state, what they can reach |
 | `thorn new HOST [--agent A[,B]] [--name N] [--access user\|read-only] [--root 8h\|forever\|no] [--single] [--local] [--arg A]...` | Create a space on a machine, with one agent or several (`--agent claude,codex`) |
+| `thorn agent share-chats SPACE on\|off` | Whether a space's agents may read each other's chats (off unless turned on): read-only copies the hub keeps for each, secrets masked |
 | `thorn agent ls SPACE` / `agent add SPACE AGENT [--as NAME]` / `agent rm SPACE AGENT [--purge]` | A space's agents: list, add one, take one away (its sign-in and chats are archived unless `--purge`). `--as`: another of a kind the space has, for another account (`claude --as work` is `claude.work`) |
 | `thorn login SPACE [--agent A] [--api-key]` | Sign a space's agent in, then start it (Codex: a device code; Antigravity: a Google page and its code; OpenCode, Grok and other ACP agents: their own sign-in command, at this terminal; `--api-key`: an API key on standard input, for those that take one) |
 | `thorn agent status [AGENT]` / `agent install AGENT` | The agents' programs on the hub (`claude`, `codex`, `antigravity`, `opencode`, `grok`): each one's version; install or update one from its maker |
@@ -420,6 +421,17 @@ of a space's Claudes; Codex's and Antigravity's own apps reach the
 space's first of the kind. Which accounts you may hold and use side by
 side is for each service's terms to say; blackthorn never switches
 accounts by itself.
+
+A space's agents do not see each other's chats. To let them, turn on
+**Chats between agents** on the space's page (or `sudo thorn agent
+share-chats SPACE on`): the hub then keeps each agent a read-only copy of
+the others' chats as Markdown (what was said and the commands run, the
+40 newest of each agent, the space's secrets masked), refreshed about
+every minute, in `/var/lib/blackthorn/peers/KEY/`, which only that agent's
+user may open; the agent's instructions say where. It is reading only:
+agents do not message each other or hand each other work. What you told
+one agent, the others can then read, so it is the space's setting and
+takes a code to change.
 
 Codex reads its instructions from `AGENTS.md`, runs Codex without
 Codex's own sandbox (the space already is one: its own user, firewall and

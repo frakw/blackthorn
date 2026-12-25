@@ -22,6 +22,12 @@ imported into a newer one.
   Remote Control is one setting for all of a space's Claudes; the Codex
   and Antigravity apps reach the space's first of the kind. The hub never
   switches accounts by itself.
+- A space's agents can read each other's chats, where the space says so
+  (off unless turned on: **Chats between agents** on its page, or `thorn
+  agent share-chats SPACE on`). The hub keeps each agent a read-only copy
+  of the others' chats, as Markdown with the space's secrets masked,
+  refreshed about every minute; the agent's instructions say where. Agents
+  do not message each other.
 
 ## 0.40.2 (2026-12-25)
 

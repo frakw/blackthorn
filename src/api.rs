@@ -726,6 +726,13 @@ pub enum Op {
         name: String,
         on: bool,
     },
+    /// Whether a space's agents may read each other's chats: what one of
+    /// them read, the others then may, so it takes the step-up code.
+    SpaceShareChats {
+        name: String,
+        on: bool,
+        code: String,
+    },
     UpdateCheck {
         refresh: bool,
     },
@@ -870,6 +877,7 @@ impl Op {
             | Op::TailscaleUp { code }
             | Op::TailscaleWeb { code, .. }
             | Op::SpaceShare { code, .. }
+            | Op::SpaceShareChats { code, .. }
             | Op::SpaceOwner { code, .. } => Some(code),
             Op::SpaceAccess { access, code, .. } if *access != crate::state::Access::Readonly => {
                 Some(code)
@@ -1395,6 +1403,7 @@ fn need(op: &Op) -> Need {
         | Op::AgentRm { name, .. }
         | Op::SpaceRoot { name, .. }
         | Op::SpaceRemote { name, .. }
+        | Op::SpaceShareChats { name, .. }
         | Op::CodexRemoteSet { name, .. }
         | Op::AntigravityRemoteSet { name, .. }
         | Op::AntigravityName { name, .. }

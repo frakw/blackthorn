@@ -403,6 +403,20 @@ pub fn agent_add(name: &str, agent: &str, account: Option<&str>) -> Result<()> {
     Ok(())
 }
 
+pub fn agent_share_chats(name: &str, on: bool) -> Result<()> {
+    let changed = ops::space_set_share_chats(name, on)?;
+    println!(
+        "{name}: its agents {}{}",
+        if on {
+            "may read each other's chats"
+        } else {
+            "do not read each other's chats"
+        },
+        if changed { "" } else { " (as before)" }
+    );
+    Ok(())
+}
+
 pub fn agent_rm(name: &str, agent: &str, purge: bool) -> Result<()> {
     match ops::agent_rm(name, agent, purge)? {
         Some(dest) => println!(

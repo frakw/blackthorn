@@ -329,6 +329,28 @@ pub(super) fn space_post(
                 }),
             )
         }
+        "share-chats" => {
+            let on = f(form, "on") == "on";
+            back(
+                &format!("{here}#shared-chats"),
+                get::<bool>(
+                    c,
+                    Op::SpaceShareChats {
+                        name: name.into(),
+                        on,
+                        code: f(form, "code").into(),
+                    },
+                )
+                .map(|_| {
+                    if on {
+                        t("The agents may read each other's chats")
+                    } else {
+                        t("The agents no longer read each other's chats")
+                    }
+                    .to_string()
+                }),
+            )
+        }
         "remote" => {
             let on = f(form, "on") == "on";
             back(

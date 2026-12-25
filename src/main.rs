@@ -525,6 +525,14 @@ fn ca_report(ok: &[String], failed: &[(String, String)]) {
 enum AgentCmd {
     /// A space's agents and how each stands.
     Ls { space: String },
+    /// Whether a space's agents may read each other's chats (off unless
+    /// turned on): on, the hub keeps each agent a read-only copy of the
+    /// others' chats, with the space's secrets masked.
+    ShareChats {
+        space: String,
+        #[arg(value_parser = ["on", "off"])]
+        state: String,
+    },
     /// Add an agent to a space: claude, codex, or one from config.toml.
     /// It runs as a user of its own here, and works on the space's
     /// machines as the space does.
@@ -1510,6 +1518,7 @@ fn run(cli: Cli) -> Result<()> {
                 agent,
                 account,
             } => s::agent_add(&space, &agent, account.as_deref()),
+            AgentCmd::ShareChats { space, state } => s::agent_share_chats(&space, state == "on"),
             AgentCmd::Status { agent } => config_cmd::agent_status(agent.as_deref()),
             AgentCmd::Install { agent } => config_cmd::agent_install(&agent),
             AgentCmd::Rm {
@@ -2003,6 +2012,7 @@ mod tests {
             ("space_share", &["share"]),
             ("space_owner", &["owner"]),
             ("space_remote", &["remote"]),
+            ("space_share_chats", &["agent", "share-chats"]),
             ("update_check", &["update"]),
             ("update", &["update"]),
             ("account", &["web", "user", "ls"]),

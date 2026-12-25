@@ -257,6 +257,41 @@ pub(super) fn space_card(c: &Ctx, s: &SpaceView) -> String {
     )
 }
 
+/// Whether a space's agents may read each other's chats, where it has
+/// several.
+fn share_chats_card(c: &Ctx, s: &SpaceView) -> String {
+    if s.agents.len() < 2 && !s.share_chats {
+        return String::new();
+    }
+    let (text, on, label) = if s.share_chats {
+        (
+            t("This space's agents may read each other's chats: the hub keeps each a read-only copy \
+               of the others' (what was said, and the commands run), refreshed about every minute, \
+               with the space's secrets masked. They cannot write to each other."),
+            "off",
+            t("Stop sharing chats"),
+        )
+    } else {
+        (
+            t("Each agent sees only its own chats. Turned on, the hub keeps each agent a read-only \
+               copy of the others' chats (what was said, and the commands run), with the space's \
+               secrets masked: what one agent was told, the others may then read."),
+            "on",
+            t("Let the agents read each other's chats"),
+        )
+    };
+    format!(
+        "<section class=\"card\" id=\"shared-chats\"><h2>{}</h2><p>{text}</p>\
+         <form method=\"post\" action=\"/space/{}/share-chats\" class=\"form\">{}\
+         <input type=\"hidden\" name=\"on\" value=\"{on}\"><div class=\"fields\">{}</div>\
+         <div><button>{label}</button></div></form></section>",
+        t("Chats between agents"),
+        url_encode(&s.name),
+        csrf(c),
+        code_field(),
+    )
+}
+
 /// A space's agents: how each stands, start or stop each, take one
 /// away, add another.
 pub(super) fn agents_card(c: &Ctx, s: &SpaceView, available: &[String]) -> String {
@@ -1045,6 +1080,7 @@ pub(super) fn space_page(c: &Ctx, name: &str, archived: bool, flash: &Flash) -> 
         });
     }
     b.push_str(&agents_card(c, s, &o.agents));
+    b.push_str(&share_chats_card(c, s));
     b.push_str(&sharing_card(c, s, lvl));
     b.push_str(&format!(
         "<section class=\"card danger\"><h2>{}</h2><p>{}</p><form method=\"post\" action=\"/space/{n}/rm\" \

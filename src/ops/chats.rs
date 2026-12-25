@@ -227,7 +227,7 @@ pub fn chat_list(name: &str) -> Result<Vec<Chat>> {
     Ok(chats)
 }
 
-fn chats_of(s: &Space, r: &Run) -> Result<Vec<Chat>> {
+pub(super) fn chats_of(s: &Space, r: &Run) -> Result<Vec<Chat>> {
     let main = main_conversation(s, r);
     let uid = space_uid(&r.key)?;
     let windows = chat_windows(&r.key);

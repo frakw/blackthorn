@@ -432,6 +432,10 @@ pub struct Space {
     /// (the web UI or `thorn attach`).
     #[serde(default = "yes", skip_serializing_if = "is_true")]
     pub remote_control: bool,
+    /// Its agents may read each other's chats: the hub keeps each a copy
+    /// of the others' (`ops::peers_tick`).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub share_chats: bool,
     /// Before v0.37 the space itself said whether Codex's and
     /// Antigravity's apps reach it: read once, then kept with each agent
     /// (`Run::remote`).
@@ -727,6 +731,7 @@ impl Space {
             agents: vec![Run::new(agent, key, rc_name)],
             mode: Mode::Server,
             remote_control: true,
+            share_chats: false,
             old_codex_remote: false,
             old_antigravity_remote: false,
             old_antigravity_name: None,

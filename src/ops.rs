@@ -22,6 +22,7 @@ use std::time::{Duration, UNIX_EPOCH};
 mod chats;
 mod hosts;
 mod install;
+mod peers;
 mod settings;
 mod sign_in;
 mod space;
@@ -31,6 +32,7 @@ mod update;
 pub use chats::*;
 pub use hosts::*;
 pub use install::*;
+pub use peers::*;
 pub use settings::*;
 pub use sign_in::*;
 pub use space::*;
@@ -92,6 +94,9 @@ pub struct SpaceView {
     /// Claude: reachable through Remote Control.
     #[serde(default = "crate::render::yes")]
     pub remote_control: bool,
+    /// Its agents may read each other's chats.
+    #[serde(default)]
+    pub share_chats: bool,
     /// Codex: reachable from the Codex app.
     #[serde(default)]
     pub codex_remote: bool,
@@ -470,6 +475,7 @@ pub fn overview(with_version: bool) -> Result<Overview> {
                 agents,
                 mode: s.mode,
                 remote_control: s.remote_control,
+                share_chats: s.share_chats,
                 codex_remote: reach(Remote::Codex).is_some_and(|r| r.on),
                 antigravity_remote: reach(Remote::Antigravity).is_some_and(|r| r.on),
                 antigravity_name: reach(Remote::Antigravity)

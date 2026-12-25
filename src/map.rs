@@ -1071,6 +1071,7 @@ mod tests {
             }],
             mode: Mode::Server,
             remote_control: n != "fig-aider",
+            share_chats: false,
             codex_remote: false,
             antigravity_remote: false,
             antigravity_name: String::new(),

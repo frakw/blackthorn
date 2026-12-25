@@ -1635,6 +1635,26 @@ echo "$out" | grep -q "window of its own" && ok "a new chat with the Claude name
 sleep 2
 hub tmux -S "/run/blackthorn/$kcb/tmux.sock" list-windows -F '#{window_name}' | grep -q '^chat-' && ! hub tmux -S "/run/blackthorn/$kbc/tmux.sock" list-windows -F '#{window_name}' 2>/dev/null | grep -q '^chat-' && ok "runs in that Claude's terminal, not the other's" || fail "claude.b chat window"
 web_get /space/t1-both | grep -q '<select name="agent"><option value="claude">Claude' && ok "the space's New chat asks which Claude" || fail "which Claude: $(web_get /space/t1-both | grep -o '<select name="agent">[^/]*' | head -2)"
+
+say "a space's agents read each other's chats, where the space says so"
+PD=/var/lib/blackthorn/peers
+thorn _tick >/dev/null 2>&1
+hub test -e "$PD/$kbc" && fail "chats are shared without being asked" || ok "not unless it is turned on"
+out=$(thorn agent share-chats t1-both on 2>&1)
+echo "$out" | grep -q "may read each other's chats" && ok "thorn agent share-chats turns it on" || fail "share-chats on: $out"
+hub test -f "$PD/$kbc/codex.two/$ctwo.md" && hub grep -q "hello from two" "$PD/$kbc/codex.two/$ctwo.md" && ok "each agent gets a copy of the others' chats" || fail "copy of codex.two's chat: $(hub ls -lR "$PD/$kbc" 2>&1 | head -20)"
+hub runuser -u "bt-$kbc" -- cat "$PD/$kbc/README.md" | grep -q "codex.two/$ctwo.md" && ok "which it may read, with a list of them" || fail "peers index: $(hub cat "$PD/$kbc/README.md" 2>&1 | head -20)"
+hub runuser -u "bt-$kx2" -- cat "$PD/$kbc/README.md" >/dev/null 2>&1 && fail "an agent reads another's folder" || ok "another agent's folder is not its to open"
+hub runuser -u "bt-$kbc" -- sh -c "echo x >> $PD/$kbc/README.md" 2>/dev/null && fail "an agent writes to its copies" || ok "and it cannot write to them"
+hub test -e "$PD/$kx2/codex.two" && fail "an agent has a copy of its own chats" || ok "an agent gets no copy of its own"
+hub grep -q "Chats of this space's other agents" "/var/lib/blackthorn/spaces/$kbc/t1-both/CLAUDE.md" && hub grep -q "$PD/$kbc/" "/var/lib/blackthorn/spaces/$kbc/t1-both/CLAUDE.md" && ok "its instructions say where they are" || fail "instructions with shared chats"
+page=$(web_get /space/t1-both)
+echo "$page" | grep -q 'id="shared-chats"' && echo "$page" | grep -q "Stop sharing chats" && ok "the space page shows it, and turns it off" || fail "shared chats card"
+thorn _tick >/dev/null 2>&1
+hub test -f "$PD/$kbc/codex.two/$ctwo.md" && ok "the copies stay from one minute to the next" || fail "copies after a tick"
+thorn agent share-chats t1-both off >/dev/null
+hub test -e "$PD/$kbc" && fail "the copies stay after it is turned off" || ok "turned off, the copies are gone"
+hub grep -q "Chats of this space's other agents" "/var/lib/blackthorn/spaces/$kbc/t1-both/CLAUDE.md" && fail "instructions still name the copies" || ok "and the instructions no longer name them"
 out=$(thorn agent rm t1-both codex.two --purge 2>&1)
 echo "$out" | grep -q "no longer runs codex.two" && [ "$(run_key t1-both codex)" = "$kbx" ] && [ -z "$(run_key t1-both codex.two)" ] && ok "one of a kind is taken away by its name; the other stays" || fail "rm codex.two: $out"
 thorn rm t1-both --purge >/dev/null

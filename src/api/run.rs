@@ -659,6 +659,7 @@ pub(super) fn run_op(
         Op::ChatRm { name, id } => json(ops::chat_rm(&name, &id)?),
         Op::ChatStop { name, id } => json(ops::chat_stop(&name, &id)?),
         Op::SpaceRemote { name, on } => json(ops::space_set_remote(&name, on)?),
+        Op::SpaceShareChats { name, on, .. } => json(ops::space_set_share_chats(&name, on)?),
         Op::UpdateCheck { refresh } => {
             let cached = {
                 let s = server.lock().expect("lock");

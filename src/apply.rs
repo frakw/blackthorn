@@ -166,7 +166,10 @@ pub fn run_files(
     )?;
 
     // The work folder is in the home too.
-    let text = render::instructions(name, state, now, &render::hub_tools());
+    let mut text = render::instructions(name, state, now, &render::hub_tools());
+    if s.share_chats && s.agents.len() > 1 {
+        text.push_str(&render::peers_note(&r.key));
+    }
     if let Some(workdir) = sys::dir_in(&home, &r.dir)? {
         sys::write_file_at(&workdir, &cfg.instructions_file(&r.agent), &text, 0o644)?;
     }
