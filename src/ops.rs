@@ -22,6 +22,7 @@ use std::time::{Duration, UNIX_EPOCH};
 mod chats;
 mod hosts;
 mod install;
+mod mail;
 mod peers;
 mod settings;
 mod sign_in;
@@ -32,6 +33,7 @@ mod update;
 pub use chats::*;
 pub use hosts::*;
 pub use install::*;
+pub use mail::*;
 pub use peers::*;
 pub use settings::*;
 pub use sign_in::*;
@@ -97,6 +99,9 @@ pub struct SpaceView {
     /// Its agents may read each other's chats.
     #[serde(default)]
     pub share_chats: bool,
+    /// Its agents have mailboxes.
+    #[serde(default)]
+    pub mail: bool,
     /// Codex: reachable from the Codex app.
     #[serde(default)]
     pub codex_remote: bool,
@@ -476,6 +481,7 @@ pub fn overview(with_version: bool) -> Result<Overview> {
                 mode: s.mode,
                 remote_control: s.remote_control,
                 share_chats: s.share_chats,
+                mail: s.mail,
                 codex_remote: reach(Remote::Codex).is_some_and(|r| r.on),
                 antigravity_remote: reach(Remote::Antigravity).is_some_and(|r| r.on),
                 antigravity_name: reach(Remote::Antigravity)

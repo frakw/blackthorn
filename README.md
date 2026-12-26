@@ -325,6 +325,7 @@ restores the old settings at any time.
 | `thorn ls` | Spaces: machines, agents, logins, state, what they can reach |
 | `thorn new HOST [--agent A[,B]] [--name N] [--access user\|read-only] [--root 8h\|forever\|no] [--single] [--local] [--arg A]...` | Create a space on a machine, with one agent or several (`--agent claude,codex`) |
 | `thorn agent rename SPACE AGENT [NAME]` | Give an agent a name of its own (`claude` → `claude.work`), or take it away; its sign-in and chats stay |
+| `thorn agent mail SPACE [on\|off]` | A space's mailboxes: its agents leave each other letters, which the hub delivers (off unless turned on). Without on or off: the letters |
 | `thorn agent share-chats SPACE on\|off` | Whether a space's agents may read each other's chats (off unless turned on): read-only copies the hub keeps for each, secrets masked |
 | `thorn agent ls SPACE` / `agent add SPACE AGENT [--as NAME]` / `agent rm SPACE AGENT [--purge]` | A space's agents: list, add one, take one away (its sign-in and chats are archived unless `--purge`). `--as`: another of a kind the space has, for another account (`claude --as work` is `claude.work`) |
 | `thorn login SPACE [--agent A] [--api-key]` | Sign a space's agent in, then start it (Codex: a device code; Antigravity: a Google page and its code; OpenCode, Grok and other ACP agents: their own sign-in command, at this terminal; `--api-key`: an API key on standard input, for those that take one) |
@@ -433,6 +434,20 @@ user may open; the agent's instructions say where. It is reading only:
 agents do not message each other or hand each other work. What you told
 one agent, the others can then read, so it is the space's setting and
 takes a code to change.
+
+**Mailboxes** are the lighter way for a space's agents to work together
+(the space's page, or `sudo thorn agent mail SPACE on`; off unless turned
+on). An agent writes a letter into the `.outbox` folder of its work folder
+(`To: NAME`, an optional `Subject:`, then the text); the hub delivers it
+within about a minute to the inbox of the agent it is for, saying who it
+is from, and the agent's instructions say how. Nothing wakes the reader:
+it reads when it next looks, or when you tell it to check its mail, so
+agents cannot keep each other running. The space's page shows every
+letter (`sudo thorn agent mail SPACE` too). A letter holds 32 KB, an agent
+sends 30 an hour, a box keeps its 200 newest. A letter is a request from
+another agent, and the instructions say so; all the same, an agent may do
+for another what only it is allowed, so mailboxes are for agents you trust
+alike.
 
 Codex reads its instructions from `AGENTS.md`, runs Codex without
 Codex's own sandbox (the space already is one: its own user, firewall and

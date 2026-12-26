@@ -623,6 +623,17 @@ pub enum Op {
     ChatList {
         name: String,
     },
+    /// Whether a space's agents have mailboxes: one may then ask another
+    /// for things, so it takes the step-up code.
+    SpaceMail {
+        name: String,
+        on: bool,
+        code: String,
+    },
+    /// A space's letters, the newest first.
+    MailList {
+        name: String,
+    },
     /// A new conversation (id None), or an earlier one, becomes the one a
     /// one-conversation space runs.
     ChatOpen {
@@ -798,6 +809,7 @@ impl Op {
                 | Op::TailnetPeers
                 | Op::TailscaleShow
                 | Op::ChatList { .. }
+                | Op::MailList { .. }
                 | Op::Activity { .. }
                 | Op::UpdateCheck { .. }
                 | Op::CodexShow
@@ -887,6 +899,7 @@ impl Op {
             | Op::SpaceShare { code, .. }
             | Op::SpaceShareChats { code, .. }
             | Op::AgentRename { code, .. }
+            | Op::SpaceMail { code, .. }
             | Op::SpaceOwner { code, .. } => Some(code),
             Op::SpaceAccess { access, code, .. } if *access != crate::state::Access::Readonly => {
                 Some(code)
@@ -1270,6 +1283,7 @@ fn dispatch(req: Request, server: &Mutex<Server>) -> Out {
             | Op::SpaceScreen { .. }
             | Op::Activity { .. }
             | Op::ChatList { .. }
+            | Op::MailList { .. }
             | Op::CodexChats { .. }
             | Op::AskList { .. }
             | Op::AskDecide { .. }
@@ -1366,6 +1380,7 @@ fn need(op: &Op) -> Need {
         | Op::ChatCommands { name }
         | Op::SpaceScreen { name, .. }
         | Op::ChatList { name }
+        | Op::MailList { name }
         | Op::ChatPicture { name, .. }
         | Op::CodexChats { name, .. }
         | Op::CodexFeed { name, .. }
@@ -1414,6 +1429,7 @@ fn need(op: &Op) -> Need {
         | Op::SpaceRemote { name, .. }
         | Op::SpaceShareChats { name, .. }
         | Op::AgentRename { name, .. }
+        | Op::SpaceMail { name, .. }
         | Op::CodexRemoteSet { name, .. }
         | Op::AntigravityRemoteSet { name, .. }
         | Op::AntigravityName { name, .. }

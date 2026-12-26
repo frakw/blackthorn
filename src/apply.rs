@@ -170,6 +170,9 @@ pub fn run_files(
     if s.share_chats && s.agents.len() > 1 {
         text.push_str(&render::peers_note(&r.key));
     }
+    if s.mail {
+        text.push_str(&crate::ops::mail_note(s, r));
+    }
     if let Some(workdir) = sys::dir_in(&home, &r.dir)? {
         sys::write_file_at(&workdir, &cfg.instructions_file(&r.agent), &text, 0o644)?;
     }

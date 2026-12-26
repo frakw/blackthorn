@@ -550,6 +550,8 @@ pub(super) fn run_op(
         Op::TailscaleUp { .. } => json(ops::tailscale_up()?),
         Op::TailscaleWeb { on, .. } => json(ops::tailscale_web(on)?),
         Op::ChatList { name } => json(ops::chat_list(&name)?),
+        Op::MailList { name } => json(ops::mail_list(&name)?),
+        Op::SpaceMail { name, on, .. } => json(ops::space_set_mail(&name, on)?),
         Op::ChatOpen {
             name,
             id,

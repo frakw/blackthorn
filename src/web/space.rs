@@ -257,6 +257,85 @@ pub(super) fn space_card(c: &Ctx, s: &SpaceView) -> String {
     )
 }
 
+/// A space's mailboxes: each agent's letters, and the switch.
+fn mail_card(c: &Ctx, s: &SpaceView, can_manage: bool) -> String {
+    if s.agents.len() < 2 && !s.mail {
+        return String::new();
+    }
+    let n = url_encode(&s.name);
+    let mut b =
+        format!(
+            "<section class=\"card\" id=\"mail\"><h2>{}</h2><p>{}</p>",
+            t("Mailboxes"),
+            if s.mail {
+                t("This space's agents can leave each other letters: one writes a letter, the hub \
+               delivers it within about a minute, and the other reads it when it next looks. \
+               Nothing wakes an agent for a letter. Every letter is shown here.")
+            } else {
+                t(
+                    "Turned on, this space's agents can leave each other letters, which the hub \
+               delivers; an agent reads its letters when it next looks, and nothing wakes it for \
+               one. Every letter is shown here. A letter may ask another agent to do something \
+               with what that agent is allowed.",
+                )
+            }
+        );
+    if s.mail {
+        let letters = get::<Vec<ops::Letter>>(
+            c,
+            Op::MailList {
+                name: s.name.clone(),
+            },
+        )
+        .unwrap_or_default();
+        for a in &s.agents {
+            let mine: Vec<&ops::Letter> = letters.iter().filter(|l| l.to == a.agent).collect();
+            b.push_str(&format!(
+                "<h3>{} <span class=\"badge\">{}</span></h3>",
+                esc(&a.agent),
+                mine.len()
+            ));
+            if mine.is_empty() {
+                b.push_str(&format!("<p class=\"hint\">{}</p>", t("No letters.")));
+                continue;
+            }
+            b.push_str("<ul class=\"mail\">");
+            for l in mine {
+                b.push_str(&format!(
+                    "<li><details><summary><b>{}</b> <span class=\"hint\">{} · {}</span></summary>\
+                     <pre class=\"wrap\">{}</pre></details></li>",
+                    if l.subject.is_empty() {
+                        esc(t("(no subject)"))
+                    } else {
+                        esc(&l.subject)
+                    },
+                    trt!("from {agent}", agent = l.from),
+                    when_utc(l.date),
+                    esc(&l.body)
+                ));
+            }
+            b.push_str("</ul>");
+        }
+    }
+    if can_manage {
+        b.push_str(&format!(
+            "<form method=\"post\" action=\"/space/{n}/mail\" class=\"form\">{}\
+             <input type=\"hidden\" name=\"on\" value=\"{}\"><div class=\"fields\">{}</div>\
+             <div><button>{}</button></div></form>",
+            csrf(c),
+            if s.mail { "off" } else { "on" },
+            code_field(),
+            if s.mail {
+                t("Turn mailboxes off (the letters are deleted)")
+            } else {
+                t("Give the agents mailboxes")
+            }
+        ));
+    }
+    b.push_str("</section>");
+    b
+}
+
 /// Whether a space's agents may read each other's chats, where it has
 /// several.
 fn share_chats_card(c: &Ctx, s: &SpaceView) -> String {
@@ -1104,6 +1183,7 @@ pub(super) fn space_page(c: &Ctx, name: &str, archived: bool, flash: &Flash) -> 
     }
     b.push_str(&agents_card(c, s, &o.agents));
     b.push_str(&share_chats_card(c, s));
+    b.push_str(&mail_card(c, s, can_manage));
     b.push_str(&sharing_card(c, s, lvl));
     b.push_str(&format!(
         "<section class=\"card danger\"><h2>{}</h2><p>{}</p><form method=\"post\" action=\"/space/{n}/rm\" \

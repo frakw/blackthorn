@@ -33,6 +33,8 @@ pub const LAUNCH_DIR: &str = "/var/lib/blackthorn/launch";
 /// Each agent's copies of the chats of its space's other agents, where
 /// the space shares them: a folder for each, by its key.
 pub const PEERS_DIR: &str = "/var/lib/blackthorn/peers";
+/// Each agent's inbox and what it sent, where its space has mailboxes.
+pub const MAIL_DIR: &str = "/var/lib/blackthorn/mail";
 /// What notifications already said, so each thing is said once.
 pub const NOTIFY_SEEN_FILE: &str = "/var/lib/blackthorn/notified.toml";
 /// The web UI's certificate when Tailscale issues it. Root only.
@@ -88,6 +90,10 @@ pub const REMOTE_RECORD: &str = "/usr/local/libexec/blackthorn-record";
 
 pub fn space_home(key: &str) -> PathBuf {
     PathBuf::from(SPACES_DIR).join(key)
+}
+
+pub fn mail_dir(key: &str) -> PathBuf {
+    PathBuf::from(MAIL_DIR).join(key)
 }
 
 pub fn peers_dir(key: &str) -> PathBuf {

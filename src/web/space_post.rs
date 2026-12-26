@@ -345,6 +345,28 @@ pub(super) fn space_post(
                 .map(|new| trt!("{agent} is {name} now", agent = a, name = new)),
             )
         }
+        "mail" => {
+            let on = f(form, "on") == "on";
+            back(
+                &format!("{here}#mail"),
+                get::<bool>(
+                    c,
+                    Op::SpaceMail {
+                        name: name.into(),
+                        on,
+                        code: f(form, "code").into(),
+                    },
+                )
+                .map(|_| {
+                    if on {
+                        t("The agents have mailboxes")
+                    } else {
+                        t("The agents have no mailboxes now")
+                    }
+                    .to_string()
+                }),
+            )
+        }
         "share-chats" => {
             let on = f(form, "on") == "on";
             back(

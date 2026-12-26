@@ -409,6 +409,39 @@ pub fn agent_rename(name: &str, agent: &str, to: &str) -> Result<()> {
     Ok(())
 }
 
+pub fn agent_mail(name: &str, state: Option<&str>) -> Result<()> {
+    if let Some(state) = state {
+        let on = state == "on";
+        let changed = ops::space_set_mail(name, on)?;
+        println!(
+            "{name}: its agents {}{}",
+            if on {
+                "have mailboxes"
+            } else {
+                "have no mailboxes"
+            },
+            if changed { "" } else { " (as before)" }
+        );
+        return Ok(());
+    }
+    let letters = ops::mail_list(name)?;
+    if letters.is_empty() {
+        println!("no letters in {name}");
+    }
+    let now = crate::state::now();
+    for l in letters {
+        println!(
+            "\n{} -> {}  {} ago  {}\n{}",
+            l.from,
+            l.to,
+            ago(now.saturating_sub(l.date)),
+            sys::for_terminal(&l.subject),
+            sys::for_terminal(&l.body)
+        );
+    }
+    Ok(())
+}
+
 pub fn agent_share_chats(name: &str, on: bool) -> Result<()> {
     let changed = ops::space_set_share_chats(name, on)?;
     println!(

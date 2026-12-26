@@ -436,6 +436,10 @@ pub struct Space {
     /// of the others' (`ops::peers_tick`).
     #[serde(default, skip_serializing_if = "is_false")]
     pub share_chats: bool,
+    /// Its agents have mailboxes, and may leave each other letters
+    /// (`ops::mail_tick`).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub mail: bool,
     /// Before v0.37 the space itself said whether Codex's and
     /// Antigravity's apps reach it: read once, then kept with each agent
     /// (`Run::remote`).
@@ -732,6 +736,7 @@ impl Space {
             mode: Mode::Server,
             remote_control: true,
             share_chats: false,
+            mail: false,
             old_codex_remote: false,
             old_antigravity_remote: false,
             old_antigravity_name: None,

@@ -557,6 +557,10 @@ ul.on-machines a { color: var(--ink); }
 fieldset.agent-pick { border: 1px solid var(--line); border-radius: 10px; padding: 0.6rem 0.9rem; margin: 0; display: flex; flex-wrap: wrap; gap: 0.4rem 1.2rem; align-items: center; }
 fieldset.agent-pick legend { padding: 0 0.3rem; }
 fieldset.agent-pick .hint { flex-basis: 100%; margin: 0; }
+ul.mail { list-style: none; margin: 0 0 0.8rem; padding: 0; }
+ul.mail li { padding: 0.35rem 0; border-bottom: 1px solid var(--line); }
+ul.mail summary { cursor: pointer; }
+ul.mail pre { margin: 0.5rem 0 0.2rem; }
 ul.agents { list-style: none; margin: 0 0 0.8rem; padding: 0; }
 ul.agents li { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; padding: 0.5rem 0; border-bottom: 1px solid var(--line); }
 ul.agents li .buttons { margin-left: auto; }

@@ -535,6 +535,14 @@ enum AgentCmd {
         agent: String,
         name: Option<String>,
     },
+    /// A space's mailboxes: its agents leave each other letters, which the
+    /// hub delivers (on or off; off unless turned on). Without on or off:
+    /// the space's letters, the newest first.
+    Mail {
+        space: String,
+        #[arg(value_parser = ["on", "off"])]
+        state: Option<String>,
+    },
     /// Whether a space's agents may read each other's chats (off unless
     /// turned on): on, the hub keeps each agent a read-only copy of the
     /// others' chats, with the space's secrets masked.
@@ -1531,6 +1539,7 @@ fn run(cli: Cli) -> Result<()> {
             AgentCmd::Rename { space, agent, name } => {
                 s::agent_rename(&space, &agent, name.as_deref().unwrap_or(""))
             }
+            AgentCmd::Mail { space, state } => s::agent_mail(&space, state.as_deref()),
             AgentCmd::ShareChats { space, state } => s::agent_share_chats(&space, state == "on"),
             AgentCmd::Status { agent } => config_cmd::agent_status(agent.as_deref()),
             AgentCmd::Install { agent } => config_cmd::agent_install(&agent),
@@ -2027,6 +2036,8 @@ mod tests {
             ("space_remote", &["remote"]),
             ("space_share_chats", &["agent", "share-chats"]),
             ("agent_rename", &["agent", "rename"]),
+            ("space_mail", &["agent", "mail"]),
+            ("mail_list", &["agent", "mail"]),
             ("update_check", &["update"]),
             ("update", &["update"]),
             ("account", &["web", "user", "ls"]),

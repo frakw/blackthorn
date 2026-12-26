@@ -213,6 +213,12 @@ pub fn all_op_names() -> Vec<String> {
             code: s(),
         },
         Op::ChatList { name: s() },
+        Op::MailList { name: s() },
+        Op::SpaceMail {
+            name: s(),
+            on: true,
+            code: s(),
+        },
         Op::ChatOpen {
             name: s(),
             id: None,
@@ -527,6 +533,8 @@ pub fn all_op_names() -> Vec<String> {
             | Op::TailscaleUp { .. }
             | Op::TailscaleWeb { .. }
             | Op::ChatList { .. }
+            | Op::MailList { .. }
+            | Op::SpaceMail { .. }
             | Op::ChatRm { .. }
             | Op::ChatStop { .. }
             | Op::SpaceRemote { .. }

@@ -15,6 +15,11 @@ imported into a newer one.
 - An agent of a space can be renamed, to tell several apart: **Rename**
   in the space's Agents card, or `thorn agent rename SPACE AGENT NAME`
   (`claude` becomes `claude.work`). Its sign-in and chats stay.
+- Mailboxes: a space's agents can leave each other letters (off unless
+  turned on: **Mailboxes** on the space's page, or `thorn agent mail SPACE
+  on`). An agent writes a letter into its `.outbox`; the hub delivers it
+  to the other's inbox within about a minute, saying who it is from.
+  Nothing wakes the reader. The space's page shows every letter.
 
 ## 0.41.0 (2026-12-26)
 

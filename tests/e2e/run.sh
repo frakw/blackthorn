@@ -1643,6 +1643,33 @@ thorn agent rename t1-both codex.b 2>&1 | grep -q "has codex already" && ok "and
 web_get /space/t1-both | grep -q 'action="/space/t1-both/agent-rename"' && ok "the space page renames an agent" || fail "rename on the page"
 thorn agent rename t1-both codex.b two >/dev/null && [ "$(run_key t1-both codex.two)" = "$kx2" ] || fail "rename back"
 
+say "mailboxes: a space's agents leave each other letters"
+MD=/var/lib/blackthorn/mail
+OB="/var/lib/blackthorn/spaces/$kbc/t1-both/.outbox"
+thorn _tick >/dev/null 2>&1
+hub test -e "$MD/$kbc" && fail "mailboxes without being asked" || ok "no mailboxes unless turned on"
+out=$(thorn agent mail t1-both on 2>&1)
+echo "$out" | grep -q "have mailboxes" && ok "thorn agent mail turns them on" || fail "mail on: $out"
+hub test -d "$OB" && [ "$(hub stat -c %U "$OB")" = "bt-$kbc" ] && ok "each agent gets an outbox of its own in its work folder" || fail "outbox: $(hub ls -la "/var/lib/blackthorn/spaces/$kbc/t1-both" 2>&1)"
+hub grep -q "Letters between this space's agents" "/var/lib/blackthorn/spaces/$kbc/t1-both/CLAUDE.md" && hub grep -q "$OB/" "/var/lib/blackthorn/spaces/$kbc/t1-both/CLAUDE.md" && ok "its instructions say how to write and where to read" || fail "instructions with mail"
+hub runuser -u "bt-$kbc" -- sh -c "printf 'To: codex.two\\nSubject: the logs\\n\\nplease tidy the logs\\n' > $OB/one.md; printf 'To: nobody\\n\\nhello\\n' > $OB/two.md; ln -s /etc/shadow $OB/evil.md"
+sleep 3
+thorn _tick >/dev/null 2>&1
+hub sh -c "grep -q 'please tidy the logs' $MD/$kx2/inbox/*.md" && ok "a letter in an outbox reaches the inbox of the agent it is for" || fail "delivery: $(hub ls -lR "$MD" 2>&1 | head -30)"
+hub sh -c "grep -q '^From: claude\$' $MD/$kx2/inbox/*.md && grep -q '^Subject: the logs\$' $MD/$kx2/inbox/*.md" && ok "the hub says who it is from" || fail "letter headers: $(hub sh -c "cat $MD/$kx2/inbox/*.md" 2>&1 | head -8)"
+hub runuser -u "bt-$kx2" -- sh -c "cat $MD/$kx2/inbox/*.md" | grep -q "the logs" && ok "its reader may read it" || fail "reading the inbox"
+hub runuser -u "bt-$kbc" -- ls "$MD/$kx2/inbox" >/dev/null 2>&1 && fail "an agent reads another's inbox" || ok "another agent may not"
+hub runuser -u "bt-$kx2" -- sh -c "echo x > $MD/$kx2/inbox/forged.md" 2>/dev/null && fail "an agent writes into its inbox" || ok "and no agent writes into an inbox itself"
+hub test ! -e "$OB/one.md" && hub sh -c "grep -q 'please tidy' $MD/$kbc/sent/*.md" && ok "the letter leaves the outbox; what was sent is kept" || fail "outbox after delivery: $(hub ls -la "$OB" 2>&1)"
+hub sh -c "grep -q 'no other agent named' $MD/$kbc/inbox/*.md" && ok "one for nobody comes back, from the hub" || fail "undelivered letter: $(hub ls -lR "$MD/$kbc" 2>&1)"
+hub sh -c "grep -rq 'root:' $MD" && fail "a link in an outbox was followed" || ok "a link in an outbox is not followed"
+hub rm -f "$OB/evil.md"
+thorn agent mail t1-both | grep -q "claude -> codex.two" && thorn agent mail t1-both | grep -q "please tidy the logs" && ok "thorn agent mail shows the letters" || fail "mail list: $(thorn agent mail t1-both 2>&1 | head)"
+page=$(web_get /space/t1-both)
+echo "$page" | grep -q 'id="mail"' && echo "$page" | grep -q "please tidy the logs" && ok "the space page shows each agent's letters" || fail "mail card"
+thorn agent mail t1-both off >/dev/null
+hub test -e "$MD/$kbc" && fail "letters stay after mailboxes are off" || ok "turned off, the mailboxes are gone"
+
 say "a space's agents read each other's chats, where the space says so"
 PD=/var/lib/blackthorn/peers
 thorn _tick >/dev/null 2>&1
