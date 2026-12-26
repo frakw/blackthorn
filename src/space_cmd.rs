@@ -403,6 +403,12 @@ pub fn agent_add(name: &str, agent: &str, account: Option<&str>) -> Result<()> {
     Ok(())
 }
 
+pub fn agent_rename(name: &str, agent: &str, to: &str) -> Result<()> {
+    let new = ops::agent_rename(name, agent, to)?;
+    println!("{agent} of {name} is {new} now");
+    Ok(())
+}
+
 pub fn agent_share_chats(name: &str, on: bool) -> Result<()> {
     let changed = ops::space_set_share_chats(name, on)?;
     println!(

@@ -339,9 +339,32 @@ pub(super) fn agents_card(c: &Ctx, s: &SpaceView, available: &[String]) -> Strin
             } else {
                 String::new()
             };
+            let rename = pop_dialog(
+                c,
+                &format!("/space/{n}/agent-rename"),
+                t("Rename"),
+                "",
+                &trt!("Rename {agent}", agent = a.agent),
+                &format!(
+                    "{hidden}<label>{} <input name=\"to\" maxlength=\"20\" \
+                     pattern=\"[A-Za-z0-9][A-Za-z0-9_\\-]*\" autocomplete=\"off\" value=\"{}\" \
+                     placeholder=\"{}\"></label><p class=\"hint\">{}</p>{}",
+                    t("Name"),
+                    esc(crate::agents::account(&a.agent).unwrap_or("")),
+                    t("optional: work, personal"),
+                    tr!(
+                        "It shows after the kind: <code>{kind}.work</code>. Letters, digits, - and _; \
+                         empty for the kind alone. Its sign-in and chats stay; the addresses of its \
+                         chats change with its name.",
+                        kind = a.kind()
+                    ),
+                    code_field()
+                ),
+                t("Rename"),
+            );
             format!(
                 "<li><span class=\"dot {}\"></span><b>{}</b> <span class=\"hint\">{}{}{}</span>\
-                 <div class=\"buttons\">{control}{remove}</div></li>",
+                 <div class=\"buttons\">{control}{rename}{remove}</div></li>",
                 map::state_class(&a.state),
                 esc(&crate::space_cmd::agent_label(&a.agent, s.mode)),
                 esc(&state_word(&a.state)),

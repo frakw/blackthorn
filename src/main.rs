@@ -525,6 +525,16 @@ fn ca_report(ok: &[String], failed: &[(String, String)]) {
 enum AgentCmd {
     /// A space's agents and how each stands.
     Ls { space: String },
+    /// Give an agent of a space a name of its own, to tell it from the
+    /// others: "thorn agent rename fig-claude claude work" makes it
+    /// claude.work. Without NAME, it goes back to its kind's name alone.
+    /// Its sign-in and chats stay; its chats' addresses change with it.
+    Rename {
+        space: String,
+        /// As thorn agent ls shows it: claude, claude.work.
+        agent: String,
+        name: Option<String>,
+    },
     /// Whether a space's agents may read each other's chats (off unless
     /// turned on): on, the hub keeps each agent a read-only copy of the
     /// others' chats, with the space's secrets masked.
@@ -1518,6 +1528,9 @@ fn run(cli: Cli) -> Result<()> {
                 agent,
                 account,
             } => s::agent_add(&space, &agent, account.as_deref()),
+            AgentCmd::Rename { space, agent, name } => {
+                s::agent_rename(&space, &agent, name.as_deref().unwrap_or(""))
+            }
             AgentCmd::ShareChats { space, state } => s::agent_share_chats(&space, state == "on"),
             AgentCmd::Status { agent } => config_cmd::agent_status(agent.as_deref()),
             AgentCmd::Install { agent } => config_cmd::agent_install(&agent),
@@ -2013,6 +2026,7 @@ mod tests {
             ("space_owner", &["owner"]),
             ("space_remote", &["remote"]),
             ("space_share_chats", &["agent", "share-chats"]),
+            ("agent_rename", &["agent", "rename"]),
             ("update_check", &["update"]),
             ("update", &["update"]),
             ("account", &["web", "user", "ls"]),

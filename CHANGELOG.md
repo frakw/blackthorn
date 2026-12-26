@@ -10,6 +10,12 @@ answers and goes back by itself if it does not; `sudo thorn update
 export from an older version can be
 imported into a newer one.
 
+## Unreleased
+
+- An agent of a space can be renamed, to tell several apart: **Rename**
+  in the space's Agents card, or `thorn agent rename SPACE AGENT NAME`
+  (`claude` becomes `claude.work`). Its sign-in and chats stay.
+
 ## 0.41.0 (2026-12-26)
 
 - A space can have several agents of one kind, each signed in to an

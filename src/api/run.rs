@@ -659,6 +659,9 @@ pub(super) fn run_op(
         Op::ChatRm { name, id } => json(ops::chat_rm(&name, &id)?),
         Op::ChatStop { name, id } => json(ops::chat_stop(&name, &id)?),
         Op::SpaceRemote { name, on } => json(ops::space_set_remote(&name, on)?),
+        Op::AgentRename {
+            name, agent, to, ..
+        } => json(ops::agent_rename(&name, &agent, &to)?),
         Op::SpaceShareChats { name, on, .. } => json(ops::space_set_share_chats(&name, on)?),
         Op::UpdateCheck { refresh } => {
             let cached = {

@@ -329,6 +329,22 @@ pub(super) fn space_post(
                 }),
             )
         }
+        "agent-rename" => {
+            let a = f(form, "agent").trim().to_string();
+            back(
+                &format!("{here}#agents"),
+                get::<String>(
+                    c,
+                    Op::AgentRename {
+                        name: name.into(),
+                        agent: a.clone(),
+                        to: f(form, "to").trim().to_string(),
+                        code: f(form, "code").into(),
+                    },
+                )
+                .map(|new| trt!("{agent} is {name} now", agent = a, name = new)),
+            )
+        }
         "share-chats" => {
             let on = f(form, "on") == "on";
             back(

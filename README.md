@@ -324,6 +324,7 @@ restores the old settings at any time.
 | `thorn doctor [--report]` | Checks what the hub needs to work, each finding with what to do; `--report` adds what someone helping you needs to see |
 | `thorn ls` | Spaces: machines, agents, logins, state, what they can reach |
 | `thorn new HOST [--agent A[,B]] [--name N] [--access user\|read-only] [--root 8h\|forever\|no] [--single] [--local] [--arg A]...` | Create a space on a machine, with one agent or several (`--agent claude,codex`) |
+| `thorn agent rename SPACE AGENT [NAME]` | Give an agent a name of its own (`claude` → `claude.work`), or take it away; its sign-in and chats stay |
 | `thorn agent share-chats SPACE on\|off` | Whether a space's agents may read each other's chats (off unless turned on): read-only copies the hub keeps for each, secrets masked |
 | `thorn agent ls SPACE` / `agent add SPACE AGENT [--as NAME]` / `agent rm SPACE AGENT [--purge]` | A space's agents: list, add one, take one away (its sign-in and chats are archived unless `--purge`). `--as`: another of a kind the space has, for another account (`claude --as work` is `claude.work`) |
 | `thorn login SPACE [--agent A] [--api-key]` | Sign a space's agent in, then start it (Codex: a device code; Antigravity: a Google page and its code; OpenCode, Grok and other ACP agents: their own sign-in command, at this terminal; `--api-key`: an API key on standard input, for those that take one) |

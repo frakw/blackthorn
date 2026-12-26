@@ -1635,6 +1635,13 @@ echo "$out" | grep -q "window of its own" && ok "a new chat with the Claude name
 sleep 2
 hub tmux -S "/run/blackthorn/$kcb/tmux.sock" list-windows -F '#{window_name}' | grep -q '^chat-' && ! hub tmux -S "/run/blackthorn/$kbc/tmux.sock" list-windows -F '#{window_name}' 2>/dev/null | grep -q '^chat-' && ok "runs in that Claude's terminal, not the other's" || fail "claude.b chat window"
 web_get /space/t1-both | grep -q '<select name="agent"><option value="claude">Claude' && ok "the space's New chat asks which Claude" || fail "which Claude: $(web_get /space/t1-both | grep -o '<select name="agent">[^/]*' | head -2)"
+out=$(thorn agent rename t1-both codex.two second 2>&1)
+echo "$out" | grep -q "codex.two of t1-both is codex.second now" && [ "$(run_key t1-both codex.second)" = "$kx2" ] && ok "thorn agent rename gives an agent another name, keeping its user" || fail "agent rename: $out"
+thorn chat ls t1-both --agent codex.second | grep -q "$ctwo" && ok "its chats are its still" || fail "chats after rename: $(thorn chat ls t1-both --agent codex.second 2>&1)"
+thorn agent rename t1-both codex.second b 2>&1 >/dev/null; thorn agent rename t1-both claude.b "x y" 2>&1 | grep -q "own name is 1 to 20" && ok "a name is a plain word" || fail "bad rename"
+thorn agent rename t1-both codex.b 2>&1 | grep -q "has codex already" && ok "and the kind's own name is one agent's" || fail "rename to a taken name"
+web_get /space/t1-both | grep -q 'action="/space/t1-both/agent-rename"' && ok "the space page renames an agent" || fail "rename on the page"
+thorn agent rename t1-both codex.b two >/dev/null && [ "$(run_key t1-both codex.two)" = "$kx2" ] || fail "rename back"
 
 say "a space's agents read each other's chats, where the space says so"
 PD=/var/lib/blackthorn/peers

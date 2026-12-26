@@ -2021,6 +2021,12 @@ since = 1
     }
 
     #[test]
+    fn an_agent_name_keeps_its_kind() {
+        let r = Run::new("claude.a_b-1", "k", "d");
+        assert_eq!(r.kind(), "claude");
+    }
+
+    #[test]
     fn several_agents_of_a_kind() {
         let mut s = Space::new("k1", "claude", "fig", 0);
         assert_eq!(s.free_agent_name("codex", None).unwrap(), "codex");

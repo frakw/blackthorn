@@ -690,6 +690,43 @@ pub fn agent_rm(name: &str, agent: &str, purge: bool) -> Result<Option<PathBuf>>
     Ok(kept.then_some(dest))
 }
 
+/// Gives an agent of a space a name of its own (`to`: "work" makes
+/// claude.work), or takes it away (`to` empty: its kind's name, where no
+/// other of the kind has it). Its user, home, sign-in and chats stay as
+/// they are; only what it is called changes. Returns its name now.
+pub fn agent_rename(name: &str, agent: &str, to: &str) -> Result<String> {
+    let mut ctx = Ctx::open()?;
+    let s = ctx
+        .state
+        .spaces
+        .get_mut(name)
+        .with_context(|| format!("no space named {name:?} (thorn ls lists them)"))?;
+    let Some(i) = s.agents.iter().position(|r| r.agent == agent) else {
+        bail!("{name} runs no {agent} (its agents: {})", s.agents_text());
+    };
+    let kind = s.agents[i].kind().to_string();
+    let to = to.trim();
+    let new = if to.is_empty() {
+        kind
+    } else {
+        if !crate::agents::account_ok(to) {
+            bail!(
+                "an agent's own name is 1 to 20 letters, digits, - or _, starting with a letter or digit: {to:?}"
+            );
+        }
+        format!("{kind}{}{to}", crate::agents::ACCOUNT_SEP)
+    };
+    if new == agent {
+        return Ok(new);
+    }
+    if s.agents.iter().any(|r| r.agent == new) {
+        bail!("this space has {new} already");
+    }
+    s.agents[i].agent = new.clone();
+    ctx.commit()?;
+    Ok(new)
+}
+
 /// The default Remote Control name of a space on a machine.
 pub fn default_rc_name(host: &str, space: &str) -> String {
     if space.starts_with(host) {

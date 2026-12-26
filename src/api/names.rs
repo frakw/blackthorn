@@ -283,6 +283,12 @@ pub fn all_op_names() -> Vec<String> {
             name: s(),
             on: true,
         },
+        Op::AgentRename {
+            name: s(),
+            agent: s(),
+            to: s(),
+            code: s(),
+        },
         Op::SpaceShareChats {
             name: s(),
             on: true,
@@ -525,6 +531,7 @@ pub fn all_op_names() -> Vec<String> {
             | Op::ChatStop { .. }
             | Op::SpaceRemote { .. }
             | Op::SpaceShareChats { .. }
+            | Op::AgentRename { .. }
             | Op::UpdateCheck { .. }
             | Op::Update { .. }
             | Op::LoginApiKey { .. }

@@ -726,6 +726,14 @@ pub enum Op {
         name: String,
         on: bool,
     },
+    /// What an agent of a space is called: `to` is its own name ("work":
+    /// claude.work), empty for its kind's alone.
+    AgentRename {
+        name: String,
+        agent: String,
+        to: String,
+        code: String,
+    },
     /// Whether a space's agents may read each other's chats: what one of
     /// them read, the others then may, so it takes the step-up code.
     SpaceShareChats {
@@ -878,6 +886,7 @@ impl Op {
             | Op::TailscaleWeb { code, .. }
             | Op::SpaceShare { code, .. }
             | Op::SpaceShareChats { code, .. }
+            | Op::AgentRename { code, .. }
             | Op::SpaceOwner { code, .. } => Some(code),
             Op::SpaceAccess { access, code, .. } if *access != crate::state::Access::Readonly => {
                 Some(code)
@@ -1404,6 +1413,7 @@ fn need(op: &Op) -> Need {
         | Op::SpaceRoot { name, .. }
         | Op::SpaceRemote { name, .. }
         | Op::SpaceShareChats { name, .. }
+        | Op::AgentRename { name, .. }
         | Op::CodexRemoteSet { name, .. }
         | Op::AntigravityRemoteSet { name, .. }
         | Op::AntigravityName { name, .. }
